@@ -3,6 +3,7 @@ local root = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").
 vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/review.lua")
 vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
+vim.g.review_only_new = false -- its own test turns it on
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
@@ -1765,7 +1766,7 @@ test("gd asks about the right place, Ctrl-o comes back", function()
 end)
 
 test("an existing folder on another commit is reported and left alone", function()
-  keys("q")
+  keys("ggq") -- else it comes back in the left half
   sh(worktree, "git", "checkout", "-q", "--", ".")
   sh(repo, "git", "checkout", "-q", "--detach", head)
   write(repo .. "/src/cart.lua", numbered(100, { [10] = "line ten", [70] = "newer" }))
@@ -1965,6 +1966,136 @@ test("shows only some commits, and loses no comment and no mark", function()
   keys("zs[g")
   eq(#vim.api.nvim_tabpage_list_wins(0), 5)
   keys("q")
+end)
+
+test("up to which commit the user has reviewed", function()
+  local reviewed = require("review.commits").reviewed
+  local list = { { sha = "4" }, { sha = "3" }, { sha = "2" }, { sha = "1" } }
+  eq(reviewed(list, nil, { head = "4" }), "4") -- all were shown
+  eq(reviewed(list, "2", { head = "4" }), "4")
+  eq(reviewed(list, "4", { head = "4" }), nil)
+  eq(reviewed(list, nil, { head = "1", picked = { 4, 4 } }), "1")
+  eq(reviewed(list, nil, { head = "2", picked = { 3, 3 } }), nil) -- "1" was never shown
+  eq(reviewed(list, "1", { head = "3", picked = { 2, 3 } }), "3")
+  eq(reviewed(list, "1", { head = "4", picked = { 1, 1 } }), nil)
+  eq(reviewed(list, "3", { head = "2", picked = { 3, 4 } }), nil) -- never back
+  eq(reviewed(list, "3", { head = "4", picked = { 1, 3 } }), "4")
+  eq(reviewed(list, "gone", { head = "4", picked = { 1, 1 } }), nil)
+  eq(reviewed(list, "4", { head = "3" }), nil) -- another one is on screen than GitLab has by now
+  eq(reviewed({}, nil, { head = "4" }), nil)
+end)
+
+test("shows only the commits since the last review, and goes back to the line", function()
+  local store, id = require("review.store"), "gitlab.example.com/acme/web/shop!5"
+  local log = vim.split(sh(repo, "git", "log", "--format=%H", vim.json.decode(io.open(temp .. "/mr.json"):read("*a")).diff_refs.head_sha), "\n")
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  local function review(text)
+    messages = {}
+    vim.cmd("Review 5")
+    wait(text, function()
+      return has(text) and list_text():find("ready", 1, true) ~= nil
+    end)
+  end
+  local function shown()
+    return table.concat(vim.tbl_map(function(l)
+      return l:sub(2, 2) == " " and "-" or "x"
+    end, vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://commits/"), 0, -1, false)))
+  end
+  local function last()
+    return store.read(id, "reviewed").head
+  end
+  vim.g.review_only_new, vim.g.review_one_column = true, false
+  store.write(id, "mode", { review = false })
+  store.write(id, "place", vim.empty_dict())
+
+  store.write(id, "reviewed", { head = log[3] })
+  review("top 1")
+  eq({ shown(), said("2 new commits since your last review") }, { "xx-", true })
+  eq(vim.api.nvim_win_get_cursor(0)[1], 1)
+  keys("q")
+  eq(last(), log[3]) -- looking is no review
+  store.write(id, "reviewed", { head = log[2] })
+  review("added.lua")
+  eq({ shown(), said("1 new commit since") }, { "x--", true })
+  keys("}r") -- a mark is one
+  eq(last(), log[1])
+  keys("rq")
+
+  review("added too")
+  eq({ shown(), said("since your last review") }, { "xxx", false })
+  store.write(id, "reviewed", { head = ("0"):rep(40) })
+  keys("q")
+  review("added too")
+  eq({ shown(), said("are gone (a rebase?)") }, { "xxx", true })
+  -- A comment is one too, with some commits shown only if none before them are skipped
+  local function post()
+    keys("c")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "hello" })
+    local count = #vim.fn.readfile(temp .. "/posts.log")
+    keys("<CR>")
+    wait("posted", function()
+      return #vim.fn.readfile(temp .. "/posts.log") > count and not has("on its way")
+    end)
+    vim.wait(100)
+  end
+  store.write(id, "reviewed", vim.empty_dict())
+  keys("[g")
+  wait("the newest", function() return shown() == "x--" and not has("added too") end)
+  vim.fn.search("^z$")
+  post()
+  eq(last(), nil)
+  keys("]g")
+  wait("all", function() return shown() == "xxx" and has("added too") end)
+  vim.fn.search("^added too$")
+  post()
+  eq(last(), log[1])
+
+  -- The place: an added line, a hidden one that was unfolded, a removed one in the left half
+  local function back(where, prepare)
+    if prepare then
+      prepare()
+    end
+    keys("gg/" .. where .. "<CR>")
+    keys("q")
+    review("added.lua")
+    return line()
+  end
+  eq(back("^added too$"), "added too")
+  eq(back("^line 30$", function()
+    vim.fn.search("^  ⋯ .* hidden", "w")
+    while not has("line 30\\$") do
+      keys("<CR>")
+      vim.fn.search("^  ⋯ .* hidden")
+    end
+  end), "line 30")
+  eq(back("^line 50$", function()
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(vim.fn.bufnr("review://old/")))
+  end), "line 50")
+  assert(vim.fn.bufname():find("review://old/", 1, true))
+  vim.api.nvim_set_current_win(vim.fn.bufwinid(vim.fn.bufnr("review://new/")))
+  keys("zs")
+  eq(back("^line 50$"), "line 50")
+  keys("zs")
+
+  -- The line is gone, the file is gone, new commits
+  local function reopened(place, text)
+    keys("q")
+    store.write(id, "place", place)
+    review(text or "added too")
+    return vim.api.nvim_win_get_cursor(0)[1], line()
+  end
+  local _, near = reopened({ path = "src/cart.lua", side = "new", line = 52, text = "not there" })
+  eq(near, "line 50 changed")
+  eq(reopened({ path = "gone.lua", side = "new", line = 3, text = "x" }), 1)
+  store.write(id, "reviewed", { head = log[2] })
+  eq(reopened({ path = "src/cart.lua", side = "new", line = 52, text = "line 50 changed" }, "added.lua"), 1)
+  vim.fn.search("^y$")
+  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "review.leave" })
+  eq(store.read(id, "place").text, "y")
+  keys("q")
+  vim.g.review_only_new = false
 end)
 
 test("downloads missing commits without touching refs", function()

@@ -56,6 +56,32 @@ function M.version(mr, commits, picked)
   return { base = base, start = base, head = commits[picked[1]].sha, picked = picked }
 end
 
+---@return integer? where a commit is in the list
+function M.index(commits, sha)
+  for i, commit in ipairs(commits) do
+    if commit.sha == sha then
+      return i
+    end
+  end
+end
+
+---The newest commit the user has reviewed, after they did something while `shown` was on screen. With only some
+---commits shown that needs those before them to be reviewed already: what was skipped would look reviewed too.
+---@param reviewed string? the newest one until now
+---@param shown table see M.version
+---@return string? sha nil if it stays as it is
+function M.reviewed(commits, reviewed, shown)
+  local first = M.index(commits, shown.head)
+  if not first then
+    return
+  end
+  local last = shown.picked and first + shown.picked[2] - shown.picked[1] or #commits
+  local before = M.index(commits, reviewed) or #commits + 1
+  if first < before and last >= before - 1 then
+    return shown.head
+  end
+end
+
 ---Where the lines of one text are in another one
 ---@param from string[]
 ---@param to string[]

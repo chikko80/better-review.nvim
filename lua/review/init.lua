@@ -64,6 +64,9 @@ function Review:toggle_reviewed()
     return warn("There is no file here")
   end
   marks.set(self.id, file, not file.reviewed)
+  if file.reviewed then
+    self:note_reviewed(self.shown)
+  end
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   self:show_info()
   self.view:marked(file)
@@ -79,7 +82,17 @@ function Review:fail(err)
   vim.notify(err, vim.log.levels.ERROR)
 end
 
-function Review:load()
+---Notes up to which commit the user has reviewed. Called for a mark, a comment on GitLab and an approval.
+---@param shown table? what was on screen then, see commits.version
+function Review:note_reviewed(shown)
+  local sha = shown and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
+  if sha then
+    store.write(self.id, "reviewed", { head = sha })
+  end
+end
+
+---@param opening boolean? the user just opened it: if there are commits since their last review, shows only those
+function Review:load(opening)
   local mr, root = self.mr, self.repo.root
   local function step(fn)
     return function(err, result)
@@ -94,11 +107,20 @@ function Review:load()
   git.ensure(root, self.iid, { mr.base, mr.head }, step(function()
     git.commits(root, mr.base, mr.head, step(function(list)
       git.diff(root, mr.base, mr.head, step(function(files)
-        if self.picked then
+        local last = opening and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
+        local seen = last and commits.index(list, last)
+        if last and not seen then
+          vim.notify("The commits of your last review are gone (a rebase?), so all are shown")
+        elseif self.picked and not opening then
           vim.notify("There are new commits, so all are shown again")
         end
         self.commits, self.full, self.picked = list, files, nil
-        self.view:set_commits(list)
+        self.view:set_commits(list, seen)
+        if seen and seen > 1 then
+          vim.notify(("%d new commit%s since your last review, the rest is hidden. All: gc, then a"):format(seen - 1, seen == 2 and "" or "s"))
+          self.start = {}
+          return self:pick({ 1, seen - 1 })
+        end
         self:show_files(files, mr)
       end))
     end))
@@ -120,8 +142,19 @@ function Review:show_files(files, version)
   local picked = version.picked
   self.view.part = picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
   self.view:show(files, #files == 0 and "No changes" or nil)
+  if self.start and #files > 0 then
+    self.view:go_to_place(self.start)
+    self.start = nil
+  end
   self:show_info()
   self:show_threads()
+end
+
+---Keeps where the user is, for the next time
+function Review:save_place()
+  if not self.start then -- else nothing was shown yet
+    store.write(self.id, "place", self.view:place() or vim.empty_dict())
+  end
 end
 
 ---Shows only some of the commits
@@ -143,9 +176,10 @@ function Review:pick(picked)
     if self.view.closed or self.picked ~= picked or self.mr ~= mr then
       return -- another choice was made meanwhile
     elseif err then
-      self.picked = self.shown.picked
+      self.picked = self.shown and self.shown.picked
       self.view:set_picked(self.picked)
-      return vim.notify(err, vim.log.levels.ERROR)
+      vim.notify(err, vim.log.levels.ERROR)
+      return not self.shown and self:show_files(self.full, mr)
     end
     show(files)
   end)
@@ -241,6 +275,11 @@ local leaving = false
 ---Before nvim closes: what is on screen has to get to GitLab. A new comment that does not is kept as an unsent one.
 local function finish_changes()
   leaving = true
+  for _, review in pairs(reviews) do
+    if not review.view.closed then
+      review:save_place()
+    end
+  end
   vim.wait(10000, function()
     return vim.iter(reviews):all(function(_, review)
       return vim.iter(review.changes):all(function(change)
@@ -364,11 +403,17 @@ function Review:write(draft, title, text)
           self:show_threads()
         end
       elseif new ~= "" then
+        local shown = self.shown
         local comment = vim.tbl_extend("force", draft, {
           id = ("sending-%d"):format(vim.uv.hrtime()), body = new, at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         })
         self:change({ draft = comment, author = gitlab.my_name(self.repo) }, function(cb)
-          self:send(comment, self.full, self.mr, cb)
+          self:send(comment, self.full, self.mr, function(err)
+            if not err then
+              self:note_reviewed(shown)
+            end
+            cb(err)
+          end)
         end, function(err)
           if leaving then -- no window any more to try again in
             return drafts.save(self.id, comment)
@@ -424,7 +469,7 @@ function Review:send_comments()
     return warn("Still sending")
   end
   self.sending = true
-  local list, mr, files, sent = drafts.all(self.id), self.mr, self.full or {}, 0
+  local list, mr, files, shown, sent = drafts.all(self.id), self.mr, self.full or {}, self.shown, 0
   local function next_one()
     local draft = list[sent + 1]
     local function done(err)
@@ -449,6 +494,7 @@ function Review:send_comments()
         return done(err)
       end
       drafts.delete(self.id, draft)
+      self:note_reviewed(shown)
       table.insert(self.changes, { draft = draft, author = gitlab.my_name(self.repo), done = true })
       if not self.view.closed then
         self:show_threads()
@@ -463,11 +509,13 @@ end
 function Review:finish()
   local count = #drafts.all(self.id)
   local choices = { { "Approve", function()
-    gitlab.approve(self.repo, self.iid, self.mr.head, function(err)
+    local mr = self.mr
+    gitlab.approve(self.repo, self.iid, mr.head, function(err)
       if err then
         local why = err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err
         return vim.notify("Not approved: " .. why, vim.log.levels.ERROR)
       end
+      self:note_reviewed(mr) -- all of it, also with only some commits shown
       vim.notify("Approved !" .. self.iid)
     end)
   end } }
@@ -513,12 +561,12 @@ function Review:fetch()
       self:set_folder({ text = "failed, no gd", bad = true, err = "No folder for gd: " .. err })
       return self:fail(err)
     end
-    local before = self.mr
-    self.mr = mr
+    local before, opening = self.mr, not self.fetched
+    self.mr, self.fetched = mr, true
     self.view.title = ("!%d %s"):format(self.iid, mr.title)
     self:set_description(mr)
     if not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0 then
-      self:load()
+      self:load(opening)
     else
       before.start = mr.start
       self.mr = before -- the same, and a running load() compares it
@@ -817,8 +865,12 @@ local function open(repo, iid)
   local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys, vim.list_extend({ window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
   review = setmetatable({ id = id, threads = {}, changes = {}, commits = {}, elsewhere = 0, repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
+  review.start = store.read(id, "place")
   view.box = vim.g.review_hide_commits ~= true
-  view.on_close = remember
+  view.on_close = function()
+    review:save_place()
+    remember()
+  end
   remember()
   view:show({}, "Loading…")
   review:show_mode()
@@ -826,7 +878,7 @@ local function open(repo, iid)
   review:fetch()
   if mr then
     review:set_description(mr)
-    review:load()
+    review:load(true)
   end
 end
 

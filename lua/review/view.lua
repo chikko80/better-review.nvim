@@ -566,8 +566,10 @@ end
 -- Commits ------------------------------------------------------------------------
 
 ---@param list { short: string, title: string }[] newest first
-function View:set_commits(list)
+---@param seen integer? the user has reviewed this one and those after it in the list
+function View:set_commits(list, seen)
   self.commits = list
+  self.seen = seen and seen > 1 and seen or nil -- a word on all of them would say nothing
   self:set_picked(nil)
   self:show_box(self.box)
 end
@@ -588,6 +590,9 @@ function View:set_picked(picked)
       api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = from, hl_group = "ReviewGreen" })
     end
     api.nvim_buf_set_extmark(buf, ns, i - 1, from, { end_col = on and from + #commit.short or #lines[i], hl_group = "ReviewMuted" })
+    if self.seen and i >= self.seen then
+      api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { virt_text = { { "· seen", "ReviewMuted" } } })
+    end
   end
   if self.win.commits and picked then
     api.nvim_win_set_cursor(self.win.commits, { math.max(first, math.min(last, api.nvim_win_get_cursor(self.win.commits)[1])), 0 })
@@ -1135,6 +1140,61 @@ function View:go_to_line(path, line, col, text)
   vim.cmd("normal! m'") -- after render(), which moves lines
   self:go(lnum, math.max(1, lnum - math.floor(api.nvim_win_get_height(0) / 2)), col)
   return true
+end
+
+---Where the user is, for go_to_place() of a later nvim. The number of the row would not do: comments come and go.
+---@return { path: string, side: string?, line: integer?, text: string?, left: boolean? }? nil at the top
+function View:place()
+  self:save_position()
+  local lnum = self.saved and self.saved.lnum or 1
+  local row = self.rows[lnum]
+  if lnum == 1 or not (row and row.file) then
+    return
+  end
+  local left = self.win.old ~= nil and api.nvim_get_current_win() == self.win.old
+  local side, line = "new", nil
+  if row.thread then
+    side, line = row.side or "new", not row.thread.outdated and row.thread.line or nil
+  elseif row.kind ~= "header" then
+    local file = row.file
+    while row and row.file == file and row.kind ~= "line" do -- what is below "lines hidden"
+      lnum = lnum + 1
+      row = self.rows[lnum]
+    end
+    if not row or row.file ~= file then
+      return { path = file.path, side = side, line = #(file.new_lines or {}), left = left or nil }
+    end
+    side = row.change and row.old and (left or not row.new) and "old" or "new"
+    line = row[side]
+  end
+  return { path = row.file.path, side = side, line = line, text = line and row.file[side .. "_lines"][line], left = left or nil }
+end
+
+---Puts the cursor there, or on the closest line that is left; without a file, at the top
+function View:go_to_place(place)
+  local file = vim.iter(self.files):find(function(f)
+    return f.path == place.path
+  end)
+  if not file then
+    return self:go(1, 1)
+  end
+  local wanted = { kind = "header", file = file }
+  if place.line and not self.folded[file.path] then
+    local line = place.text and require("review.lsp").find_line(file[place.side .. "_lines"], place.line, place.text) or place.line
+    wanted = { kind = "line", file = file, [place.side] = line }
+    for _, row in ipairs(place.side == "new" and place.text and self.rows or {}) do
+      if row.file == file and row.kind == "gap" and row.from <= line and line <= row.to then
+        self:unfold(row)
+        self:render()
+        break
+      end
+    end
+  end
+  local lnum = rows.find(self.rows, wanted)
+  self:go(lnum, math.max(1, lnum - math.floor(vim.o.lines / 3)))
+  if place.left and self.win.old and api.nvim_get_current_win() == self.win.new then
+    api.nvim_set_current_win(self.win.old)
+  end
 end
 
 ---Runs `show` in the review's window. The jump list has the review in it, so Ctrl-o leads back.
