@@ -124,11 +124,13 @@ function M.position(draft, files, mr)
     old_path = file.old_path or file.path, new_path = file.path,
     old_line = last.type ~= "new" and last.old or nil, new_line = last.type ~= "old" and last.new or nil,
   }
-  if draft.from ~= draft.line then
+  -- An unchanged line is in both halves. GitLab keeps the type, which tells us later that it was the left one.
+  local left = draft.side == "old" and not last.type and "old" or nil
+  if draft.from ~= draft.line or left then
     local hash = require("review.sha1")(file.path)
     local function range_end(at)
       return {
-        line_code = ("%s_%d_%d"):format(hash, at.old, at.new), type = at.type,
+        line_code = ("%s_%d_%d"):format(hash, at.old, at.new), type = at.type or left,
         old_line = at.type ~= "new" and at.old or nil, new_line = at.type ~= "old" and at.new or nil,
       }
     end

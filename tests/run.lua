@@ -730,6 +730,8 @@ test("shows GitLab's comments below their lines", function()
     { id = "4", notes = { note("done", at("src/cart.lua", nil, 51), { resolved = true }) } },
     { id = "5", notes = { note("older", at("src/cart.lua", nil, 10, nil, "abc")) } },
     { id = "6", notes = { note("about everything") } },
+    { id = "8", notes = { note("left half", { new_path = "src/cart.lua", old_path = "src/cart.lua", old_line = 12, new_line = 12, head_sha = head,
+      line_range = { start = { type = "old", old_line = 12, new_line = 12 }, ["end"] = { type = "old", old_line = 12, new_line = 12 } } }) } },
     { id = "7", notes = { note("added 1 commit", nil, { system = true }) } },
   }))
   open("5")
@@ -761,7 +763,8 @@ test("shows GitLab's comments below their lines", function()
     end
   end
   assert(vim.tbl_contains(old, "│  on a removed line"))
-  assert(list_text():find("cart.lua (4)", 1, true), list_text())
+  assert(vim.tbl_contains(old, "│  left half") and not vim.tbl_contains(new, "│  left half"))
+  assert(list_text():find("cart.lua (5)", 1, true), list_text())
   keys("gg/done<CR><CR>")
   assert(line():find("resolved", 1, true), line())
   keys("<CR>")
@@ -1074,6 +1077,9 @@ test("a comment follows its line to newer commits", function()
   eq({ thread.from, thread.line, thread.outdated }, { 60, 62 })
   local position = drafts.position(draft, { newer }, now)
   eq({ position.head_sha, position.old_line, position.new_line }, { "h2", 60, 62 })
+  -- An unchanged line, in the left half
+  local left = drafts.position(drafts.new({ file = file, side = "old", line = 12, from = 12 }, mr), { file }, mr)
+  eq({ left.old_line, left.new_line, left.line_range["end"].type }, { 12, 12, "old" })
   local gone = vim.tbl_extend("force", file, { new_lines = { "x" } })
   eq(drafts.merge({}, { draft }, { gone })[1].outdated, true)
   position = drafts.position(draft, { gone }, now) -- on the version it was written on
