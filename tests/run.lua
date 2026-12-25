@@ -1204,6 +1204,7 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   end
   wait("definition", floating)
   eq(asked.position, { line = 51, character = 3 })
+  eq(vim.bo[vim.fn.bufnr(worktree .. "/src/cart.lua")].buflisted, false) -- or it is in the next session
   assert(asked.textDocument.uri:find("src/cart.lua", 1, true))
   eq({ vim.api.nvim_win_get_cursor(0), line() }, { { 2, 0 }, "y" })
   eq(vim.trim(vim.api.nvim_win_get_config(0).title[1][1]), "src/helper.lua")

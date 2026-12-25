@@ -16,7 +16,8 @@ function M.find_line(lines, line, text)
   end
 end
 
----Loads the file without showing it; this is what starts the language server.
+---Loads the file without showing it; this is what starts the language server. It is not listed: a session would
+---bring it back, and start the language server again.
 local function load(path)
   local buf = vim.fn.bufadd(path)
   -- The same file may be open in another nvim, which is fine for looking at it
@@ -30,7 +31,6 @@ local function load(path)
   if not ok then
     return nil, err
   end
-  vim.bo[buf].buflisted = true
   return buf
 end
 
