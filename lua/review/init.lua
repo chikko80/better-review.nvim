@@ -122,15 +122,42 @@ function Review:show_threads()
   self.view:set_threads(drafts.merge(self.threads, drafts.all(self.id), self.view.files))
 end
 
----Writes a comment, changes one that is not sent, or answers one.
-function Review:comment()
+---Changes a comment that is on GitLab already
+---@param text string? what was typed before, if GitLab did not take it
+function Review:edit(note, text)
+  require("review.input").open({
+    title = note.private and "Change your draft on GitLab" or "Change your comment on GitLab",
+    text = text or (note.body:gsub("\r", "")),
+    save = function(new)
+      if new == "" then
+        return warn("Not changed: a comment cannot be empty")
+      end
+      gitlab.edit(self.repo, self.iid, note, new, function(err)
+        if err then
+          vim.notify("GitLab did not take the change: " .. err, vim.log.levels.ERROR)
+          return self:edit(note, new)
+        end
+        vim.notify("Changed on GitLab")
+        if not self.view.closed then
+          self:fetch_threads()
+        end
+      end)
+    end,
+  })
+end
+
+---Writes a comment, changes one of the user's, or answers one.
+---@param answer boolean? answer, also if the comment is the user's own
+function Review:comment(answer)
   local about = self.view:commented()
   if not about then
     return warn("Go to a line of code or a comment first")
-  elseif about.note and about.note.private and not about.note.draft then
-    return warn("This draft is on GitLab already, change it there")
+  elseif answer and not about.thread then
+    return warn("Go to a comment first")
+  elseif not answer and about.note and about.note.edit then
+    return self:edit(about.note)
   end
-  local draft, title = about.note and about.note.draft, nil
+  local draft, title = not answer and about.note and about.note.draft, nil
   if draft then
     title = "Change your comment"
   elseif about.thread then
@@ -416,7 +443,10 @@ keys = {
   end, "file is reviewed / not reviewed" },
   { { "n", "x" }, "c", function(view)
     view.review:comment()
-  end, "write a comment; on a comment: answer it, or change yours" },
+  end, "write a comment; on a comment: change yours, or answer" },
+  { "n", "a", function(view)
+    view.review:comment(true)
+  end, "answer a comment, also your own" },
   { "n", "d", function(view)
     view.review:delete_comment()
   end, "delete your comment, if it is not sent" },

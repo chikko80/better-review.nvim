@@ -53,11 +53,15 @@ local function place(thread, pos, head)
 end
 
 ---One of GitLab's discussions as a thread (see threads.lua), or nil if GitLab wrote it itself ("added 1 commit").
-local function thread_of(discussion, head)
+---@param me integer the user's id
+local function thread_of(discussion, head, me)
   local notes = {}
   for _, note in ipairs(discussion.notes) do
     if not note.system then
-      table.insert(notes, { author = note.author and note.author.name or "?", at = note.created_at, body = note.body })
+      table.insert(notes, {
+        author = note.author and note.author.name or "?", at = note.created_at, body = note.body,
+        edit = note.author and note.author.id == me and ("/discussions/%s/notes/%d"):format(discussion.id, note.id) or nil,
+      })
     end
   end
   if #notes == 0 then
@@ -94,10 +98,26 @@ local function list(repo, endpoint, cb)
   page(1)
 end
 
----All comments, as threads, with the user's own drafts on GitLab
----@param head string the commit that is shown
----@param cb fun(err: string?, threads: table[]?)
-function M.threads(repo, iid, head, cb)
+local my_id = {} ---@type table<string, integer> host -> the user's id
+
+local function me(repo, cb)
+  if my_id[repo.host] then
+    return cb(nil, my_id[repo.host])
+  end
+  run({ "glab", "api", "user" }, { cwd = repo.root }, function(err, out)
+    if err then
+      return cb(err)
+    end
+    local ok, user = pcall(vim.json.decode, out)
+    if not ok or type(user) ~= "table" or not user.id then
+      return cb("GitLab does not say who you are")
+    end
+    my_id[repo.host] = user.id
+    cb(nil, user.id)
+  end)
+end
+
+local function threads_of(repo, iid, head, id, cb)
   list(repo, endpoint_of(repo, iid, "/discussions"), function(err, discussions)
     if err then
       return cb(err)
@@ -108,13 +128,13 @@ function M.threads(repo, iid, head, cb)
       end
       local threads, by_id = {}, {}
       for _, discussion in ipairs(discussions) do
-        local thread = thread_of(discussion, head)
+        local thread = thread_of(discussion, head, id)
         if thread then
           threads[#threads + 1], by_id[thread.id] = thread, thread
         end
       end
       for _, draft in ipairs(drafts) do
-        local note = { author = "You, draft on GitLab", at = "", body = draft.note, private = true }
+        local note = { author = "You, draft on GitLab", at = "", body = draft.note, private = true, edit = "/draft_notes/" .. draft.id }
         local thread = by_id[draft.discussion_id]
         if thread then
           table.insert(thread.notes, note)
@@ -129,8 +149,20 @@ function M.threads(repo, iid, head, cb)
   end)
 end
 
-local function post(repo, endpoint, data, cb)
-  run({ "glab", "api", endpoint, "-X", "POST", "-H", "Content-Type: application/json", "--input", "-" },
+---All comments, as threads, with the user's own drafts on GitLab. Notes the user can change have `edit`, see M.edit.
+---@param head string the commit that is shown
+---@param cb fun(err: string?, threads: table[]?)
+function M.threads(repo, iid, head, cb)
+  me(repo, function(me_err, id)
+    if me_err then
+      return cb(me_err)
+    end
+    threads_of(repo, iid, head, id, cb)
+  end)
+end
+
+local function post(repo, endpoint, data, cb, method)
+  run({ "glab", "api", endpoint, "-X", method or "POST", "-H", "Content-Type: application/json", "--input", "-" },
     { cwd = repo.root, stdin = vim.json.encode(data) }, function(err, out)
       if err then -- GitLab's reason is in the answer
         local ok, answer = pcall(vim.json.decode, out)
@@ -141,7 +173,7 @@ local function post(repo, endpoint, data, cb)
     end)
 end
 
----Sends a comment. This and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param private boolean as a draft, that only the user sees until they submit it on GitLab
 ---@param cb fun(err: string?)
@@ -152,6 +184,13 @@ function M.send(repo, iid, comment, private, cb)
   end
   local rest = comment.reply_to and ("/discussions/%s/notes"):format(comment.reply_to) or "/discussions"
   post(repo, endpoint_of(repo, iid, rest), { body = comment.body, position = comment.position }, cb)
+end
+
+---Changes the text of a comment or draft that is on GitLab
+---@param note table one with `edit`
+---@param cb fun(err: string?)
+function M.edit(repo, iid, note, text, cb)
+  post(repo, endpoint_of(repo, iid, note.edit), { [note.private and "note" or "body"] = text }, cb, "PUT")
 end
 
 ---@param head string GitLab refuses if there are newer commits than this one

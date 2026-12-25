@@ -2,7 +2,7 @@
 
 Read a GitLab merge request in Neovim: all changes in one long scroll, side by side, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
 
-It sends something to GitLab only when you choose that in the menu of `S`. What comes later is in [FEATURES.md](FEATURES.md).
+It sends something to GitLab only when you choose that in the menu of `S`, or change a comment of yours that is there already. What comes later is in [FEATURES.md](FEATURES.md).
 
 ## Features
 
@@ -73,7 +73,8 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
 | `]n` `[n` | next, previous comment |
-| `c` | write a comment on this line or the selected ones; on a comment: answer it, or change yours. `Enter` saves, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
+| `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` saves, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
+| `a` | answer a comment, also your own |
 | `d` | delete your comment, if it is not sent |
 | `Y` | copy your unsent comments as text, for an AI agent |
 | `S` | menu: send your comments (for everyone, or as drafts that only you see until you submit them on GitLab), copy or delete them, approve |

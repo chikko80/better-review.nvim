@@ -207,7 +207,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in *POST*) cat >> %s/posts.log; echo >> %s/posts.log; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *draft_notes*) echo '[]';; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *draft_notes*) echo '[]';; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp), true)
 write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
@@ -872,6 +872,46 @@ test("comments are written, changed, copied and sent", function()
   keys("gg")
 end)
 
+test("own comments on GitLab are changed there", function()
+  local function note(id, author, body)
+    return { id = id, author = { id = author, name = "N" .. author }, created_at = "2020-01-01T00:00:00Z", body = body, system = false,
+      position = { new_path = "src/cart.lua", old_path = "src/cart.lua", new_line = 10, head_sha = head } }
+  end
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { note(1, 7, "mine\r\nhere"), note(2, 8, "theirs") } } }))
+  local before = #posts()
+  open("5")
+  wait("comments", function()
+    return vim.fn.search("theirs", "nw") > 0
+  end)
+  keys("gg/mine<CR>c")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "mine", "here" })
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "better" })
+  keys("<CR>")
+  wait("change", function()
+    return #posts() == before + 1
+  end)
+  eq(posts()[before + 1], { body = "better" })
+  keys("gg/mine<CR>c")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "refused" }) -- comes back, the text is not lost
+  keys("<CR>")
+  wait("the text again", function()
+    return vim.bo.filetype == "markdown" and vim.api.nvim_get_current_line() == "refused"
+  end)
+  assert(said("GitLab did not take the change"))
+  keys("<Esc>")
+  for _, where in ipairs({ "gg/theirs<CR>c", "gg/mine<CR>a" }) do
+    keys(where)
+    eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "" })
+    keys("<Esc>")
+  end
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function()
+    return vim.fn.search("theirs", "nw") == 0
+  end)
+  keys("gg")
+end)
+
 test("a comment follows its line to newer commits", function()
   local drafts = require("review.drafts")
   local file = by_path["src/cart.lua"]
@@ -1137,11 +1177,12 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
-test("only reads from GitLab, but for sending comments and approving", function()
+test("only reads from GitLab, but for sending and changing comments, and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
+    local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+    assert(call == "api user" or put == project .. "/5/discussions/t1/notes/1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call == project .. "/5/draft_notes?per_page=100&page=1" or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
   end
 end)
