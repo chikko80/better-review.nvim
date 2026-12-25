@@ -186,12 +186,27 @@ end
 
 function Review:delete_comment()
   local row = self.view:row()
-  local draft = row and row.note and row.note.draft
-  if not draft then
-    return warn("Go to a comment of yours that is not sent")
+  local note = row and row.note
+  if not (note and note.private) then
+    return warn("Go to a draft of yours, or a comment you have not sent")
   end
-  drafts.delete(self.id, draft)
-  self:show_threads()
+  local text = vim.fn.strcharpart((note.body:gsub("%s+", " ")), 0, 60)
+  local question = note.draft and "Delete this comment?" or "Delete this draft on GitLab?"
+  if vim.fn.confirm(question .. "\n" .. text, "&Yes\n&No", 2) ~= 1 then
+    return
+  elseif note.draft then
+    drafts.delete(self.id, note.draft)
+    return self:show_threads()
+  end
+  gitlab.delete_draft(self.repo, self.iid, note, function(err)
+    if err then
+      return vim.notify("GitLab did not delete the draft: " .. err, vim.log.levels.ERROR)
+    end
+    vim.notify("Deleted the draft on GitLab")
+    if not self.view.closed then
+      self:fetch_threads()
+    end
+  end)
 end
 
 function Review:copy_comments()
@@ -449,7 +464,7 @@ keys = {
   end, "answer a comment, also your own" },
   { "n", "d", function(view)
     view.review:delete_comment()
-  end, "delete your comment, if it is not sent" },
+  end, "delete your draft or unsent comment" },
   { "n", "Y", function(view)
     view.review:copy_comments()
   end, "copy your comments as text, for an AI agent" },

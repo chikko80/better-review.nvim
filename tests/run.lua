@@ -207,7 +207,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *draft_notes*) echo '[]';; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *draft_notes*) cat %s/drafts.json 2>/dev/null || echo '[]';; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
 write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
@@ -819,7 +819,15 @@ test("comments are written, changed, copied and sent", function()
   assert(line():find("Ann", 1, true), line())
   keys("d") -- not mine
   assert(shown("why?"))
+  local confirm, answer = vim.fn.confirm, 2
+  vim.fn.confirm = function()
+    return answer
+  end
   keys("/oops<CR>d")
+  assert(shown("oops"))
+  answer = 1
+  keys("d")
+  vim.fn.confirm = confirm
   assert(not shown("oops"))
 
   open("5") -- still there after GitLab was asked again
@@ -908,6 +916,30 @@ test("own comments on GitLab are changed there", function()
   open("5")
   wait("no comments", function()
     return vim.fn.search("theirs", "nw") == 0
+  end)
+  keys("gg")
+end)
+
+test("a draft on GitLab is deleted there, after a yes", function()
+  write(temp .. "/drafts.json", vim.json.encode({ { id = 9, note = "my draft", position = { position_type = "text" } } }))
+  local before = #posts()
+  open("5")
+  wait("draft", function()
+    return vim.fn.search("my draft", "nw") > 0
+  end)
+  local confirm, answer = vim.fn.confirm, 2
+  vim.fn.confirm = function()
+    return answer
+  end
+  keys("gg/my draft<CR>d")
+  vim.wait(200)
+  eq(#posts(), before)
+  answer = 1
+  write(temp .. "/drafts.json", "[]")
+  keys("d")
+  vim.fn.confirm = confirm
+  wait("deleted", function()
+    return #posts() == before + 1 and vim.fn.search("my draft", "nw") == 0
   end)
   keys("gg")
 end)
@@ -1205,7 +1237,7 @@ test("only reads from GitLab, but for sending and changing comments, and approvi
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or put == project .. "/5/discussions/t1/notes/1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/draft_notes/9" or put == project .. "/5/discussions/t1/notes/1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call == project .. "/5/draft_notes?per_page=100&page=1" or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
   end
 end)

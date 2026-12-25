@@ -42,7 +42,7 @@ end
 
 ---Sets where a thread is
 local function place(thread, pos, head)
-  if pos then
+  if pos and (pos.new_path or pos.old_path) then -- a draft about everything has a position without a path
     thread.path = pos.new_path or pos.old_path
     thread.side = pos.new_line and "new" or "old"
     thread.line = pos.new_line or pos.old_line
@@ -173,7 +173,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit, M.delete_draft and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param private boolean as a draft, that only the user sees until they submit it on GitLab
 ---@param cb fun(err: string?)
@@ -191,6 +191,13 @@ end
 ---@param cb fun(err: string?)
 function M.edit(repo, iid, note, text, cb)
   post(repo, endpoint_of(repo, iid, note.edit), { [note.private and "note" or "body"] = text }, cb, "PUT")
+end
+
+---Deletes a draft that is on GitLab
+---@param note table one with `edit`
+---@param cb fun(err: string?)
+function M.delete_draft(repo, iid, note, cb)
+  post(repo, endpoint_of(repo, iid, note.edit), vim.empty_dict(), cb, "DELETE")
 end
 
 ---@param head string GitLab refuses if there are newer commits than this one
