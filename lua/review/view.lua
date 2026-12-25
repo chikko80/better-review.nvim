@@ -270,7 +270,8 @@ local function row_cells(view, width)
   mode = mode ~= "" and mode .. "%#ReviewPath#  " or ""
   local right, file = winbar_cells(mode), view.current
   if file and not view.win.commits then -- it is below the box then
-    local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(file.added, file.removed)
+    local changed = view:changed(file)
+    local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
     local room = width - #cells - #right - #winbar_cells(counts) - 2
     local path = file.path
     if vim.fn.strdisplaywidth(path) > room then
@@ -312,9 +313,14 @@ local function row_part(view, win)
   return table.concat(out)
 end
 
+---With the numbers of added and removed lines that are shown
+function View:changed(file)
+  return self.ignore_space and diff.without_space(file) or file
+end
+
 ---What the top line says about the whole review
 function View:badges()
-  return (self.part and "%#ReviewPart# " .. self.part .. " " or "") .. (self.mode and "%#ReviewBadge# " .. self.mode .. " " or "")
+  return (self.ignore_space and "%#ReviewPart# spaces ignored " or "") .. (self.part and "%#ReviewPart# " .. self.part .. " " or "") .. (self.mode and "%#ReviewBadge# " .. self.mode .. " " or "")
 end
 
 function View:frame_group()
@@ -363,7 +369,8 @@ local function title_of(view, win)
     return "%*" .. line .. " %#ReviewPath#" .. escape(view.title) .. mode .. " %*"
   end
   local path = "%*" .. line .. " %#ReviewPath#%<" .. escape(file.path) .. " %*"
-  local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%*%s"):format(file.added, file.removed, line)
+  local changed = view:changed(file)
+  local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%*%s"):format(changed.added, changed.removed, line)
   if view.one_column then
     return path .. mode .. counts
   end
@@ -747,7 +754,7 @@ function View:render(before)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
-  end, self.one_column, about)
+  end, self.one_column, about, self.ignore_space)
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
@@ -1238,6 +1245,24 @@ function View:toggle_one_column()
   end
 end
 
+---Shows lines that differ in spaces only as unchanged, or as they are. The cursor stays on its line.
+function View:toggle_space()
+  local row, side = self:row()
+  self:save_position()
+  local before = self.rows[self.saved.lnum]
+  local hidden = self.hidden_line -- the cursor was on a line that this had hidden
+  if row and row.kind == "gap" and hidden and hidden.file == row.file and hidden.from == row.from then
+    before = hidden.line
+  elseif row and row.kind == "line" and row[side] then
+    before = { kind = "line", file = row.file, [side] = row[side], or_gap = true } -- the other half may be another row now
+  end
+  self.ignore_space = not self.ignore_space
+  self:render(before)
+  local now = self:row()
+  self.hidden_line = now and now.kind == "gap" and before.kind == "line" and { file = now.file, from = now.from, line = before } or nil
+  api.nvim__redraw({ winbar = true })
+end
+
 ---Opens the file list and the old half next to a window, which shows the new half.
 function View:attach(win)
   self.win = { new = win }
@@ -1477,7 +1502,7 @@ function M.open(title, keys, box_keys)
   colors.setup()
   local self = setmetatable({
     title = title, files = {}, rows = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
-    own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true,
+    own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, ignore_space = vim.g.review_ignore_space == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do
     local buf = api.nvim_create_buf(name == "new" and not self.own_tab, true)

@@ -84,6 +84,47 @@ function M.parse(out)
   return files
 end
 
+local CONTEXT = 3 -- unchanged lines around a change, like git
+
+---The same file with only the changes that are more than spaces and tabs, like `git diff -w`. Only for showing it:
+---GitLab knows the lines of the real one.
+---@return { hunks: table[], changes: table[], added: integer, removed: integer }
+function M.without_space(file)
+  if file.binary or file.status == "T" then
+    return file
+  elseif file.no_space then
+    return file.no_space
+  end
+  local function text(lines)
+    return #lines > 0 and table.concat(lines, "\n") .. "\n" or ""
+  end
+  local out = { hunks = {}, changes = {}, added = 0, removed = 0 }
+  local found = vim.text.diff(text(file.old_lines), text(file.new_lines), { result_type = "indices", ignore_whitespace = true, indent_heuristic = true })
+  local hunk
+  for _, h in ipairs(found) do
+    -- For an empty side it names the line before, like git
+    local change = { old = h[2] == 0 and h[1] + 1 or h[1], old_n = h[2], new = h[4] == 0 and h[3] + 1 or h[3], new_n = h[4] }
+    table.insert(out.changes, change)
+    out.removed, out.added = out.removed + change.old_n, out.added + change.new_n
+    if not hunk or change.new - CONTEXT > hunk.new + hunk.new_n then
+      local before = math.min(CONTEXT, change.old - 1)
+      hunk = { old = change.old - before, new = change.new - before, title = "" }
+      for i = hunk.old - 1, 1, -1 do -- git's rule for the title
+        if file.old_lines[i]:find("^[%a_$]") then
+          hunk.title = file.old_lines[i]:sub(1, 80)
+          break
+        end
+      end
+      table.insert(out.hunks, hunk)
+    end
+    local after = math.min(CONTEXT, #file.new_lines - change.new - change.new_n + 1)
+    hunk.old_n = change.old + change.old_n + after - hunk.old
+    hunk.new_n = change.new + change.new_n + after - hunk.new
+  end
+  file.no_space = out
+  return out
+end
+
 ---Whether a program wrote the file: nobody reads those line by line
 function M.is_generated(file)
   local name = vim.fs.basename(file.path)

@@ -1359,6 +1359,89 @@ test("zs switches to one column and back, on the same line", function()
   keys("gg")
 end)
 
+test("ignoring spaces: shown like git diff -w, sent like the real diff", function()
+  local dir = temp .. "/spaces"
+  vim.fn.mkdir(dir)
+  sh(dir, "git", "init", "-qb", "main")
+  write(dir .. "/a.rs", "fn first() {}\n\nfn run() {\n    one();\n    two();\n    three();\n    four();\n    five();\n}\n" .. numbered(30) .. "tail\n")
+  write(dir .. "/b.txt", numbered(12, { [6] = "\tsix" }))
+  local from = commit(dir, "base")
+  write(dir .. "/a.rs", "fn first() {}\n\nfn run() {\n    if ready {\n        one();\n        two();\n        three();\n    }\n    four();\n    five();\n}\n"
+    .. numbered(30, { [20] = { "line 20", "" }, [30] = "line  30" }) .. "tail!\n")
+  write(dir .. "/b.txt", numbered(12, { [6] = "  six " }))
+  local to, list = commit(dir, "spaces"), nil
+  git.diff(dir, from, to, function(err, result)
+    assert(not err, err)
+    list = result
+  end)
+  wait("diff", function()
+    return list
+  end)
+  local wanted = diff.parse(vim.system({ "git", "-C", dir, "diff", "-w", "--raw", "-z", "--patch", "--full-index", from, to }):wait().stdout)
+  local a, b = list[1], list[2]
+  local real = vim.deepcopy(a.changes)
+  for _, key in ipairs({ "hunks", "changes", "added", "removed" }) do
+    eq(diff.without_space(a)[key], wanted[1][key])
+  end
+  eq(a.changes, real)
+
+  local marks, id = require("review.marks"), "host/x/spaces!1"
+  local view = require("review.view").open("test", {})
+  view:show(list)
+  local function shown()
+    return vim.iter(view.rows):map(function(row)
+      return row.file == a and row.change and (row.new or -row.old) or nil
+    end):totable()
+  end
+  eq(#shown(), 8)
+  marks.set(id, a, true)
+  vim.fn.search("^        two();")
+  view:toggle_space()
+  eq(vim.api.nvim_get_current_line(), "        two();")
+  eq(shown(), { 4, 8, 32, 43 })
+  assert(view:badges():find("spaces ignored", 1, true))
+  marks.load(id, list)
+  eq(a.reviewed, true)
+
+  -- What GitLab gets for a line that looks unchanged: the real one
+  local drafts, mr = require("review.drafts"), { base = "b", start = "s", head = "h" }
+  local function sent(keys_)
+    if keys_ then
+      vim.cmd("normal! " .. keys_)
+    end
+    local position = drafts.position(drafts.new(view:commented(), mr), list, mr)
+    vim.cmd("normal! \27")
+    local range = position.line_range
+    return { position.old_line or 0, position.new_line or 0, range and range.start.type, range and range.start.line_code:match("_(.*)") }
+  end
+  eq(sent(), { 0, 6 })
+  eq(sent("Vj"), { 0, 7, "new", "7_6" })
+  view:toggle_one_column()
+  eq(vim.api.nvim_get_current_line(), "        three();")
+  eq(sent("Vk"), { 0, 7, "new", "7_6" })
+  view:toggle_one_column()
+  vim.api.nvim_set_current_win(view.win.old)
+  vim.fn.search("^    two();", "w")
+  eq(sent(), { 5, 0 })
+  view:toggle_space()
+  eq(vim.api.nvim_get_current_line(), "    two();")
+
+  -- Nothing but spaces: says so, keeps its comments, and the cursor comes back out of hidden lines
+  vim.api.nvim_set_current_win(view.win.new)
+  vim.fn.search("^  six ", "w")
+  view:toggle_space()
+  eq(view:row().kind, "gap")
+  assert(vim.fn.search("Only spaces changed", "nw") > 0)
+  view:toggle_space()
+  eq(vim.api.nvim_get_current_line(), "  six ")
+  view:set_threads({ { id = "t", path = "b.txt", side = "old", line = 6, notes = { { author = "Ann", at = "", body = "tab?" } } } })
+  view:toggle_space()
+  eq(vim.api.nvim_get_current_line(), "  six ")
+  eq(#vim.tbl_filter(function(row) return row.thread end, view.rows) > 0, true)
+  view:close()
+  open("5") -- it was behind this one
+end)
+
 test("a comment on removed and added lines comes back from GitLab as that", function()
   write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
     author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "block", system = false, resolved = false,

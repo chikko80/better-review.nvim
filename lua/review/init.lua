@@ -9,7 +9,7 @@ local view_module = require("review.view")
 
 local M = {}
 
-for name, value in pairs(store.read("settings")) do -- the last `zg`, `zs` and `zc`, also of an earlier nvim
+for name, value in pairs(store.read("settings")) do -- the last `zg`, `zs`, `zw` and `zc`, also of an earlier nvim
   vim.g["review_" .. name] = value
 end
 
@@ -754,6 +754,10 @@ keys = {
     view:toggle_one_column()
     set("one_column", view.one_column)
   end, "side by side / one column" },
+  { "n", "zw", function(view)
+    view:toggle_space()
+    set("ignore_space", view.ignore_space)
+  end, "ignore changes of spaces only / show them" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },

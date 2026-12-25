@@ -9,7 +9,8 @@ local M = {}
 ---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
 ---@param about table[]? rows that come first, see description.lua
-function M.build(files, unfolded, folded, comments, one_column, about)
+---@param ignore_space boolean? lines with other spaces only are not changed
+function M.build(files, unfolded, folded, comments, one_column, about, ignore_space)
   comments = comments or function()
     return {}
   end
@@ -22,6 +23,7 @@ function M.build(files, unfolded, folded, comments, one_column, about)
   end
   for _, file in ipairs(files) do
     local shown = unfolded[file.path] or {}
+    local changed = ignore_space and diff.without_space(file) or file
     local function push(row)
       row.file = file
       rows[#rows + 1] = row
@@ -46,15 +48,16 @@ function M.build(files, unfolded, folded, comments, one_column, about)
         elseif hidden then
           hidden.to = new + i
         else
-          hidden = { kind = "gap", from = new + i, to = new + i }
+          hidden = { kind = "gap", from = new + i, to = new + i, old_from = old + i }
           push(hidden)
         end
       end
       return hidden ~= nil
     end
 
-    local hunks, is_folded = file.hunks, folded and folded[file.path]
-    push({ kind = "header", closed = is_folded })
+    local hunks, is_folded = changed.hunks, folded and folded[file.path]
+    local only_space = #hunks == 0 and #file.hunks > 0
+    push({ kind = "header", closed = is_folded, changed = changed.added + changed.removed })
     if not is_folded then
       for _, comment in ipairs(comments(file.path)) do
         push(comment)
@@ -62,7 +65,9 @@ function M.build(files, unfolded, folded, comments, one_column, about)
     end
     if is_folded then
       hunks = {}
-    elseif file.binary or #file.hunks == 0 then
+    elseif only_space then
+      push({ kind = "note", text = "  Only spaces changed (zw shows it)" })
+    elseif file.binary or #hunks == 0 then
       push({ kind = "note", text = file.binary and "  No text to show (binary or submodule)" or "  No changed lines" })
     end
     local old, new, next_change = 1, 1, 1
@@ -76,7 +81,7 @@ function M.build(files, unfolded, folded, comments, one_column, about)
       end
       old, new = hunk.old, hunk.new
       while new < hunk.new + hunk.new_n or old < hunk.old + hunk.old_n do
-        local change = file.changes[next_change]
+        local change = changed.changes[next_change]
         if change and change.old == old and change.new == new then
           local pairs_ = diff.pair(file, change)
           for _, side in ipairs(one_column and { "old", "new" } or {}) do
@@ -97,7 +102,7 @@ function M.build(files, unfolded, folded, comments, one_column, about)
         end
       end
     end
-    if #hunks > 0 then
+    if #hunks > 0 or only_space and not is_folded then
       push_context(old, new, #file.new_lines - new + 1)
     end
     push({ kind = "blank" })
@@ -127,7 +132,7 @@ function M.text(row, side)
     local function count(number, what)
       return (" · %d %s%s"):format(number, what, number == 1 and "" or "s")
     end
-    return "▶ " .. text .. count(row.file.added + row.file.removed, "changed line")
+    return "▶ " .. text .. count(row.changed, "changed line")
       .. (row.comments and count(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
@@ -151,6 +156,9 @@ function M.find(rows, wanted)
         distance = row.text == wanted.text and 0 or 1
       elseif wanted.thread and row.kind == "line" and row[wanted.side] == wanted.thread.line then
         distance = 2 -- the comment is gone
+      elseif wanted.or_gap and row.kind == "gap" then
+        local line = wanted.new and wanted.new - row.from or wanted.old - row.old_from
+        distance = line >= 0 and line <= row.to - row.from and 0 or nil
       elseif wanted.kind == "line" and row.kind == "line" then
         for _, side in ipairs({ "old", "new" }) do
           if wanted[side] and row[side] then
