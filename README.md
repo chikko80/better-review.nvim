@@ -23,7 +23,7 @@ With lazy.nvim:
 
 ```lua
 return {
-  dir = "~/vsCodeProjects/review.nvim",
+  "chikko80/review.nvim",
   cmd = "Review",
   event = "SessionLoadPost", -- to come back after :restart
   keys = { { "<leader>gr", "<cmd>Review<cr>", desc = "Review merge request" } },
@@ -32,10 +32,11 @@ return {
 
 ## Try it without installing
 
-Go to a checkout of the project, start nvim with your own config plus this folder, and open a merge request:
+Clone this repo, go to a checkout of your project, start nvim with your own config plus the clone, and open a merge request:
 
 ```sh
-nvim -c 'set rtp+=~/vsCodeProjects/review.nvim | runtime plugin/review.lua'
+git clone https://github.com/chikko80/review.nvim ~/review.nvim
+nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 ```
 
 ```vim
