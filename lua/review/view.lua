@@ -73,6 +73,11 @@ local function header_rule(view, row)
   return vim.fn.strcharpart(after, 0, 1), vim.fn.strcharpart(after, 1), math.max(0, vim.fn.strdisplaywidth(text) - left)
 end
 
+---The end of a long path looks like its start, not like the line
+local function header_group(text)
+  return vim.startswith(text, "═") and "ReviewHeaderLine" or "ReviewHeader"
+end
+
 local function draw_header(view, buf, lnum, row, side)
   local _, right, from = header_rule(view, row)
   if side == "new" then
@@ -80,7 +85,8 @@ local function draw_header(view, buf, lnum, row, side)
   end
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
     ephemeral = true, virt_text_win_col = side == "old" and from or 0, hl_mode = "combine",
-    virt_text = { { side == "old" and ("═"):rep(vim.o.columns) or right, "ReviewHeader" } },
+    virt_text = side == "old" and { { ("═"):rep(vim.o.columns), "ReviewHeaderLine" } }
+      or { { right:sub(1, right:find("═", 1, true) - 1), "ReviewHeader" }, { ("═"):rep(vim.o.columns), "ReviewHeaderLine" } },
   })
 end
 
@@ -103,10 +109,10 @@ end
 
 local function draw_divider_row(view, buf, lnum)
   local row = view.rows[vim.fn.getwininfo(view.win.old)[1].topline + lnum]
-  local header = row and row.kind == "header"
+  local text = row and row.kind == "header" and header_rule(view, row)
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
     ephemeral = true, virt_text_win_col = 0,
-    virt_text = { { header and (header_rule(view, row)) or "│", header and "ReviewHeader" or "ReviewBorder" } },
+    virt_text = { { text or "│", text and header_group(text) or "ReviewBorder" } },
   })
 end
 
@@ -147,7 +153,8 @@ function M.numbers()
   local side = view and side_of(view, buf)
   if row and row.kind == "header" then
     local _, right = header_rule(view, row)
-    return "%#ReviewHeader#" .. (side == "old" and "  ════ " or vim.fn.strcharpart(right, 0, NUMBERS_WIDTH):gsub("%%", "%%%%"))
+    local text = side == "old" and "  ════ " or vim.fn.strcharpart(right, 0, NUMBERS_WIDTH)
+    return "%#" .. (side == "old" and "ReviewHeaderLine" or header_group(text)) .. "#" .. text:gsub("%%", "%%%%")
   end
   local number = row and row[side]
   local bar = " "
