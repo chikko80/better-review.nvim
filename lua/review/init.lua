@@ -741,6 +741,12 @@ local step_keys = {
       show_box(view, not view.box)
     end
   end, "show / hide the box with the commits" },
+  { { "n", "x" }, "gc", function(view)
+    if view.review:has_commits() then
+      show_box(view, true)
+      vim.api.nvim_set_current_win(view.win.commits)
+    end
+  end, "go to the box with the commits" },
 }
 
 box_keys = {
@@ -817,12 +823,7 @@ keys = {
   step_keys[1],
   step_keys[2],
   step_keys[3],
-  { "n", "gc", function(view)
-    if view.review:has_commits() then
-      show_box(view, true)
-      vim.api.nvim_set_current_win(view.win.commits)
-    end
-  end, "go to the box with the commits" },
+  step_keys[4],
   window_key,
   close_key,
   help_key,
