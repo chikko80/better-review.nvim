@@ -914,13 +914,19 @@ test("both styles of comments", function()
     end, threads.rows(thread, ...))
   end
   eq(text(16, false, "box"), {
-    "╭─[Ann]──────╮",
+    "╭─ Ann ──────╮",
     "│ short, but │",
     "│ wrapped    │",
-    "├─[↳ Bö]─────┤",
+    "├─ ↳ Bö ─────┤",
     "│ ok         │",
     "╰────────────╯",
   })
+  for _, row in ipairs(threads.rows(thread, 16, false, "box")) do
+    assert(row.filled)
+    if row.author then
+      assert(vim.tbl_contains({ "Ann", "↳ Bö" }, row.text:sub(row.head + 1, row.from)), row.text)
+    end
+  end
   eq(text(16, false, nil), {
     "├── Ann ────────",
     "│  short, but",

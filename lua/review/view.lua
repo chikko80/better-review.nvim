@@ -120,9 +120,15 @@ local function draw_row(view, win, buf, lnum)
           ephemeral = true, end_col = to, hl_group = group, priority = 20, strict = false,
         })
       end
+      if row.filled then
+        local cursor = api.nvim_win_get_cursor(win)[1] == lnum + 1 -- the mark hides 'cursorline'
+        mark(0, #row.text, cursor and "ReviewCommentCursor" or "ReviewComment")
+      end
       mark(0, row.head, row.border)
       if row.from then
-        mark(row.head, row.from, "ReviewCommentAuthor")
+        if row.author then
+          mark(row.head, row.from, "ReviewCommentAuthor")
+        end
         mark(row.from, #row.text, row.border)
       end
     end

@@ -57,10 +57,12 @@ function M.rows(thread, width, closed, style)
   local note
   ---@param border string group of the box
   ---@param head integer length of the box's part at the start
-  ---@param from integer? where the box goes on, after the author; without it the rest is plain text
-  local function push(text, border, head, from)
+  ---@param from integer? where the box goes on, after the author or the text
+  ---@param author boolean? there is an author in between, not text
+  local function push(text, border, head, from, author)
     rows[#rows + 1] = {
-      kind = "comment", text = text, border = border, head = head, from = from, thread = thread, note = note,
+      kind = "comment", text = text, border = border, head = head, from = from, author = author,
+      filled = style == "box" and not closed, thread = thread, note = note,
       side = thread.side or "new",
     }
   end
@@ -101,14 +103,14 @@ function M.rows(thread, width, closed, style)
     border = note.private and "ReviewYellow" or "ReviewCommentBorder"
     local size = vim.fn.strdisplaywidth(line.heading or line.text)
     if boxed and line.heading then
-      local text = (line.first and "╭─[" or "├─[") .. line.heading .. "]" .. ("─"):rep(inner - size - 1) .. (line.first and "╮" or "┤")
-      push(text, border, #text)
+      local text = (line.first and "╭─ " or "├─ ") .. line.heading .. " " .. ("─"):rep(inner - size - 1) .. (line.first and "╮" or "┤")
+      push(text, border, #"╭─ ", #"╭─ " + #line.heading, true)
     elseif boxed then
       local text = "│ " .. line.text .. (" "):rep(inner - size) .. " │"
-      push(text, border, #text)
+      push(text, border, #"│", #text - #"│")
     elseif line.heading then
       local corner = (not line.first or on_line) and "├── " or "╭── "
-      push(corner .. line.heading .. " " .. ("─"):rep(width - size - 5), border, #corner, #corner + #line.heading)
+      push(corner .. line.heading .. " " .. ("─"):rep(width - size - 5), border, #corner, #corner + #line.heading, true)
     else
       push("│  " .. line.text, border, #"│")
     end
