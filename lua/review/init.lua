@@ -192,9 +192,8 @@ local function remember()
   vim.g.ReviewOpen = #links > 0 and table.concat(links, " ") or nil
 end
 
----Opens the reviews again that were open before `:restart`.
-function M.reopen()
-  -- The session brought back the review's tab, but with nothing in it
+---The session brings back the review's tab too, but with nothing in it.
+function M.close_empty_tabs()
   for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
     local empty = vim.iter(vim.api.nvim_tabpage_list_wins(tab)):all(function(win)
       local buf = vim.api.nvim_win_get_buf(win)
@@ -204,6 +203,10 @@ function M.reopen()
       vim.cmd("tabclose " .. vim.api.nvim_tabpage_get_number(tab))
     end
   end
+end
+
+---Opens the reviews again that were open before `:restart`.
+function M.reopen()
   for link in (vim.g.ReviewOpen or ""):gmatch("%S+") do
     M.command(link)
   end

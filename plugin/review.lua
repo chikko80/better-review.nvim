@@ -8,6 +8,7 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
   callback = function()
     -- Not after a normal start: a session of last week may have a review in it
     if vim.v.startreason == "restart" and vim.g.ReviewOpen then
+      require("review").close_empty_tabs() -- now, or a config opens its sidebar in there
       loads = loads + 1
       local this = loads
       -- Later, and once: a config may load a session of its own (which closes all tabs) and open a sidebar

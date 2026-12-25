@@ -270,6 +270,17 @@ test("picks from the open merge requests", function()
   vim.ui.select = ui_select
 end)
 
+test("after :restart only the empty tabs of the session are closed", function()
+  vim.cmd("tabonly | enew")
+  eq(#vim.api.nvim_list_tabpages(), 1)
+  require("review").close_empty_tabs()
+  eq(#vim.api.nvim_list_tabpages(), 1) -- never the last one
+  vim.cmd("edit " .. temp .. "/some-file | tabnew")
+  require("review").close_empty_tabs()
+  eq(#vim.api.nvim_list_tabpages(), 1)
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "some-file")
+end)
+
 test("a failing wt only costs gd", function()
   fake_wt("echo 'hook needs approval' >&2; exit 1\n")
   open("5")
