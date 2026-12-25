@@ -17,7 +17,7 @@ function M.new(actions)
   local self = setmetatable({ spots = {}, actions = actions }, Peek)
   self.buf = api.nvim_create_buf(false, true)
   vim.bo[self.buf].bufhidden, vim.bo[self.buf].modifiable = "wipe", false
-  local width, height = math.floor(vim.o.columns * 0.8), math.floor(vim.o.lines * 0.8)
+  local width, height = math.floor(vim.o.columns * 0.95), math.floor(vim.o.lines * 0.9)
   self.win = api.nvim_open_win(self.buf, true, {
     relative = "editor", width = width, height = height, border = "rounded", style = "minimal",
     row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
