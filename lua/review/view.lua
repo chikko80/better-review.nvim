@@ -305,10 +305,12 @@ function View:go(lnum, top, col)
   lnum = math.max(1, math.min(lnum, #self.rows))
   local saved = api.nvim_win_call(self.win.new, function()
     vim.fn.winrestview({ lnum = lnum, col = col or 0, topline = top })
-    if not top and (lnum < vim.fn.line("w0") or lnum > vim.fn.line("w$")) then
+    -- line("w0") also applies 'scrolloff' now; done later, 'scrollbind' would move the other half once more
+    local first = vim.fn.line("w0")
+    if not top and (lnum < first or lnum > vim.fn.line("w$")) then
       vim.cmd("normal! zz")
     end
-    return vim.fn.winsaveview() -- 'scrolloff' may have moved it
+    return vim.fn.winsaveview()
   end)
   api.nvim_win_call(self.win.old, function()
     vim.fn.winrestview({ lnum = saved.lnum, col = saved.col, topline = saved.topline })
@@ -568,6 +570,7 @@ function M.open(title, keys)
     vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
     vim.bo[buf].filetype = name == "files" and "review-files" or "review"
     vim.bo[buf].modifiable = false
+    vim.b[buf].snacks_scroll = false -- jumps land at once, also with LazyVim's animated scrolling
     api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
     for _, key in ipairs(keys) do
       vim.keymap.set(key[1], key[2], function()

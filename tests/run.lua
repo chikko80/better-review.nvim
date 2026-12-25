@@ -384,6 +384,29 @@ test("a click in the file list goes to the file, or closes the folder", function
   stop()
 end)
 
+test("a jump keeps both sides together", function()
+  local child, lua, stop = second_nvim()
+  lua([=[
+    vim.opt.rtp:prepend(...)
+    vim.o.scrolloff = 4
+    view = require("review.view").open("test", { { "n", "}", function(v) v:jump("file", 1) end, "" } })
+    local files = {}
+    for i = 1, 60 do
+      local path = i .. ".lua"
+      files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+    end
+    view:show(files)
+    vim.api.nvim_set_current_win(view.win.new)
+  ]=], root)
+  for _, key in ipairs({ "\4", "\4", "\21", "}", "}", "}" }) do
+    vim.rpcrequest(child, "nvim_input", key)
+    vim.wait(100)
+    local top = lua("return { vim.fn.getwininfo(view.win.old)[1].topline, vim.fn.getwininfo(view.win.new)[1].topline }")
+    eq(top[1], top[2])
+  end
+  stop()
+end)
+
 test("scrolling the side without the cursor moves both", function()
   local child, lua, stop = second_nvim()
   lua([=[
