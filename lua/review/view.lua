@@ -34,7 +34,7 @@ end
 
 ---Colors a whole row, also right of the text (`line_hl_group` does nothing in ephemeral marks).
 local function mark_row(win, buf, lnum, group)
-  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete" or group == "ReviewComment") then
+  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete") then
     group = group .. "Cursor" -- the mark hides 'cursorline'
   end
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
@@ -115,10 +115,16 @@ local function draw_row(view, win, buf, lnum)
   end
   if row.kind == "comment" then
     if row.side == side then
-      mark_row(win, buf, lnum, "ReviewComment")
-      api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
-        ephemeral = true, end_col = #row.text, hl_group = row.group, priority = 20, strict = false,
-      })
+      local function mark(from, to, group)
+        api.nvim_buf_set_extmark(buf, ns, lnum, from, {
+          ephemeral = true, end_col = to, hl_group = group, priority = 20, strict = false,
+        })
+      end
+      mark(0, row.head, row.border)
+      if row.from then
+        mark(row.head, row.from, "ReviewCommentAuthor")
+        mark(row.from, #row.text, row.border)
+      end
     end
     return
   end

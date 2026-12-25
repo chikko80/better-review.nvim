@@ -48,15 +48,19 @@ local function wrap(text, width)
   return out
 end
 
----The rows of one thread
+---The rows of one thread: a box, open to the right, that hangs on its line of code
 ---@param width integer room for the text
 ---@param closed boolean? only one row
 function M.rows(thread, width, closed)
   local rows = {}
   local note
-  local function push(text, group)
+  ---@param border string group of the box
+  ---@param head integer length of the box's part at the start
+  ---@param from integer? where the box goes on, after the author; without it the rest is plain text
+  local function push(text, border, head, from)
     rows[#rows + 1] = {
-      kind = "comment", text = text, group = group, thread = thread, note = note, side = thread.side or "new",
+      kind = "comment", text = text, border = border, head = head, from = from, thread = thread, note = note,
+      side = thread.side or "new",
     }
   end
   local first = thread.notes[1]
@@ -65,12 +69,13 @@ function M.rows(thread, width, closed)
     if vim.fn.strdisplaywidth(text) > width then
       text = vim.fn.strcharpart(text, 0, width - 1) .. "…"
     end
-    push(text, "ReviewMuted")
+    push(text, "ReviewMuted", 0, 0)
     return rows
   end
+  local on_line = thread.path and thread.line and not thread.outdated
   for i, this in ipairs(thread.notes) do
     note = this
-    local about = { note.at ~= "" and M.age(note.at) or nil }
+    local about = { note.author, note.at ~= "" and M.age(note.at) or nil }
     if i == 1 then
       if thread.from and thread.from ~= thread.line then
         table.insert(about, ("lines %d-%d"):format(thread.from, thread.line))
@@ -78,13 +83,17 @@ function M.rows(thread, width, closed)
       table.insert(about, thread.outdated and "on an older version" or nil)
       table.insert(about, thread.resolved and "resolved" or nil)
     end
-    push(table.concat(vim.list_extend({ (i == 1 and "┏ " or "┃ ") .. note.author }, about), " · "), note.private and "ReviewYellow" or "ReviewPath")
+    local border = note.private and "ReviewYellow" or "ReviewCommentBorder"
+    local corner = (i > 1 or on_line) and "├── " or "╭── "
+    local heading = corner .. (i > 1 and "↳ " or "") .. table.concat(about, " · ") .. " "
+    push(heading .. ("─"):rep(width - vim.fn.strdisplaywidth(heading)), border, #corner, #heading)
     for _, line in ipairs(vim.split(vim.trim(note.body):gsub("\r", ""):gsub("\t", "  "), "\n", { plain = true })) do
-      for _, part in ipairs(wrap(line, width - 2)) do
-        push("┃ " .. part)
+      for _, part in ipairs(wrap(line, width - 3)) do
+        push("│  " .. part, border, #"│")
       end
     end
   end
+  push("╰" .. ("─"):rep(width - 1), rows[#rows].border, 0, 0)
   return rows
 end
 

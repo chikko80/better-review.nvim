@@ -73,7 +73,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
 | `]n` `[n` | next, previous comment |
-| `c` | write a comment on this line or the selected ones; on a comment: answer it, or change yours. `Ctrl-s` or `:w` saves, `q` cancels |
+| `c` | write a comment on this line or the selected ones; on a comment: answer it, or change yours. `Enter` saves, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
 | `d` | delete your comment, if it is not sent |
 | `Y` | copy your unsent comments as text, for an AI agent |
 | `S` | menu: send your comments (for everyone, or as drafts that only you see until you submit them on GitLab), copy or delete them, approve |
