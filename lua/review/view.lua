@@ -181,19 +181,73 @@ function M.numbers()
   return ("%%#%s#%5s %s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", number or "", bar)
 end
 
----winbuf.nvim's row of files, over the file list and the old half: as many as fit in the first, then the rest
-local function files_row(view, win)
-  local width, parts = api.nvim_win_get_width(view.win.files), { {}, {} }
-  local target = 1
-  for _, tab in ipairs(package.loaded["winbuf.render"].tabs(view.win.new)) do
-    local text = tab:gsub("%%#.-#", ""):gsub("%%@.-@", ""):gsub("%%X", ""):gsub("%%%%", "%%")
-    width = width - vim.fn.strdisplaywidth(text)
-    if width < 0 and #parts[1] > 0 then
-      target = 2
+---Splits a 'winbar' string into its characters
+---@return { [1]: string, [2]: string, [3]: string }[] character, highlight group, click function
+local function winbar_cells(text)
+  local cells, group, click = {}, "", ""
+  while text ~= "" do
+    local hl, on_click = text:match("^%%#(.-)#"), text:match("^%%@(.-)@")
+    if hl then
+      group, text = hl, text:sub(#hl + 4)
+    elseif on_click then
+      click, text = on_click, text:sub(#on_click + 4)
+    elseif vim.startswith(text, "%X") then
+      click, text = "", text:sub(3)
+    else
+      local char = vim.startswith(text, "%%") and "%" or vim.fn.strcharpart(text, 0, 1, true)
+      table.insert(cells, { char, group, click })
+      for _ = 2, vim.fn.strdisplaywidth(char) do
+        table.insert(cells, { "", group, click }) -- a wide character
+      end
+      text = text:sub(char == "%" and 3 or #char + 1)
     end
-    table.insert(parts[target], tab)
   end
-  return table.concat(parts[win == view.win.files and 1 or 2]) .. "%#WinBufFill#%<"
+  return cells
+end
+
+---One row over all three windows, like over a file: winbuf.nvim's files, and the current file at the end
+local function row_cells(view, width)
+  local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
+  local right, file = {}, view.current
+  if file then
+    local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(file.added, file.removed)
+    local room = width - #cells - #winbar_cells(counts) - 2
+    local path = file.path
+    if vim.fn.strdisplaywidth(path) > room then
+      path = room > 10 and "…" .. vim.fn.strcharpart(path, vim.fn.strcharlen(path) - room + 1) or ""
+    end
+    right = winbar_cells("%#ReviewPath#" .. path:gsub("%%", "%%%%") .. counts)
+  end
+  while #cells + #right < width do
+    table.insert(cells, { " ", "WinBufFill", "" })
+  end
+  return vim.list_slice(vim.list_extend(cells, right), 1, width)
+end
+
+---The part of that row over one of the windows
+local function row_part(view, win)
+  local first = vim.fn.getwininfo(view.win.files)[1].wincol
+  local last = vim.fn.getwininfo(view.win.new)[1]
+  local info = vim.fn.getwininfo(win)[1]
+  local cells = row_cells(view, last.wincol + last.width - first)
+  view:fill_seams(cells, first)
+  local out, group, click = {}, nil, ""
+  for i = info.wincol - first + 1, info.wincol - first + info.width do
+    local cell = cells[i]
+    if not cell then
+      break
+    end
+    if cell[3] ~= click then
+      click = cell[3]
+      table.insert(out, click == "" and "%X" or "%@" .. click .. "@")
+    end
+    if cell[2] ~= group then
+      group = cell[2]
+      table.insert(out, "%#" .. group .. "#")
+    end
+    table.insert(out, cell[1] == "%" and "%%" or cell[1])
+  end
+  return table.concat(out)
 end
 
 ---'winbar': the frame's top line with the current file, and the row of files if winbuf.nvim is there
@@ -207,8 +261,8 @@ function M.title()
     return (text:gsub("%%", "%%%%"))
   end
   local tabs = package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs -- only our fork has it
-  if tabs and win ~= view.win.new then
-    return files_row(view, win)
+  if tabs then
+    return row_part(view, win)
   elseif win == view.win.files then
     return ("%%#ReviewBorder#─ %%#ReviewMuted#Files · %d %%#ReviewBorder#"):format(#view.files)
   end
@@ -218,9 +272,6 @@ function M.title()
   end
   local path = "%#ReviewBorder#─ %#ReviewPath#%<" .. escape(file.path) .. " %#ReviewBorder#"
   local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%#ReviewBorder#─"):format(file.added, file.removed)
-  if tabs then
-    return path .. counts
-  end
   return win == view.win.old and path or "%#ReviewBorder#" .. counts
 end
 
@@ -315,6 +366,45 @@ function View:show_current()
       end
     end
   end
+end
+
+---Neovim draws the lines between the windows through the row of files too. This puts a window of one
+---character on each of these two places, with what the row has there.
+function View:fill_seams(cells, first)
+  local seams = {}
+  for i, name in ipairs({ "files", "old" }) do
+    local info = vim.fn.getwininfo(self.win[name])[1]
+    seams[i] = { info.winrow - 1, info.wincol - 1 + info.width, cells[info.wincol + info.width - first + 1] }
+  end
+  if vim.deep_equal(seams, self.seams) then
+    return
+  end
+  self.seams = seams
+  vim.schedule(function() -- not while drawing
+    if not self:on_screen() or self.seams ~= seams then
+      return
+    end
+    for i, seam in ipairs(seams) do
+      local name, cell = "seam" .. i, seam[3] or { " ", "WinBufFill" }
+      if not self.buf[name] then
+        self.buf[name] = api.nvim_create_buf(false, true)
+        vim.bo[self.buf[name]].bufhidden = "hide"
+      end
+      api.nvim_buf_set_lines(self.buf[name], 0, -1, false, { cell[1] })
+      api.nvim_buf_set_extmark(self.buf[name], ns, 0, 0, { end_col = #cell[1], hl_group = cell[2] })
+      local config = {
+        relative = "editor", row = seam[1], col = seam[2], width = 1, height = 1, focusable = false, zindex = 2,
+        style = "minimal", border = "none",
+      }
+      if self.win[name] and api.nvim_win_is_valid(self.win[name]) then
+        api.nvim_win_set_config(self.win[name], config)
+      else
+        config.noautocmd = true
+        self.win[name] = api.nvim_open_win(self.buf[name], false, config)
+        vim.wo[self.win[name]][0].winhighlight = "NormalFloat:Normal"
+      end
+    end
+  end)
 end
 
 ---Neovim draws the line between the halves in every row, so it would cut the line above a file in two.
@@ -691,7 +781,7 @@ function View:detach()
     return
   end
   local function close()
-    for _, name in ipairs({ "divider", "old", "files" }) do
+    for _, name in ipairs({ "seam1", "seam2", "divider", "old", "files" }) do
       if win[name] and api.nvim_win_is_valid(win[name]) and not pcall(api.nvim_win_close, win[name], true) then
         api.nvim_win_set_buf(win[name], other_file()) -- the last window of nvim
       end
@@ -706,7 +796,7 @@ function View:detach()
   else
     close()
   end
-  self.win = {}
+  self.win, self.seams = {}, nil
 end
 
 ---First half of an update: leaves a window that shows something else now.

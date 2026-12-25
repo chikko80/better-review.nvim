@@ -597,6 +597,35 @@ test("the review is shown, left and moved like a file", function()
   vim.api.nvim_set_current_win(right)
 end)
 
+test("with winbuf.nvim there is one row of files over the whole review", function()
+  package.loaded["winbuf.render"] = {
+    tabs = function()
+      return { "%#A#%@v:lua.first@ 100%% " .. ("é"):rep(40) .. " %X", "%#B#%@v:lua.second@ !5 Better cart %X" }
+    end,
+  }
+  keys("gg}") -- to the second file
+  local want = " 100% " .. ("é"):rep(40) .. "  !5 Better cart "
+  local function top_row()
+    vim.cmd("redraw!")
+    local text = ""
+    for col = 1, vim.o.columns do
+      text = text .. vim.fn.screenstring(1, col)
+    end
+    return text
+  end
+  vim.wait(1000, function() -- the places between the windows are filled a moment later
+    return not top_row():find("│", 1, true)
+  end, 10)
+  local row = top_row()
+  eq(vim.fn.strcharpart(row, 0, vim.fn.strcharlen(want)), want)
+  eq(row:find("│", 1, true), nil)
+  assert(vim.endswith(row, " link  +1 -1 "), row)
+  local bar = vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true })
+  assert(bar.str:find("+1 -1", 1, true))
+  package.loaded["winbuf.render"] = nil
+  vim.cmd("redraw!")
+end)
+
 test("Enter shows the whole file, and only its changes again", function()
   keys("gg/line ten<CR>")
   local folded = vim.api.nvim_buf_get_lines(0, 0, -1, false)
