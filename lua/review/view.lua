@@ -747,6 +747,13 @@ function View:render(before)
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
+  local count = {}
+  for _, thread in ipairs(self.threads) do
+    count[thread.path or ""] = (count[thread.path or ""] or 0) + 1
+  end
+  for _, row in ipairs(self.rows) do
+    row.comments = row.closed and count[row.file.path] or nil
+  end
   self.spans = threads.spans(self.rows, function(thread)
     return self:is_closed(thread)
   end, self.one_column)
@@ -800,10 +807,18 @@ function View:jump(what, step)
     lnum = self.went.lnum -- the animation (it sets 'virtualedit') is still on its way there
   end
   for _ = 1, vim.v.count1 do
-    local i = lnum + step
-    while self.rows[i] and not matches(self.rows, i) do
+    local i = lnum
+    repeat
+      if what == "comment" and self.rows[i].comments and (step == 1 or i ~= lnum) then -- in a closed file
+        local file = self.rows[i].file
+        self.folded[file.path] = false
+        self:render()
+        while step == -1 and self.rows[i + 1] and self.rows[i + 1].file == file do
+          i = i + 1
+        end
+      end
       i = i + step
-    end
+    until not self.rows[i] or matches(self.rows, i)
     lnum = self.rows[i] and i or lnum
   end
   if api.nvim_get_current_win() ~= self.win.files then
@@ -830,7 +845,7 @@ end
 
 ---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
 function View:marked(file)
-  self.folded[file.path] = file.reviewed or nil
+  self.folded[file.path] = file.reviewed
   self:render()
   if not file.reviewed or api.nvim_get_current_win() == self.win.files then
     return
@@ -869,6 +884,23 @@ function View:commented_rows(first, last)
     place.first = { side = other, line = line, text = file[other .. "_lines"][line] }
   end
   return place
+end
+
+---Closes the file under the cursor to its first line, or opens it
+function View:toggle_fold()
+  local file = self:file()
+  if file then
+    self.folded[file.path] = not self.folded[file.path]
+    self:render()
+  end
+end
+
+---@param closed boolean
+function View:fold_all(closed)
+  for _, file in ipairs(self.files) do
+    self.folded[file.path] = closed
+  end
+  self:render()
 end
 
 ---What a new comment is about: the selected lines, or the one under the cursor.
@@ -917,7 +949,7 @@ function View:toggle()
   if row and row.file then
     local path = row.file.path
     if self.folded[path] then
-      self.folded[path] = nil
+      self.folded[path] = false
     elseif row.kind == "gap" then
       self:unfold(row)
     else
@@ -1056,7 +1088,7 @@ function View:go_to_line(path, line, col, text)
   if not line then
     return false
   elseif self.folded[path] then
-    self.folded[path] = nil
+    self.folded[path] = false
     self:render()
   end
   local function find()

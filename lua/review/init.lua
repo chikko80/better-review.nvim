@@ -104,7 +104,12 @@ function Review:show_files(files, version)
   self.shown = version
   marks.load(self.id, files)
   for _, file in ipairs(files) do
-    self.view.folded[file.path] = file.reviewed or nil
+    local folded = self.view.folded
+    if file.reviewed then
+      folded[file.path] = true
+    elseif folded[file.path] ~= false then -- false: opened by the user, stays open
+      folded[file.path] = require("review.diff").is_generated(file) or nil
+    end
   end
   local picked = version.picked
   self.view.part = picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
@@ -728,6 +733,9 @@ keys = {
   { "n", "S", function(view)
     view.review:finish()
   end, "submit the review, approve" },
+  { "n", "za", view_key("toggle_fold"), "close the file to one line / open it" },
+  { "n", "zM", view_key("fold_all", true), "close all files" },
+  { "n", "zR", view_key("fold_all", false), "open all files" },
   { "n", "zg", function()
     set("grey_unfolded", vim.g.review_grey_unfolded == false)
     vim.cmd("redraw!")

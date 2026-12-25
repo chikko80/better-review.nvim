@@ -5,7 +5,7 @@ local M = {}
 
 ---@param files table[]
 ---@param unfolded table<string, true|table<integer, true>> per path: everything, or some lines of the new side
----@param folded table<string, true>? paths of which only the header is shown
+---@param folded table<string, boolean>? paths of which only the header is shown
 ---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
 function M.build(files, unfolded, folded, comments, one_column)
@@ -51,8 +51,8 @@ function M.build(files, unfolded, folded, comments, one_column)
       return hidden ~= nil
     end
 
-    push({ kind = "header" })
     local hunks, is_folded = file.hunks, folded and folded[file.path]
+    push({ kind = "header", closed = is_folded })
     if not is_folded then
       for _, comment in ipairs(comments(file.path)) do
         push(comment)
@@ -118,7 +118,15 @@ function M.text(row, side)
   if row.kind == "line" then
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
-    return ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and " ✓" or "") -- the new half draws over it, but search finds it
+    local text = ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and " ✓" or "") -- the new half draws over it, but search finds it
+    if not row.closed then
+      return text
+    end
+    local function count(number, what)
+      return (" · %d %s%s"):format(number, what, number == 1 and "" or "s")
+    end
+    return "▶ " .. text .. count(row.file.added + row.file.removed, "changed line")
+      .. (row.comments and count(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
   elseif row.kind == "comment" then

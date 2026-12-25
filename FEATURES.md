@@ -21,6 +21,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 ## Done after that
 
 - 4: Pick which commits to see, always some in a row
+- 11: Fold files; generated files start folded
 - 22: Mark a file as reviewed
 - 24: Marks are saved, and stay on unchanged files after new commits
 - 26: Comment on a line or several lines
@@ -33,9 +34,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 
 1. Comments and approve. One way of writing comments, two places to send them: merge requests from other people get them on GitLab; merge requests from my own agents get them sent to an AI agent, which fixes them. How they reach the agent (clipboard, a file, or straight into its terminal pane) is not decided.
    - 36: Let scripts and agents read or add comments
-2. Then
-   - 11: Fold files; generated files start folded
-3. After that, order not decided
+2. Then, order not decided
    - 3: Review local changes or any commits, without a merge request
    - 5: Preselect only commits that are new since my last review
    - 6: Continue a saved review
