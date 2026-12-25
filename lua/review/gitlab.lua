@@ -98,7 +98,7 @@ local function list(repo, endpoint, cb)
   page(1)
 end
 
-local my_id = {} ---@type table<string, integer> host -> the user's id
+local my_id, my_name = {}, {} ---@type table<string, integer>, table<string, string> by host
 
 local function me(repo, cb)
   if my_id[repo.host] then
@@ -112,9 +112,13 @@ local function me(repo, cb)
     if not ok or type(user) ~= "table" or not user.id then
       return cb("GitLab does not say who you are")
     end
-    my_id[repo.host] = user.id
+    my_id[repo.host], my_name[repo.host] = user.id, user.name
     cb(nil, user.id)
   end)
+end
+
+function M.my_name(repo)
+  return my_name[repo.host] or "You"
 end
 
 ---All comments, as threads. Notes the user can change or delete have `edit`, see M.edit.

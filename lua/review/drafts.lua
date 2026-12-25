@@ -58,14 +58,40 @@ local function find(draft, files)
 end
 
 ---The threads to show: those of GitLab, with the drafts in them
-function M.merge(threads, drafts, files)
+---@param changes table[]? what GitLab's threads do not have yet: { draft, author } is new, { edit, body } changed, { edit } deleted
+function M.merge(threads, drafts, files, changes)
+  local changed, new = {}, {}
+  for _, change in ipairs(changes or {}) do
+    if change.draft then
+      new[#new + 1] = { draft = change.draft, author = change.author, at = change.draft.at, body = change.draft.body, sending = true }
+    else
+      changed[change.edit] = change
+    end
+  end
   local out, by_id = {}, {}
   for _, thread in ipairs(threads) do
-    local copy = vim.tbl_extend("force", thread, { notes = vim.list_slice(thread.notes) })
-    out[#out + 1], by_id[thread.id] = copy, copy
+    local notes = {}
+    for _, note in ipairs(thread.notes) do
+      local change = changed[note.edit]
+      if not change then
+        notes[#notes + 1] = note
+      elseif change.body then
+        notes[#notes + 1] = vim.tbl_extend("force", note, { body = change.body })
+      end
+    end
+    if #notes > 0 then
+      local copy = vim.tbl_extend("force", thread, { notes = notes })
+      out[#out + 1], by_id[thread.id] = copy, copy
+    end
   end
   for _, draft in ipairs(drafts) do
-    local note = { author = "You, not sent", at = draft.at, body = draft.body, draft = draft, private = true }
+    new[#new + 1] = { author = "You, not sent", at = draft.at, body = draft.body, draft = draft, private = true }
+  end
+  for _, note in ipairs(new) do
+    local draft = note.draft
+    if note.sending then
+      note.draft = nil
+    end
     local thread = by_id[draft.reply_to]
     if thread then
       table.insert(thread.notes, note)

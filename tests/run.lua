@@ -896,8 +896,9 @@ test("own comments on GitLab are changed there", function()
   eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "mine", "here" })
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { "better" })
   keys("<CR>")
-  wait("change", function()
-    return #posts() == before + 1
+  assert(vim.fn.search("better", "nw") > 0) -- on screen before GitLab knows
+  wait("change, and what GitLab has then", function()
+    return #posts() == before + 1 and vim.fn.search("mine", "nw") > 0
   end)
   eq(posts()[before + 1], { body = "better" })
   keys("gg/mine<CR>c")
@@ -928,9 +929,9 @@ test("own comments on GitLab are changed there", function()
   write(temp .. "/discussions.json", "[]")
   keys("d")
   vim.fn.confirm = confirm
-  wait("deleted", function()
-    return said("Deleted on GitLab")
-  end)
+  eq(vim.fn.search("mine", "nw"), 0) -- gone at once
+  assert(vim.fn.search("theirs", "nw") > 0)
+  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "review.leave" }) -- waits for GitLab
   eq(#posts(), before + 1)
   wait("no comments", function()
     return vim.fn.search("theirs", "nw") == 0
@@ -957,8 +958,11 @@ test("without a review, a comment is posted at once; R starts and ends one", fun
   end)
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { "at once" })
   keys("<CR>")
+  assert(vim.fn.search("at once", "nw") > 0) -- on screen before GitLab knows
+  keys("gg/at once<CR>d")
+  assert(said("still on its way"))
   wait("posted", function()
-    return said("Posted on GitLab")
+    return #posts() == before + 2 and vim.fn.search("at once", "nw") == 0
   end)
   eq(#posts(), before + 2)
   eq({ posts()[before + 2].body, posts()[before + 2].position.new_line }, { "at once", 12 })
@@ -994,6 +998,60 @@ test("without a review, a comment is posted at once; R starts and ends one", fun
   eq(bar():find("REVIEW", 1, true), nil)
   eq(#posts(), before + 2)
   keys("gg")
+end)
+
+test("nothing is lost if GitLab refuses", function()
+  open("5")
+  local function comment(lnum, text)
+    keys("gg/^line " .. lnum .. "$<CR>c")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+  end
+  local function unsent()
+    return vim.tbl_map(function(draft) return draft.body end, require("review.drafts").all("gitlab.example.com/acme/web/shop!5"))
+  end
+  comment(12, "refused 1")
+  keys("<CR>")
+  comment(13, "still writing") -- when the answer comes: the first one waits for this window
+  local before = #posts()
+  vim.wait(500)
+  eq(vim.api.nvim_get_current_line(), "still writing")
+  keys("<Esc>")
+  wait("the refused one again", function()
+    return vim.bo.filetype == "markdown" and vim.api.nvim_get_current_line() == "refused 1"
+  end)
+  keys("<CR>")
+  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "review.leave" }) -- closing nvim: kept for the next time
+  eq(unsent(), { "refused 1" })
+  open("5")
+  comment(13, "refused 2")
+  keys("<CR>")
+  comment(53, "fine")
+  keys("<CR>")
+  eq(unsent(), { "refused 1", "refused 2", "fine" })
+  local select, confirm = vim.ui.select, vim.fn.confirm
+  vim.ui.select = function(items, _, cb) cb(items[2]) end
+  keys("S")
+  wait("refusal", function()
+    return said("Sent 0 of 3 comments")
+  end)
+  eq(unsent(), { "refused 1", "refused 2", "fine" })
+  assert(vim.wo.winhighlight:find("ReviewYellow", 1, true))
+  vim.ui.select = function(items, _, cb) cb(items[#items]) end
+  vim.fn.confirm = function() return 1 end
+  keys("S")
+  vim.ui.select, vim.fn.confirm = select, confirm
+  eq(unsent(), {})
+  keys("gg")
+end)
+
+test("changes show before GitLab's list has them", function()
+  local merge = require("review.drafts").merge
+  local threads = { { id = "t", notes = { { body = "a", edit = "1" }, { body = "b", edit = "2" } } }, { id = "u", notes = { { body = "c", edit = "3" } } } }
+  local out = merge(threads, {}, {}, { { edit = "1", body = "A" }, { edit = "3" }, { draft = { id = "n", body = "new", reply_to = "t" }, author = "Me" } })
+  eq(#out, 1)
+  eq(vim.tbl_map(function(note) return note.body end, out[1].notes), { "A", "b", "new" })
+  eq({ out[1].notes[3].author, out[1].notes[3].draft }, { "Me" })
+  eq(threads[1].notes[1].body, "a")
 end)
 
 test("a comment follows its line to newer commits", function()

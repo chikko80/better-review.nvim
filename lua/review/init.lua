@@ -108,16 +108,77 @@ end
 
 function Review:fetch_threads()
   local head = self.mr.head
+  self.fetches = (self.fetches or 0) + 1
+  local number = self.fetches
+  local included = vim.tbl_filter(function(change)
+    return change.done
+  end, self.changes)
   gitlab.threads(self.repo, self.iid, head, function(err, threads)
     if self.view.closed or head ~= self.mr.head then
       return
     elseif err then
       return warn("Cannot show the comments: " .. err)
+    elseif number < (self.shown_fetch or 0) then
+      return -- a later one was faster
     end
+    self.shown_fetch = number
+    self:forget(included)
     self.threads = threads
     self:show_threads()
   end)
 end
+
+function Review:forget(changes)
+  self.changes = vim.tbl_filter(function(change)
+    return not vim.tbl_contains(changes, change)
+  end, self.changes)
+end
+
+---Shows a change at once, while GitLab is still being told
+---@param change table see drafts.merge
+---@param request fun(cb: fun(err: string?))
+---@param failed fun(err: string) the change is off the screen again
+function Review:change(change, request, failed)
+  table.insert(self.changes, change)
+  self:show_threads()
+  request(function(err)
+    if err then
+      self:forget({ change })
+    end
+    change.done = true
+    if not self.view.closed then
+      self:show_threads()
+      self:fetch_threads()
+    end
+    if err then
+      failed(err)
+    end
+  end)
+end
+
+local leaving = false
+
+---Before nvim closes: what is on screen has to get to GitLab. A new comment that does not is kept as an unsent one.
+local function finish_changes()
+  leaving = true
+  vim.wait(10000, function()
+    return vim.iter(reviews):all(function(_, review)
+      return vim.iter(review.changes):all(function(change)
+        return change.done
+      end)
+    end)
+  end, 20)
+  for _, review in pairs(reviews) do
+    for _, change in ipairs(review.changes) do
+      if change.draft and not change.done then
+        drafts.save(review.id, change.draft)
+      end
+    end
+  end
+  leaving = false
+end
+
+vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("review.leave", {}), callback = finish_changes })
 
 ---In a review, comments wait here until they are sent together. Else each one is posted at once.
 function Review:reviewing()
@@ -143,7 +204,7 @@ end
 
 function Review:show_threads()
   self:show_mode()
-  self.view:set_threads(drafts.merge(self.threads, drafts.all(self.id), self.view.files))
+  self.view:set_threads(drafts.merge(self.threads, drafts.all(self.id), self.view.files, self.changes))
 end
 
 ---Changes a comment that is on GitLab already
@@ -156,15 +217,11 @@ function Review:edit(note, text)
       if new == "" then
         return warn("Not changed: a comment cannot be empty")
       end
-      gitlab.edit(self.repo, self.iid, note, new, function(err)
-        if err then
-          vim.notify("GitLab did not take the change: " .. err, vim.log.levels.ERROR)
-          return self:edit(note, new)
-        end
-        vim.notify("Changed on GitLab")
-        if not self.view.closed then
-          self:fetch_threads()
-        end
+      self:change({ edit = note.edit, body = new }, function(cb)
+        gitlab.edit(self.repo, self.iid, note, new, cb)
+      end, function(err)
+        vim.notify("GitLab did not take the change: " .. err, vim.log.levels.ERROR)
+        self:edit(note, new)
       end)
     end,
   })
@@ -178,6 +235,8 @@ function Review:comment(answer)
     return warn("Go to a line of code or a comment first")
   elseif answer and not about.thread then
     return warn("Go to a comment first")
+  elseif about.thread and (about.thread.notes[1].sending or about.note and about.note.sending) then
+    return warn("This comment is still on its way to GitLab, try again in a second")
   elseif not answer and about.note and about.note.edit then
     return self:edit(about.note)
   end
@@ -214,15 +273,17 @@ function Review:write(draft, title, text)
           self:show_threads()
         end
       elseif new ~= "" then
-        self:send(vim.tbl_extend("force", draft, { body = new }), self.view.files, self.mr, function(err)
-          if err then
-            vim.notify("GitLab did not take the comment: " .. err, vim.log.levels.ERROR)
-            return self:write(draft, title, new)
+        local comment = vim.tbl_extend("force", draft, {
+          id = ("sending-%d"):format(vim.uv.hrtime()), body = new, at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        })
+        self:change({ draft = comment, author = gitlab.my_name(self.repo) }, function(cb)
+          self:send(comment, self.view.files, self.mr, cb)
+        end, function(err)
+          if leaving then -- no window any more to try again in
+            return drafts.save(self.id, comment)
           end
-          vim.notify("Posted on GitLab")
-          if not self.view.closed then
-            self:fetch_threads()
-          end
+          vim.notify("GitLab did not take the comment: " .. err, vim.log.levels.ERROR)
+          self:write(draft, title, new)
         end)
       end
     end,
@@ -238,7 +299,9 @@ end
 function Review:delete_comment()
   local row = self.view:row()
   local note = row and row.note
-  if not (note and (note.draft or note.edit)) then
+  if note and note.sending then
+    return warn("This comment is still on its way to GitLab, try again in a second")
+  elseif not (note and (note.draft or note.edit)) then
     return warn("Go to a comment of yours")
   end
   local text = vim.fn.strcharpart((note.body:gsub("%s+", " ")), 0, 60)
@@ -249,14 +312,10 @@ function Review:delete_comment()
     drafts.delete(self.id, note.draft)
     return self:show_threads()
   end
-  gitlab.delete(self.repo, self.iid, note, function(err)
-    if err then
-      return vim.notify("GitLab did not delete the comment: " .. err, vim.log.levels.ERROR)
-    end
-    vim.notify("Deleted on GitLab")
-    if not self.view.closed then
-      self:fetch_threads()
-    end
+  self:change({ edit = note.edit }, function(cb)
+    gitlab.delete(self.repo, self.iid, note, cb)
+  end, function(err)
+    vim.notify("GitLab did not delete the comment: " .. err, vim.log.levels.ERROR)
   end)
 end
 
@@ -280,7 +339,8 @@ function Review:send_comments()
     local function done(err)
       self.sending = false
       if err then
-        vim.notify(("Sent %d of %d comments, then: %s"):format(sent, #list, err), vim.log.levels.ERROR)
+        vim.notify(("Sent %d of %d comments, the others are still here. Try again with S. GitLab: %s"):format(sent, #list, err),
+          vim.log.levels.ERROR)
       else
         vim.notify(("Sent %d comments"):format(sent))
         self:set_reviewing(false)
@@ -298,6 +358,10 @@ function Review:send_comments()
         return done(err)
       end
       drafts.delete(self.id, draft)
+      table.insert(self.changes, { draft = draft, author = gitlab.my_name(self.repo), done = true })
+      if not self.view.closed then
+        self:show_threads()
+      end
       sent = sent + 1
       next_one()
     end)
@@ -382,10 +446,11 @@ function Review:definition()
   end
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   local function still_here()
-    return not view.closed
-      and vim.api.nvim_get_current_win() == win
-      and view:row() == row
-      and vim.deep_equal(vim.api.nvim_win_get_cursor(win), cursor)
+    if view.closed or vim.api.nvim_get_current_win() ~= win then
+      return false
+    end
+    local now = view:row() -- another table if comments came in meanwhile
+    return now and now.file == row.file and now.new == row.new and vim.api.nvim_win_get_cursor(win)[2] == cursor[2]
   end
   if not self.folder.path then
     if self.folder.err then
@@ -569,7 +634,7 @@ local function open(repo, iid)
   end
   local mr = gitlab.cached(repo, iid)
   local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys)
-  review = setmetatable({ id = id, threads = {}, repo = repo, iid = iid, mr = mr, view = view }, Review)
+  review = setmetatable({ id = id, threads = {}, changes = {}, repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
   view.on_close = remember
   remember()
