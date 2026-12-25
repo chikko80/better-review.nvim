@@ -79,10 +79,11 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. |
+| `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
 Colors can be set too, see [Colors](#colors).
 
-The review behaves like a file: it opens in the current window, `:buffer` or `Ctrl-o` leave it and come back to the same place, and a split puts a file next to it. The file list and the old half follow the window with the new half.
+By default the review behaves like a file: it opens in the current window, `:buffer` or `Ctrl-o` leave it and come back to the same place, and a split puts a file next to it. The file list and the old half follow the window with the new half.
 
 With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is also in the row of files of its split, and its keys to switch, move and close files work on the review.
 

@@ -260,7 +260,7 @@ function M.title()
   local function escape(text)
     return (text:gsub("%%", "%%%%"))
   end
-  local tabs = package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs -- only our fork has it
+  local tabs = not view.own_tab and package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs -- only our fork has it
   if tabs then
     return row_part(view, win)
   elseif win == view.win.files then
@@ -699,7 +699,11 @@ end
 
 ---Runs `show` in the review's window. The jump list has the review in it, so Ctrl-o leads back.
 function View:open_code(show)
-  api.nvim_set_current_win(self.win.new)
+  if self.own_tab then
+    vim.cmd("tab split")
+  else
+    api.nvim_set_current_win(self.win.new)
+  end
   local ok, err = pcall(show)
   if not ok then
     vim.notify(tostring(err), vim.log.levels.ERROR)
@@ -855,7 +859,12 @@ function View:arrive()
   -- A split of one of our windows shows the same again. Put it next to the whole review, with a file in it.
   for _, name in ipairs({ "new", "old", "files" }) do
     for _, win in ipairs(windows_with(self.buf[name])) do
-      if win ~= self.win[name] then
+      if win ~= self.win[name] and self.own_tab and api.nvim_win_get_tabpage(win) ~= api.nvim_win_get_tabpage(self.win.new) then
+        -- Ctrl-o out of a followed definition: back to the review itself
+        vim.bo[self.buf[name]].buflisted = false
+        api.nvim_set_current_win(self.win[name])
+        api.nvim_win_close(win, true)
+      elseif win ~= self.win[name] then
         local same_row = api.nvim_win_get_position(win)[1] == api.nvim_win_get_position(self.win[name])[1]
         local host = self.win.new
         self:save_position()
@@ -926,6 +935,10 @@ function View:focus()
         host = win -- the split that has it in its row of files
       end
     end
+    if not host and self.own_tab then
+      vim.cmd("tabnew")
+      vim.bo.bufhidden = "wipe" -- the empty buffer
+    end
     host = host or find_window()
     api.nvim_win_set_buf(host, self.buf.new)
     update()
@@ -944,7 +957,9 @@ function View:close()
   api.nvim_del_augroup_by_id(self.group)
   self:detach()
   for _, win in ipairs(api.nvim_buf_is_loaded(self.buf.new) and windows_with(self.buf.new) or {}) do
-    if package.loaded["winbuf.actions"] then
+    if self.own_tab and #api.nvim_list_tabpages() > 1 and #api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(win)) == 1 then
+      api.nvim_win_close(win, true)
+    elseif package.loaded["winbuf.actions"] and not self.own_tab then
       package.loaded["winbuf.actions"].close_buf(self.buf.new, true, win)
     else
       api.nvim_win_set_buf(win, other_file(win))
@@ -956,16 +971,17 @@ function View:close()
   end
 end
 
----Opens a review with nothing in it yet, in the current window.
+---Opens a review with nothing in it yet, in the current window or (vim.g.review_own_tab) in a new tab page.
 ---@param title string
 ---@param keys { [1]: string|string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
 function M.open(title, keys)
   colors.setup()
   local self = setmetatable({
     title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, closed_dirs = {}, win = {}, buf = {},
+    own_tab = vim.g.review_own_tab == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new" }) do
-    local buf = api.nvim_create_buf(name == "new", true)
+    local buf = api.nvim_create_buf(name == "new" and not self.own_tab, true)
     self.buf[name], by_buf[buf] = buf, self
     vim.bo[buf].buftype, vim.bo[buf].swapfile = "nofile", false
     vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
@@ -991,7 +1007,8 @@ function M.open(title, keys)
       self:click()
     end, { buffer = self.buf.files })
   end
-  vim.b[self.buf.new].winbuf_include, vim.b[self.buf.new].winbuf_name = true, title
+  vim.b[self.buf.new].winbuf_include = not self.own_tab
+  vim.b[self.buf.new].winbuf_name = title
   self.buf.divider = api.nvim_create_buf(false, true)
   by_buf[self.buf.divider] = self
   vim.bo[self.buf.divider].bufhidden = "hide"

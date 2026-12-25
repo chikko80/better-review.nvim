@@ -698,6 +698,37 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   eq(vim.api.nvim_win_get_cursor(0), spot)
   eq(line(), "added after 50")
 
+  -- With vim.g.review_own_tab the review and the code each have a tab page
+  keys("q")
+  becomes("added.lua")
+  vim.g.review_own_tab = true
+  open("5")
+  vim.g.review_own_tab = nil
+  becomes("files old new")
+  eq({ #vim.api.nvim_list_tabpages(), vim.bo.buflisted }, { 2, false })
+  wait("folder", function()
+    return list_text():find("folder: ready") ~= nil
+  end)
+  win = vim.api.nvim_get_current_win()
+  keys("gg/added after 50<CR>3lgd")
+  wait("definition", function()
+    return vim.api.nvim_buf_get_name(0):find("src/added.lua", 1, true) ~= nil
+  end)
+  becomes("added.lua")
+  eq(#vim.api.nvim_list_tabpages(), 3)
+  keys("<C-o>")
+  becomes("files old new")
+  eq({ #vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_win(), line() }, { 2, win, "added after 50" })
+  vim.cmd("tabnext")
+  becomes("added.lua")
+  open("5")
+  eq({ #vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_win() }, { 2, win })
+  keys("q")
+  becomes("added.lua")
+  eq(#vim.api.nvim_list_tabpages(), 1)
+  open("5")
+  keys("gg/added after 50<CR>")
+
   messages = {}
   keys("k<Tab><Tab>")
   eq(line(), "line 50")
