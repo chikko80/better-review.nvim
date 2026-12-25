@@ -147,7 +147,7 @@ local function draw_divider_row(view, buf, lnum)
   local text = row and row.kind == "header" and header_rule(view, row)
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
     ephemeral = true, virt_text_win_col = 0,
-    virt_text = { { text or "│", text and header_group(text) or "ReviewBorder" } },
+    virt_text = { { text or "│", text and header_group(text) or view:frame_group() } },
   })
 end
 
@@ -234,7 +234,7 @@ end
 ---One row over all three windows, like over a file: winbuf.nvim's files, and the current file at the end
 local function row_cells(view, width)
   local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
-  local mode = view.mode and "%#ReviewYellow#" .. view.mode .. "  " or ""
+  local mode = view.mode and "%#ReviewBadge# " .. view.mode .. " %#ReviewPath#  " or ""
   local right, file = winbar_cells(mode), view.current
   if file then
     local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(file.added, file.removed)
@@ -277,10 +277,27 @@ local function row_part(view, win)
   return table.concat(out)
 end
 
----What is going on, at the top right; nil for nothing
+function View:frame_group()
+  return self.mode and "ReviewYellow" or "ReviewBorder"
+end
+
+function View:color_frame()
+  for _, name in ipairs({ "files", "old", "new" }) do
+    local win = self.win[name]
+    if win and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == self.buf[name] then
+      vim.wo[win][0].winhighlight = ("CursorLine:ReviewCursorLine,WinBar:@,WinBarNC:@,WinSeparator:@"):gsub("@", self:frame_group())
+    end
+  end
+end
+
+---What is going on, as a badge at the top right, and the frame gets its color; nil for nothing
 ---@param text string?
 function View:set_mode(text)
   self.mode = text
+  self:color_frame()
+  if self.win.divider and api.nvim_win_is_valid(self.win.divider) then
+    api.nvim__redraw({ win = self.win.divider, valid = false })
+  end
   api.nvim__redraw({ winbar = true })
 end
 
@@ -298,16 +315,16 @@ function M.title()
   if tabs then
     return row_part(view, win)
   elseif win == view.win.files then
-    return ("%%#ReviewBorder#─ %%#ReviewMuted#Files · %d %%#ReviewBorder#"):format(#view.files)
+    return ("%%*─ %%#ReviewMuted#Files · %d %%*"):format(#view.files)
   end
-  local mode = win == view.win.new and view.mode and " %#ReviewYellow#" .. view.mode or ""
+  local mode = win == view.win.new and view.mode and " %#ReviewBadge# " .. view.mode .. " %*" or ""
   local file = view.current
   if not file then
-    return "%#ReviewBorder#─ %#ReviewPath#" .. escape(view.title) .. mode .. " %#ReviewBorder#"
+    return "%*─ %#ReviewPath#" .. escape(view.title) .. mode .. " %*"
   end
-  local path = "%#ReviewBorder#─ %#ReviewPath#%<" .. escape(file.path) .. " %#ReviewBorder#"
-  local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%#ReviewBorder#─"):format(file.added, file.removed)
-  return win == view.win.old and path or "%#ReviewBorder#" .. mode .. counts
+  local path = "%*─ %#ReviewPath#%<" .. escape(file.path) .. " %*"
+  local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%*─"):format(file.added, file.removed)
+  return win == view.win.old and path or "%*" .. mode .. counts
 end
 
 -- File list ------------------------------------------------------------------
@@ -786,7 +803,6 @@ local function options(win, buf, extra)
     number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", foldenable = false, wrap = false,
     list = false, spell = false, cursorline = true, cursorlineopt = "line", colorcolumn = "", conceallevel = 0,
     winbar = "%!v:lua.require'review.view'.title()",
-    winhighlight = "CursorLine:ReviewCursorLine,WinBar:ReviewBorder,WinBarNC:ReviewBorder,WinSeparator:ReviewBorder",
     fillchars = "wbr:─,eob: ,vert:│", statuscolumn = "",
   }
   for name, value in pairs(vim.tbl_extend("force", defaults, extra)) do
@@ -985,6 +1001,7 @@ function View:attach(win)
   for _, name in ipairs({ "files", "old" }) do
     vim.b[self.buf[name]].winbuf_host = win
   end
+  self:color_frame()
   self:place_divider()
   local shown, saved = api.nvim_win_call(win, vim.fn.winsaveview), self.saved
   if saved and (saved.force or saved.lnum == shown.lnum) then

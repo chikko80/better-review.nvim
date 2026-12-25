@@ -77,7 +77,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `a` | answer a comment, also your own |
 | `d` | delete your comment, also if it is on GitLab; asks first, `Enter` is yes |
 | `Y` | copy your unsent comments as text, for an AI agent |
-| `R` | start a review: your comments wait on this computer, and the top line says how many. Again: end it. It stays on when you close nvim |
+| `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half |
@@ -118,7 +118,7 @@ Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.
 
 ## Colors
 
-Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor` (all in `lua/review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
+Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor`, `ReviewBadge` (a review is on) (all in `lua/review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
 
 ```lua
 vim.api.nvim_create_autocmd("ColorScheme", {

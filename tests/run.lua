@@ -966,6 +966,7 @@ test("without a review, a comment is posted at once; R starts and ends one", fun
 
   keys("R")
   assert(bar():find("REVIEW · 0 not sent", 1, true), bar())
+  assert(vim.wo.winhighlight:find("WinSeparator:ReviewYellow", 1, true), vim.wo.winhighlight)
   keys("q")
   open("5") -- still in it
   view = vim.api.nvim_get_current_win()
@@ -989,6 +990,7 @@ test("without a review, a comment is posted at once; R starts and ends one", fun
   eq(bar():find("REVIEW", 1, true), nil)
   keys("R")
   keys("R") -- nothing written: just ends
+  assert(vim.wo.winhighlight:find("WinSeparator:ReviewBorder", 1, true), vim.wo.winhighlight)
   eq(bar():find("REVIEW", 1, true), nil)
   eq(#posts(), before + 2)
   keys("gg")
