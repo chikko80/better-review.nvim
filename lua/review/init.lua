@@ -3,6 +3,7 @@ local drafts = require("review.drafts")
 local git = require("review.git")
 local gitlab = require("review.gitlab")
 local marks = require("review.marks")
+local store = require("review.store")
 local view_module = require("review.view")
 
 local M = {}
@@ -118,7 +119,30 @@ function Review:fetch_threads()
   end)
 end
 
+---In a review, comments wait here until they are sent together. Else each one is posted at once.
+function Review:reviewing()
+  return store.read(self.id, "mode").review == true or #drafts.all(self.id) > 0
+end
+
+function Review:set_reviewing(on)
+  store.write(self.id, "mode", { review = on })
+  self:show_mode()
+end
+
+function Review:show_mode()
+  self.view:set_mode(self:reviewing() and ("REVIEW · %d not sent"):format(#drafts.all(self.id)) or nil)
+end
+
+---Starts a review, or ends it
+function Review:toggle_reviewing()
+  if #drafts.all(self.id) > 0 then
+    return self:finish()
+  end
+  self:set_reviewing(not self:reviewing())
+end
+
 function Review:show_threads()
+  self:show_mode()
   self.view:set_threads(drafts.merge(self.threads, drafts.all(self.id), self.view.files))
 end
 
@@ -126,7 +150,7 @@ end
 ---@param text string? what was typed before, if GitLab did not take it
 function Review:edit(note, text)
   require("review.input").open({
-    title = note.private and "Change your draft on GitLab" or "Change your comment on GitLab",
+    title = "Change your comment on GitLab",
     text = text or (note.body:gsub("\r", "")),
     save = function(new)
       if new == "" then
@@ -170,39 +194,66 @@ function Review:comment(answer)
     local lines = about.from == about.line and "" .. about.line or about.from .. "-" .. about.line
     title = ("Comment on %s:%s"):format(vim.fs.basename(about.file.path), lines)
   end
+  self:write(draft, title)
+end
+
+---Opens the window for a new or unsent comment
+---@param text string? what was typed before, if GitLab did not take it
+function Review:write(draft, title, text)
+  local reviewing = self:reviewing()
   require("review.input").open({
     title = title,
-    text = draft.body,
-    save = function(text)
-      drafts.save(self.id, vim.tbl_extend("force", draft, {
-        id = draft.id or ("draft-%d-%d"):format(os.time(), vim.uv.hrtime()), body = text, at = draft.at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
-      }))
-      if not self.view.closed then
-        self:show_threads()
+    text = text or draft.body,
+    enter = reviewing and "save" or "post to GitLab",
+    save = function(new)
+      if reviewing then
+        drafts.save(self.id, vim.tbl_extend("force", draft, {
+          id = draft.id or ("draft-%d-%d"):format(os.time(), vim.uv.hrtime()), body = new, at = draft.at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        }))
+        if not self.view.closed then
+          self:show_threads()
+        end
+      elseif new ~= "" then
+        self:send(vim.tbl_extend("force", draft, { body = new }), self.view.files, self.mr, function(err)
+          if err then
+            vim.notify("GitLab did not take the comment: " .. err, vim.log.levels.ERROR)
+            return self:write(draft, title, new)
+          end
+          vim.notify("Posted on GitLab")
+          if not self.view.closed then
+            self:fetch_threads()
+          end
+        end)
       end
     end,
   })
 end
 
+function Review:send(draft, files, mr, cb)
+  gitlab.send(self.repo, self.iid, {
+    body = draft.body, reply_to = draft.reply_to, position = draft.path and drafts.position(draft, files, mr) or nil,
+  }, cb)
+end
+
 function Review:delete_comment()
   local row = self.view:row()
   local note = row and row.note
-  if not (note and note.private) then
-    return warn("Go to a draft of yours, or a comment you have not sent")
+  if not (note and (note.draft or note.edit)) then
+    return warn("Go to a comment of yours")
   end
   local text = vim.fn.strcharpart((note.body:gsub("%s+", " ")), 0, 60)
-  local question = note.draft and "Delete this comment?" or "Delete this draft on GitLab?"
+  local question = note.draft and "Delete this comment?" or "Delete this comment on GitLab, for everyone?"
   if vim.fn.confirm(question .. "\n" .. text, "&Yes\n&No", 2) ~= 1 then
     return
   elseif note.draft then
     drafts.delete(self.id, note.draft)
     return self:show_threads()
   end
-  gitlab.delete_draft(self.repo, self.iid, note, function(err)
+  gitlab.delete(self.repo, self.iid, note, function(err)
     if err then
-      return vim.notify("GitLab did not delete the draft: " .. err, vim.log.levels.ERROR)
+      return vim.notify("GitLab did not delete the comment: " .. err, vim.log.levels.ERROR)
     end
-    vim.notify("Deleted the draft on GitLab")
+    vim.notify("Deleted on GitLab")
     if not self.view.closed then
       self:fetch_threads()
     end
@@ -211,15 +262,14 @@ end
 
 function Review:copy_comments()
   if #drafts.all(self.id) == 0 then
-    return warn("You have no comments that are not sent. Write one with c")
+    return warn("You have no comments that are not sent. Start a review with R, then write some with c")
   end
   vim.fn.setreg("+", drafts.text(self.view.threads, self.view.title))
   vim.notify(("Copied %d of your comments"):format(#drafts.all(self.id)))
 end
 
 ---Sends one after the other. What is sent is deleted here at once, so nothing is sent twice.
----@param private boolean
-function Review:send_comments(private)
+function Review:send_comments()
   if self.sending then
     return warn("Still sending")
   end
@@ -232,7 +282,8 @@ function Review:send_comments(private)
       if err then
         vim.notify(("Sent %d of %d comments, then: %s"):format(sent, #list, err), vim.log.levels.ERROR)
       else
-        vim.notify(("Sent %d %s"):format(sent, private and "drafts, only you see them. Submit them on GitLab" or "comments"))
+        vim.notify(("Sent %d comments"):format(sent))
+        self:set_reviewing(false)
       end
       if not self.view.closed then
         self:show_threads()
@@ -242,9 +293,7 @@ function Review:send_comments(private)
     if not draft then
       return done()
     end
-    gitlab.send(self.repo, self.iid, {
-      body = draft.body, reply_to = draft.reply_to, position = draft.path and drafts.position(draft, files, mr) or nil,
-    }, private, function(err)
+    self:send(draft, files, mr, function(err)
       if err then
         return done(err)
       end
@@ -273,11 +322,8 @@ function Review:finish()
       { "Copy as text for an AI agent", function()
         self:copy_comments()
       end },
-      { "Send to GitLab as drafts, only you see them", function()
-        self:send_comments(true)
-      end },
       { "Send to GitLab, everyone sees them", function()
-        self:send_comments(false)
+        self:send_comments()
       end },
       choices[1],
       { "Delete them", function()
@@ -285,6 +331,7 @@ function Review:finish()
           for _, draft in ipairs(drafts.all(self.id)) do
             drafts.delete(self.id, draft)
           end
+          self:set_reviewing(false)
           self:show_threads()
         end
       end },
@@ -458,19 +505,22 @@ keys = {
   end, "file is reviewed / not reviewed" },
   { { "n", "x" }, "c", function(view)
     view.review:comment()
-  end, "write a comment; on a comment: change yours, or answer" },
+  end, "comment; on a comment: change yours, or answer" },
   { "n", "a", function(view)
     view.review:comment(true)
   end, "answer a comment, also your own" },
   { "n", "d", function(view)
     view.review:delete_comment()
-  end, "delete your draft or unsent comment" },
+  end, "delete your comment" },
   { "n", "Y", function(view)
     view.review:copy_comments()
   end, "copy your comments as text, for an AI agent" },
+  { "n", "R", function(view)
+    view.review:toggle_reviewing()
+  end, "start a review: comments wait until S; again: end it" },
   { "n", "S", function(view)
     view.review:finish()
-  end, "send or delete your comments, approve" },
+  end, "submit the review, approve" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
@@ -524,6 +574,7 @@ local function open(repo, iid)
   view.on_close = remember
   remember()
   view:show({}, "Loading…")
+  review:show_mode()
   review:set_folder({ text = "waiting for GitLab" })
   review:fetch()
   if mr then

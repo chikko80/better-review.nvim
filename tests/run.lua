@@ -207,7 +207,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *draft_notes*) cat %s/drafts.json 2>/dev/null || echo '[]';; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp), true)
 write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
@@ -801,6 +801,7 @@ test("comments are written, changed, copied and sent", function()
     keys("<CR>")
     eq(vim.api.nvim_get_current_win(), view)
   end
+  keys("R")
   type_comment("gg/^line 50 changed<CR>Vj", "two lines")
   assert(shown("lines 50-51"))
   type_comment("gg/^line 12$<CR>", "unchanged line")
@@ -849,7 +850,7 @@ test("comments are written, changed, copied and sent", function()
     end))
   end
   keys("S")
-  eq(choices, 5)
+  eq(choices, 4)
   wait("sent", function()
     return said("Sent 3 comments")
   end)
@@ -912,35 +913,84 @@ test("own comments on GitLab are changed there", function()
     eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "" })
     keys("<Esc>")
   end
+  local confirm, answer, asked = vim.fn.confirm, 2, 0
+  vim.fn.confirm = function()
+    asked = asked + 1
+    return answer
+  end
+  before = #posts()
+  keys("gg/theirs<CR>d")
+  eq(asked, 0)
+  keys("gg/mine<CR>d")
+  vim.wait(200)
+  eq({ asked, #posts() }, { 1, before })
+  answer = 1
   write(temp .. "/discussions.json", "[]")
-  open("5")
+  keys("d")
+  vim.fn.confirm = confirm
+  wait("deleted", function()
+    return said("Deleted on GitLab")
+  end)
+  eq(#posts(), before + 1)
   wait("no comments", function()
     return vim.fn.search("theirs", "nw") == 0
   end)
   keys("gg")
 end)
 
-test("a draft on GitLab is deleted there, after a yes", function()
-  write(temp .. "/drafts.json", vim.json.encode({ { id = 9, note = "my draft", position = { position_type = "text" } } }))
-  local before = #posts()
+test("without a review, a comment is posted at once; R starts and ends one", function()
   open("5")
-  wait("draft", function()
-    return vim.fn.search("my draft", "nw") > 0
-  end)
-  local confirm, answer = vim.fn.confirm, 2
-  vim.fn.confirm = function()
-    return answer
+  local view = vim.api.nvim_get_current_win()
+  local function bar()
+    return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str
   end
-  keys("gg/my draft<CR>d")
-  vim.wait(200)
-  eq(#posts(), before)
-  answer = 1
-  write(temp .. "/drafts.json", "[]")
-  keys("d")
-  vim.fn.confirm = confirm
-  wait("deleted", function()
-    return #posts() == before + 1 and vim.fn.search("my draft", "nw") == 0
+  local function type_comment(text)
+    keys("gg/^line 12$<CR>c")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+  end
+  local before = #posts()
+  type_comment("")
+  type_comment("refused") -- comes back, the text is not lost
+  wait("the text again", function()
+    return vim.bo.filetype == "markdown" and vim.api.nvim_get_current_line() == "refused"
   end)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "at once" })
+  keys("<CR>")
+  wait("posted", function()
+    return said("Posted on GitLab")
+  end)
+  eq(#posts(), before + 2)
+  eq({ posts()[before + 2].body, posts()[before + 2].position.new_line }, { "at once", 12 })
+  eq(bar():find("REVIEW", 1, true), nil)
+
+  keys("R")
+  assert(bar():find("REVIEW · 0 not sent", 1, true), bar())
+  keys("q")
+  open("5") -- still in it
+  view = vim.api.nvim_get_current_win()
+  type_comment("later")
+  eq(vim.api.nvim_get_current_win(), view)
+  assert(bar():find("REVIEW · 1 not sent", 1, true), bar())
+  local select, confirm = vim.ui.select, vim.fn.confirm
+  vim.ui.select = function(_, _, cb) -- closed without choosing
+    cb(nil)
+  end
+  keys("R")
+  assert(bar():find("REVIEW · 1 not sent", 1, true), bar())
+  vim.ui.select = function(items, _, cb)
+    cb(items[#items])
+  end
+  vim.fn.confirm = function()
+    return 1
+  end
+  keys("R")
+  vim.ui.select, vim.fn.confirm = select, confirm
+  eq(bar():find("REVIEW", 1, true), nil)
+  keys("R")
+  keys("R") -- nothing written: just ends
+  eq(bar():find("REVIEW", 1, true), nil)
+  eq(#posts(), before + 2)
   keys("gg")
 end)
 
@@ -1232,13 +1282,13 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
-test("only reads from GitLab, but for sending and changing comments, and approving", function()
+test("only reads from GitLab, but for sending, changing and deleting comments, and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/draft_notes/9" or put == project .. "/5/discussions/t1/notes/1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
-      or call == project .. "/5/draft_notes?per_page=100&page=1" or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+      or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
   end
 end)
 

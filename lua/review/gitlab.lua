@@ -42,7 +42,7 @@ end
 
 ---Sets where a thread is
 local function place(thread, pos, head)
-  if pos and (pos.new_path or pos.old_path) then -- a draft about everything has a position without a path
+  if pos then
     thread.path = pos.new_path or pos.old_path
     thread.side = pos.new_line and "new" or "old"
     thread.line = pos.new_line or pos.old_line
@@ -117,39 +117,7 @@ local function me(repo, cb)
   end)
 end
 
-local function threads_of(repo, iid, head, id, cb)
-  list(repo, endpoint_of(repo, iid, "/discussions"), function(err, discussions)
-    if err then
-      return cb(err)
-    end
-    list(repo, endpoint_of(repo, iid, "/draft_notes"), function(draft_err, drafts)
-      if draft_err then
-        return cb(draft_err)
-      end
-      local threads, by_id = {}, {}
-      for _, discussion in ipairs(discussions) do
-        local thread = thread_of(discussion, head, id)
-        if thread then
-          threads[#threads + 1], by_id[thread.id] = thread, thread
-        end
-      end
-      for _, draft in ipairs(drafts) do
-        local note = { author = "You, draft on GitLab", at = "", body = draft.note, private = true, edit = "/draft_notes/" .. draft.id }
-        local thread = by_id[draft.discussion_id]
-        if thread then
-          table.insert(thread.notes, note)
-        else
-          thread = { id = "gitlab-draft-" .. draft.id, notes = { note } }
-          place(thread, draft.position, head)
-          threads[#threads + 1] = thread
-        end
-      end
-      cb(nil, threads)
-    end)
-  end)
-end
-
----All comments, as threads, with the user's own drafts on GitLab. Notes the user can change have `edit`, see M.edit.
+---All comments, as threads. Notes the user can change or delete have `edit`, see M.edit.
 ---@param head string the commit that is shown
 ---@param cb fun(err: string?, threads: table[]?)
 function M.threads(repo, iid, head, cb)
@@ -157,7 +125,16 @@ function M.threads(repo, iid, head, cb)
     if me_err then
       return cb(me_err)
     end
-    threads_of(repo, iid, head, id, cb)
+    list(repo, endpoint_of(repo, iid, "/discussions"), function(err, discussions)
+      if err then
+        return cb(err)
+      end
+      local threads = {}
+      for _, discussion in ipairs(discussions) do
+        threads[#threads + 1] = thread_of(discussion, head, id)
+      end
+      cb(nil, threads)
+    end)
   end)
 end
 
@@ -173,30 +150,25 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete_draft and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit, M.delete and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
----@param private boolean as a draft, that only the user sees until they submit it on GitLab
 ---@param cb fun(err: string?)
-function M.send(repo, iid, comment, private, cb)
-  if private then
-    return post(repo, endpoint_of(repo, iid, "/draft_notes"),
-      { note = comment.body, position = comment.position, in_reply_to_discussion_id = comment.reply_to }, cb)
-  end
+function M.send(repo, iid, comment, cb)
   local rest = comment.reply_to and ("/discussions/%s/notes"):format(comment.reply_to) or "/discussions"
   post(repo, endpoint_of(repo, iid, rest), { body = comment.body, position = comment.position }, cb)
 end
 
----Changes the text of a comment or draft that is on GitLab
+---Changes the text of a comment that is on GitLab
 ---@param note table one with `edit`
 ---@param cb fun(err: string?)
 function M.edit(repo, iid, note, text, cb)
-  post(repo, endpoint_of(repo, iid, note.edit), { [note.private and "note" or "body"] = text }, cb, "PUT")
+  post(repo, endpoint_of(repo, iid, note.edit), { body = text }, cb, "PUT")
 end
 
----Deletes a draft that is on GitLab
+---Deletes a comment that is on GitLab
 ---@param note table one with `edit`
 ---@param cb fun(err: string?)
-function M.delete_draft(repo, iid, note, cb)
+function M.delete(repo, iid, note, cb)
   post(repo, endpoint_of(repo, iid, note.edit), vim.empty_dict(), cb, "DELETE")
 end
 

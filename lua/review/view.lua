@@ -234,15 +234,16 @@ end
 ---One row over all three windows, like over a file: winbuf.nvim's files, and the current file at the end
 local function row_cells(view, width)
   local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
-  local right, file = {}, view.current
+  local mode = view.mode and "%#ReviewYellow#" .. view.mode .. "  " or ""
+  local right, file = winbar_cells(mode), view.current
   if file then
     local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(file.added, file.removed)
-    local room = width - #cells - #winbar_cells(counts) - 2
+    local room = width - #cells - #right - #winbar_cells(counts) - 2
     local path = file.path
     if vim.fn.strdisplaywidth(path) > room then
       path = room > 10 and "…" .. vim.fn.strcharpart(path, vim.fn.strcharlen(path) - room + 1) or ""
     end
-    right = winbar_cells("%#ReviewPath#" .. path:gsub("%%", "%%%%") .. counts)
+    right = winbar_cells(mode .. "%#ReviewPath#" .. path:gsub("%%", "%%%%") .. counts)
   end
   while #cells + #right < width do
     table.insert(cells, { " ", "WinBufFill", "" })
@@ -276,6 +277,13 @@ local function row_part(view, win)
   return table.concat(out)
 end
 
+---What is going on, at the top right; nil for nothing
+---@param text string?
+function View:set_mode(text)
+  self.mode = text
+  api.nvim__redraw({ winbar = true })
+end
+
 ---'winbar': the frame's top line with the current file, and the row of files if winbuf.nvim is there
 function M.title()
   local win = vim.g.statusline_winid
@@ -292,13 +300,14 @@ function M.title()
   elseif win == view.win.files then
     return ("%%#ReviewBorder#─ %%#ReviewMuted#Files · %d %%#ReviewBorder#"):format(#view.files)
   end
+  local mode = win == view.win.new and view.mode and " %#ReviewYellow#" .. view.mode or ""
   local file = view.current
   if not file then
-    return "%#ReviewBorder#─ %#ReviewPath#" .. escape(view.title) .. " %#ReviewBorder#"
+    return "%#ReviewBorder#─ %#ReviewPath#" .. escape(view.title) .. mode .. " %#ReviewBorder#"
   end
   local path = "%#ReviewBorder#─ %#ReviewPath#%<" .. escape(file.path) .. " %#ReviewBorder#"
   local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%#ReviewBorder#─"):format(file.added, file.removed)
-  return win == view.win.old and path or "%#ReviewBorder#" .. counts
+  return win == view.win.old and path or "%#ReviewBorder#" .. mode .. counts
 end
 
 -- File list ------------------------------------------------------------------

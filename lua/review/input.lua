@@ -2,7 +2,7 @@
 local api = vim.api
 local M = {}
 
----@param opts { title: string, text: string?, save: fun(text: string) }
+---@param opts { title: string, text: string?, enter: string?, save: fun(text: string) }
 function M.open(opts)
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
@@ -13,7 +13,7 @@ function M.open(opts)
   local win = api.nvim_open_win(buf, true, {
     relative = "editor", width = width, height = height, border = "rounded", style = "minimal",
     row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
-    title = " " .. opts.title .. " ", footer = " Enter save · Shift-Enter new line · Esc cancel ", footer_pos = "right",
+    title = " " .. opts.title .. " ", footer = (" Enter %s · Shift-Enter new line · Esc cancel "):format(opts.enter or "save"), footer_pos = "right",
   })
   vim.wo[win][0].wrap, vim.wo[win][0].linebreak = true, true
 

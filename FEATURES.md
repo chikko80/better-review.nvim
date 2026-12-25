@@ -24,7 +24,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 24: Marks are saved, and stay on unchanged files after new commits
 - 26: Comment on a line or several lines
 - 29: See the team's comments
-- 32: Send as comment, approve, or draft
+- 32: Send comments at once or together as a review, approve
 - 35: Copy all comments as text for an AI agent
 - 30, one half: Jump to the next comment
 
