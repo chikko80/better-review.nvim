@@ -32,7 +32,7 @@ function M.setup()
   local accent = color({ "Function", "Directory" }, "fg", "#61afef")
   local muted = color({ "Comment", "LineNr" }, "fg", "#7f848e")
   local add, delete = mix(green, base, 0.15), mix(red, base, 0.16)
-  local comment = mix(accent, base, 0.10)
+  local comment = mix(text, base, 0.03)
   local groups = {
     ReviewAdd = { bg = add },
     ReviewAddCursor = { bg = mix(text, add, 0.12) },
