@@ -724,7 +724,7 @@ test("generated files are known by name or by what they say at the top", functio
   eq(generated("a.rs", late), false)
 end)
 
-test("za closes files, and nothing in them is lost", function()
+test("zf closes files, and nothing in them is lost", function()
   local view = require("review.view").open("test", {})
   local function file(path)
     return { path = path, old_path = path, status = "A", added = 3, removed = 0, old_lines = {}, new_lines = { "a", "b", "c" },
@@ -775,7 +775,7 @@ test("generated files start closed, one opened by hand stays open", function()
   end
   eq(closed(), { "src/added.lua" })
   assert(vim.fn.search("added.lua", "w") > 0)
-  keys("za")
+  keys("zf")
   eq(closed(), {})
   local before = view.files
   view.review:load() -- as for new commits
