@@ -132,6 +132,12 @@ function Review:definition()
     text = row.file.new_lines[row.new],
     col = cursor[2],
     still_here = still_here,
+    in_review = function(file, line, col, text)
+      local folder = vim.uv.fs_realpath(self.folder.path)
+      local real = vim.uv.fs_realpath(file)
+      local relative = folder and real and vim.fs.relpath(folder, real)
+      return relative ~= nil and view:go_to_line(relative, line, col, text)
+    end,
     open = function(show)
       view:open_code(show)
     end,
@@ -175,7 +181,7 @@ keys = {
   { "n", "<CR>", view_key("toggle"), "whole file / only changes; on hidden lines: show them" },
   { "n", "gd", function(view)
     view.review:definition()
-  end, "go to definition, Ctrl-o comes back" },
+  end, "go to definition (in the review if it has that file), Ctrl-o comes back" },
   { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half" },
   { "n", "q", view_key("close"), "close the review" },
   { "n", "?", help, "this help" },

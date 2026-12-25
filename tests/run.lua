@@ -67,6 +67,7 @@ vim.fn.mkdir(repo)
 sh(repo, "git", "init", "-qb", "main")
 write(repo .. "/src/cart.lua", numbered(100))
 write(repo .. "/src/gone.lua", "a\nb\n")
+write(repo .. "/src/helper.lua", "x\ny\n") -- stays as it is
 write(repo .. "/src/old name.lua", numbered(20))
 write(repo .. "/logo.png", "\0\1\2")
 write(repo .. "/no_newline.txt", "one\ntwo")
@@ -648,6 +649,7 @@ end)
 
 test("gd asks about the right place, Ctrl-o comes back", function()
   local asked
+  local target = { "/src/helper.lua", 1, 0 }
   local empty_answers = 2 -- like a server that is still loading
   vim.lsp.config("fake", {
     filetypes = { "lua" },
@@ -660,8 +662,8 @@ test("gd asks about the right place, Ctrl-o comes back", function()
             asked = params
             empty_answers = empty_answers - 1
             callback(nil, empty_answers < 0 and {
-              uri = vim.uri_from_fname(worktree .. "/src/added.lua"),
-              range = { start = { line = 1, character = 0 }, ["end"] = { line = 1, character = 1 } },
+              uri = vim.uri_from_fname(worktree .. target[1]),
+              range = { start = { line = target[2], character = target[3] }, ["end"] = { line = target[2], character = target[3] + 1 } },
             } or {})
           end
           return true, 1
@@ -682,14 +684,14 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   local spot, win = vim.api.nvim_win_get_cursor(0), vim.api.nvim_get_current_win()
   keys("gd")
   wait("definition", function()
-    return vim.api.nvim_buf_get_name(0):find("src/added.lua", 1, true) ~= nil
+    return vim.api.nvim_buf_get_name(0):find("src/helper.lua", 1, true) ~= nil
   end)
   eq(asked.position, { line = 51, character = 3 })
   assert(asked.textDocument.uri:find("src/cart.lua", 1, true))
   eq(vim.api.nvim_win_get_cursor(0), { 2, 0 })
   eq(vim.wo.scrollbind, false)
   eq(vim.wo.winbar, "")
-  becomes("added.lua")
+  becomes("helper.lua")
   keys("<C-o>")
   wait("back in the review", function()
     return #vim.api.nvim_tabpage_list_wins(0) == 4 -- one is the line between the halves
@@ -698,9 +700,25 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   eq(vim.api.nvim_win_get_cursor(0), spot)
   eq(line(), "added after 50")
 
+  -- A definition in a file of the merge request: stays in the review, and shows the line if it is hidden
+  local from = vim.fn.line(".")
+  target = { "/src/cart.lua", 30, 5 } -- one line further down in the folder, see above
+  eq(vim.fn.search("^line 30$", "nw"), 0)
+  keys("gd")
+  wait("definition in the review", function()
+    return line() == "line 30"
+  end)
+  becomes("files old new")
+  eq({ vim.api.nvim_get_current_win(), vim.fn.col(".") }, { win, 6 })
+  assert(vim.fn.line(".") < vim.fn.line("$"))
+  keys("<C-o>")
+  eq(line(), "added after 50")
+  assert(vim.fn.line(".") > from, "the lines above are shown now")
+  target = { "/src/helper.lua", 1, 0 }
+
   -- With vim.g.review_own_tab the review and the code each have a tab page
   keys("q")
-  becomes("added.lua")
+  becomes("helper.lua")
   vim.g.review_own_tab = true
   open("5")
   vim.g.review_own_tab = nil
@@ -712,19 +730,19 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   win = vim.api.nvim_get_current_win()
   keys("gg/added after 50<CR>3lgd")
   wait("definition", function()
-    return vim.api.nvim_buf_get_name(0):find("src/added.lua", 1, true) ~= nil
+    return vim.api.nvim_buf_get_name(0):find("src/helper.lua", 1, true) ~= nil
   end)
-  becomes("added.lua")
+  becomes("helper.lua")
   eq(#vim.api.nvim_list_tabpages(), 3)
   keys("<C-o>")
   becomes("files old new")
   eq({ #vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_win(), line() }, { 2, win, "added after 50" })
   vim.cmd("tabnext")
-  becomes("added.lua")
+  becomes("helper.lua")
   open("5")
   eq({ #vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_win() }, { 2, win })
   keys("q")
-  becomes("added.lua")
+  becomes("helper.lua")
   eq(#vim.api.nvim_list_tabpages(), 1)
   open("5")
   keys("gg/added after 50<CR>")

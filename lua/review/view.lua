@@ -562,6 +562,15 @@ function View:jump(what, step)
   self:go(lnum, lnum)
 end
 
+---Shows the lines of a "lines hidden" row from the next render() on
+function View:unfold(row)
+  local shown = self.unfolded[row.file.path] or {}
+  for line = row.from, row.to do
+    shown[line] = true
+  end
+  self.unfolded[row.file.path] = shown
+end
+
 ---Enter. In the code: shows all of the file or only its changes; on hidden lines, shows just those.
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
@@ -569,11 +578,7 @@ function View:toggle()
   if row and row.file then
     local path = row.file.path
     if row.kind == "gap" then
-      local shown = self.unfolded[path] or {}
-      for line = row.from, row.to do
-        shown[line] = true
-      end
-      self.unfolded[path] = shown
+      self:unfold(row)
     else
       local hides = vim.iter(self.rows):any(function(r)
         return r.kind == "gap" and r.file == row.file
@@ -695,6 +700,39 @@ function View:switch_window()
       return api.nvim_set_current_win(order[i % #order + 1])
     end
   end
+end
+
+---Goes to a line of the new code if the review has it, and shows it if it is hidden.
+---@param text string what the line says: its number may differ in the review
+---@return boolean found
+function View:go_to_line(path, line, col, text)
+  local file = vim.iter(self.files):find(function(f)
+    return f.path == path
+  end)
+  line = file and file.new_lines and require("review.lsp").find_line(file.new_lines, line, text)
+  if not line then
+    return false
+  end
+  local function find()
+    for lnum, row in ipairs(self.rows) do
+      if row.file == file and (row.new == line or row.kind == "gap" and row.from <= line and line <= row.to) then
+        return lnum, row
+      end
+    end
+  end
+  local lnum, row = find()
+  if not row then
+    return false
+  end
+  if row.kind == "gap" then
+    self:unfold(row)
+    self:render()
+    lnum = find()
+  end
+  api.nvim_set_current_win(self.win.new)
+  vim.cmd("normal! m'") -- after render(), which moves lines
+  self:go(lnum, math.max(1, lnum - math.floor(api.nvim_win_get_height(0) / 2)), col)
+  return true
 end
 
 ---Runs `show` in the review's window. The jump list has the review in it, so Ctrl-o leads back.

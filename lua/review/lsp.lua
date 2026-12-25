@@ -34,8 +34,9 @@ local function load(path)
   return buf
 end
 
----@param opts { path: string, line: integer, text: string, col: integer, still_here: fun(): boolean, open: fun(show: fun()) }
+---@param opts { path: string, line: integer, text: string, col: integer, still_here: fun(): boolean, open: fun(show: fun()), in_review: fun(path: string, line: integer, col: integer, text: string): boolean }
 ---still_here: whether the cursor is where `gd` was pressed; open: runs `show` in the window for the code
+---in_review: goes there in the review itself, if it has that file
 function M.definition(opts)
   latest = latest + 1
   local this, started = latest, vim.uv.now()
@@ -58,6 +59,14 @@ function M.definition(opts)
 
   local function show(client, location)
     if opts.still_here() then
+      local range = location.targetSelectionRange or location.range
+      local path = vim.uri_to_fname(location.targetUri or location.uri)
+      local ok, lines = pcall(vim.fn.readfile, path)
+      local text = ok and lines[range.start.line + 1]
+      if text and opts.in_review(path, range.start.line + 1,
+        vim.str_byteindex(text, client.offset_encoding, range.start.character, false), text) then
+        return
+      end
       opts.open(function()
         vim.lsp.util.show_document(location, client.offset_encoding, { focus = true })
         vim.cmd("normal! zz")
