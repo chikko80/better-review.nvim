@@ -47,7 +47,7 @@ function M.setup()
     ReviewCursorNumber = { fg = text, bold = true },
     ReviewBorder = { fg = mix(muted, base, 0.6) },
     ReviewPath = { fg = accent, bold = true },
-    ReviewHeader = { fg = accent, bg = mix(accent, base, 0.12), bold = true },
+    ReviewHeader = { fg = text, bold = true },
     ReviewCurrent = { bg = mix(accent, base, 0.25) },
     ReviewCursorLine = { bg = mix(text, base, 0.12) },
   }

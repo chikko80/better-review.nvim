@@ -7,6 +7,7 @@ local syntax = require("review.syntax")
 local api = vim.api
 local ns = api.nvim_create_namespace("review")
 local FILES_WIDTH = 34
+local NUMBERS_WIDTH = 7 -- of the number column, see M.numbers
 
 local View = {}
 View.__index = View
@@ -59,6 +60,30 @@ local function draw_code(win, buf, lnum, row, side)
   end
 end
 
+---The line above a file is one line over both halves. The old half's text is in its buffer; this is what
+---comes after it, and the end of a path too long for the old half.
+---@return string divider the character between the halves
+---@return string right the new half
+---@return integer from first column after the text in the old half
+local function header_rule(view, row)
+  local text = rows.text(row, "old") .. " "
+  local info = vim.fn.getwininfo(view.win.old)[1]
+  local left = api.nvim_win_call(view.win.old, vim.fn.winsaveview).leftcol
+  local after = vim.fn.strcharpart(text, left + info.width - info.textoff) .. ("═"):rep(vim.o.columns)
+  return vim.fn.strcharpart(after, 0, 1), vim.fn.strcharpart(after, 1), math.max(0, vim.fn.strdisplaywidth(text) - left)
+end
+
+local function draw_header(view, buf, lnum, row, side)
+  local _, right, from = header_rule(view, row)
+  if side == "new" then
+    right = vim.fn.strcharpart(right, NUMBERS_WIDTH) -- the first part is in the number column
+  end
+  api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
+    ephemeral = true, virt_text_win_col = side == "old" and from or 0, hl_mode = "combine",
+    virt_text = { { side == "old" and ("═"):rep(vim.o.columns) or right, "ReviewHeader" } },
+  })
+end
+
 local function draw_row(view, win, buf, lnum)
   local row = view.rows[lnum + 1]
   if not row then
@@ -68,24 +93,48 @@ local function draw_row(view, win, buf, lnum)
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
   end
-  if row.kind == "header" and side == "new" then
-    api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
-      ephemeral = true, virt_text_pos = "right_align", hl_mode = "combine",
-      virt_text = { { ("+%d "):format(row.file.added), "ReviewGreen" }, { ("-%d "):format(row.file.removed), "ReviewRed" } },
-    })
+  if row.kind == "header" then
+    draw_header(view, buf, lnum, row, side)
   end
   if row.kind ~= "blank" then
     mark_row(win, buf, lnum, row.kind == "header" and "ReviewHeader" or "ReviewMuted")
   end
 end
 
+local function draw_divider_row(view, buf, lnum)
+  local row = view.rows[vim.fn.getwininfo(view.win.old)[1].topline + lnum]
+  local header = row and row.kind == "header"
+  api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
+    ephemeral = true, virt_text_win_col = 0,
+    virt_text = { { header and (header_rule(view, row)) or "│", header and "ReviewHeader" or "ReviewBorder" } },
+  })
+end
+
 api.nvim_set_decoration_provider(ns, {
+  -- Not on WinScrolled: that comes too late while scrolling is animated
+  on_start = function()
+    for buf, view in pairs(by_buf) do
+      if buf == view.buf.divider and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old) then
+        local old = api.nvim_win_call(view.win.old, vim.fn.winsaveview)
+        local shown = { old.topline, old.leftcol, view.rows }
+        if not view.shown or shown[1] ~= view.shown[1] or shown[2] ~= view.shown[2] or shown[3] ~= view.shown[3] then
+          view.shown = shown -- only then: every redraw asked for here causes another one
+          api.nvim__redraw({ win = view.win.divider, valid = false })
+        end
+      end
+    end
+  end,
   on_win = function(_, _, buf)
     return by_buf[buf] ~= nil and buf ~= by_buf[buf].buf.files
   end,
   on_range = function(_, win, buf, first, _, last, last_col)
+    local view = by_buf[buf]
     for lnum = first, last_col > 0 and last or last - 1 do
-      draw_row(by_buf[buf], win, buf, lnum)
+      if buf == view.buf.divider then
+        draw_divider_row(view, buf, lnum)
+      else
+        draw_row(view, win, buf, lnum)
+      end
     end
   end,
 })
@@ -96,6 +145,10 @@ function M.numbers()
   local view = by_buf[buf]
   local row = view and view.rows[vim.v.lnum]
   local side = view and side_of(view, buf)
+  if row and row.kind == "header" then
+    local _, right = header_rule(view, row)
+    return "%#ReviewHeader#" .. (side == "old" and "  ════ " or vim.fn.strcharpart(right, 0, NUMBERS_WIDTH):gsub("%%", "%%%%"))
+  end
   local number = row and row[side]
   local bar = " "
   if number and row.change then
@@ -215,6 +268,26 @@ function View:show_current()
         api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
       end
     end
+  end
+end
+
+---Neovim draws the line between the halves in every row, so it would cut the line above a file in two.
+---This puts a window of one column on top of it.
+function View:place_divider()
+  local info = vim.fn.getwininfo(self.win.old)[1]
+  local config = {
+    relative = "editor", row = info.winrow - 1 + info.winbar, col = info.wincol - 1 + info.width,
+    width = 1, height = math.max(1, info.height), focusable = false, zindex = 1, style = "minimal", border = "none",
+  }
+  if self.win.divider and api.nvim_win_is_valid(self.win.divider) then
+    api.nvim_win_set_config(self.win.divider, config)
+  else
+    config.noautocmd = true
+    self.win.divider = api.nvim_open_win(self.buf.divider, false, config)
+    vim.wo[self.win.divider][0].winhighlight = "NormalFloat:ReviewBorder"
+  end
+  if api.nvim_buf_line_count(self.buf.divider) < config.height then
+    set_lines(self.buf.divider, vim.split(("\n"):rep(config.height), "\n"))
   end
 end
 
@@ -491,6 +564,10 @@ function M.open(title, keys)
   options(self.win.files, self.buf.files, { winfixwidth = true })
   self.win.old = api.nvim_open_win(self.buf.old, false, { split = "left", win = self.win.new })
   options(self.win.old, self.buf.old, code_options)
+  self.buf.divider = api.nvim_create_buf(false, true)
+  by_buf[self.buf.divider] = self
+  vim.bo[self.buf.divider].bufhidden = "hide"
+  self:place_divider()
 
   self.group = api.nvim_create_augroup("review." .. self.tab, {})
   local function on(events, opts, fn)
@@ -525,6 +602,11 @@ function M.open(title, keys)
   on("WinScrolled", {}, function()
     if not self.closed and api.nvim_get_current_tabpage() == self.tab then
       self:follow_sideways(vim.v.event)
+    end
+  end)
+  on({ "WinResized", "TabEnter" }, {}, function()
+    if not self.closed and api.nvim_get_current_tabpage() == self.tab then
+      self:place_divider()
     end
   end)
   on("WinClosed", {}, function(event)

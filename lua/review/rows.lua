@@ -72,7 +72,7 @@ function M.text(row, side)
   if row.kind == "line" then
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
-    return side == "old" and row.file.old_path or row.file.path
+    return ("%s [%s]"):format(row.file.path, row.file.status) -- the new half draws over it, but search finds it
   elseif row.kind == "hunk" then
     return side == "old" and row.text or row.title
   elseif row.kind == "gap" then

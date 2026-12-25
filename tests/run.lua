@@ -295,11 +295,11 @@ end)
 
 test("both halves stay together, and moving works", function()
   keys("gg}")
-  eq(line(), "link")
+  eq(line(), "link [T]")
   keys("3}")
-  eq(line(), "src/added.lua")
+  eq(line(), "src/added.lua [A]")
   keys("{")
-  eq(line(), "no_newline.txt")
+  eq(line(), "no_newline.txt [M]")
   keys("/line ten<CR>")
   eq(line(), "line ten")
   local lnum = vim.fn.line(".")
@@ -311,7 +311,7 @@ test("both halves stay together, and moving works", function()
   eq(line(), "line ten")
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     local buf = vim.api.nvim_win_get_buf(win)
-    if not vim.api.nvim_buf_get_name(buf):find("files") then
+    if vim.bo[buf].filetype == "review" then
       eq(vim.api.nvim_buf_line_count(buf), vim.fn.line("$"))
     end
   end
@@ -362,6 +362,35 @@ test("scrolling the side without the cursor moves both", function()
   end
   vim.fn.chanclose(child)
   vim.fn.jobstop(job)
+end)
+
+test("the line above a file has no gap, also with a long path and after scrolling", function()
+  local view = require("review.view").open("test", {})
+  local long = ("d"):rep(70) .. "/end.lua"
+  local files = {}
+  for i, path in ipairs({ "a.lua", long, "z.lua" }) do
+    files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+  end
+  view:show(files)
+  local function screen(row)
+    vim.cmd("redraw")
+    local text = ""
+    for col = vim.fn.getwininfo(view.win.old)[1].wincol, vim.o.columns do
+      text = text .. vim.fn.screenstring(row, col)
+    end
+    return text
+  end
+  local top = vim.fn.getwininfo(view.win.old)[1].winrow + 1
+  local width = vim.fn.strcharlen(screen(top))
+  local function rule(path)
+    local text = "  ════ " .. path .. " [M] "
+    return text .. ("═"):rep(width - vim.fn.strcharlen(text))
+  end
+  eq(screen(top), rule("a.lua"))
+  assert(screen(top + 1):find("│", 1, true), "the other rows keep the divider")
+  -- The path goes on in the new half
+  eq(screen(top + 3), rule(long))
+  view:close()
 end)
 
 test("Enter shows the whole file, and only its changes again", function()
