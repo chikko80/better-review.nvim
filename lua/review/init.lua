@@ -181,6 +181,34 @@ keys = {
   { "n", "?", help, "this help" },
 }
 
+---Notes the open reviews in a global: `:restart` saves those with the session ('sessionoptions' has "globals").
+local function remember()
+  local links = {}
+  for _, review in pairs(reviews) do
+    if not review.view.closed then
+      links[#links + 1] = ("https://%s/%s/-/merge_requests/%d"):format(review.repo.host, review.repo.path, review.iid)
+    end
+  end
+  vim.g.ReviewOpen = #links > 0 and table.concat(links, " ") or nil
+end
+
+---Opens the reviews again that were open before `:restart`.
+function M.reopen()
+  -- The session brought back the review's tab, but with nothing in it
+  for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+    local empty = vim.iter(vim.api.nvim_tabpage_list_wins(tab)):all(function(win)
+      local buf = vim.api.nvim_win_get_buf(win)
+      return vim.api.nvim_buf_get_name(buf) == "" and vim.bo[buf].buftype == "" and not vim.bo[buf].modified
+    end)
+    if empty and #vim.api.nvim_list_tabpages() > 1 then
+      vim.cmd("tabclose " .. vim.api.nvim_tabpage_get_number(tab))
+    end
+  end
+  for link in (vim.g.ReviewOpen or ""):gmatch("%S+") do
+    M.command(link)
+  end
+end
+
 local function open(repo, iid)
   local id = ("%s/%s!%d"):format(repo.host, repo.path, iid)
   local review = reviews[id]
@@ -192,6 +220,8 @@ local function open(repo, iid)
   local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys)
   review = setmetatable({ repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
+  view.on_close = remember
+  remember()
   view:show({}, "Loading…")
   review:set_folder({ text = "waiting for GitLab" })
   review:fetch()

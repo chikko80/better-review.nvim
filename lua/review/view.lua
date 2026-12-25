@@ -566,6 +566,9 @@ function View:close()
     return
   end
   self.closed = true
+  if self.on_close then
+    self.on_close()
+  end
   api.nvim_del_augroup_by_id(self.group)
   if api.nvim_tabpage_is_valid(self.tab) then
     if #api.nvim_list_tabpages() == 1 then

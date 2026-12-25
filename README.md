@@ -4,6 +4,32 @@ Read a GitLab merge request in Neovim: all changes in one long scroll, side by s
 
 This first version only reads. It sends nothing to GitLab. What comes later is in [FEATURES.md](FEATURES.md).
 
+## Features
+
+- Pick from the open merge requests, or open one by number or link
+- All files in one long scroll, side by side; both halves always move together
+- Syntax colors from treesitter, changed words stand out
+- One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
+- File list with folders; click a file to go to it
+- Next and previous file or change, always landing at the same place on the screen
+- Unfold hidden lines, or the whole file; unfolded code is grey
+- Adaptive scrolling: short jumps are animated, long ones are not
+- Go to definition in a real checkout of the merge request, `Ctrl-o` comes back
+- Comes back after `:restart`
+
+## Install
+
+With lazy.nvim:
+
+```lua
+return {
+  dir = "~/vsCodeProjects/review.nvim",
+  cmd = "Review",
+  event = "SessionLoadPost", -- to come back after :restart
+  keys = { { "<leader>gr", "<cmd>Review<cr>", desc = "Review merge request" } },
+}
+```
+
 ## Try it without installing
 
 Go to a checkout of the project, start nvim with your own config plus this folder, and open a merge request:
@@ -47,8 +73,16 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 
 ## Settings
 
-- **Adaptive scrolling:** if your nvim animates scrolling (LazyVim does), a jump in a review scrolls to a target less than one screen away, and lands at once on anything further. `vim.g.review_adaptive_scrolling = false`: always land at once.
-- **Grey unfolded code:** lines you unfold with `Enter` are grey, so the change and the lines around it stand out. `vim.g.review_grey_unfolded = false`: normal syntax colors.
+Set them before opening a review, in LazyVim for example in `lua/config/options.lua`.
+
+| Setting | Default | |
+|---|---|---|
+| `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
+| `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. |
+
+Colors can be set too, see [Colors](#colors).
+
+`:restart` brings a review back if `'sessionoptions'` contains `globals` (LazyVim sets that), but at its first line and folded again.
 
 ## Known limits
 
@@ -62,7 +96,7 @@ Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.
 
 ## Colors
 
-Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (all in `lua/review/colors.lua`).
+Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded` (all in `lua/review/colors.lua`).
 
 ## Tests
 
