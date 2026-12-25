@@ -303,6 +303,14 @@ end
 ---Puts both halves on a row. `top` is the first visible row.
 function View:go(lnum, top, col)
   lnum = math.max(1, math.min(lnum, #self.rows))
+  local before = vim.fn.getwininfo(self.win.new)[1]
+  local current, other = self.win.new, self.win.old
+  if api.nvim_get_current_win() == other then
+    current, other = other, current
+  end
+  if vim.wo[current].virtualedit == "all" then -- a running animation has set 'scrolloff' to 0 in this half only
+    vim.wo[current].scrolloff = vim.wo[other].scrolloff
+  end
   local saved = api.nvim_win_call(self.win.new, function()
     vim.fn.winrestview({ lnum = lnum, col = col or 0, topline = top })
     -- line("w0") also applies 'scrolloff' now; done later, 'scrollbind' would move the other half once more
@@ -315,7 +323,23 @@ function View:go(lnum, top, col)
   api.nvim_win_call(self.win.old, function()
     vim.fn.winrestview({ lnum = saved.lnum, col = saved.col, topline = saved.topline })
   end)
+  if math.abs(saved.topline - before.topline) >= before.height then
+    self:animate(false) -- until WinScrolled: a long way takes too long to scroll
+  end
   self:track(lnum)
+  self.went = { lnum = lnum, at = vim.uv.now() }
+end
+
+---Turns LazyVim's animated scrolling (snacks.nvim) on or off in the code.
+function View:animate(on)
+  self.no_animation = not on
+  for _, side in ipairs({ "old", "new" }) do
+    vim.b[self.buf[side]].snacks_scroll = on
+    if on then
+      -- Off made it forget the position, and it would not animate the next jump. This makes it look again.
+      pcall(api.nvim_exec_autocmds, "TextChanged", { group = "snacks_scroll", buffer = self.buf[side] })
+    end
+  end
 end
 
 ---Notes which file a row is in, for the title and the file list.
@@ -375,6 +399,10 @@ end
 function View:jump(what, step)
   local matches = what == "file" and is_header or is_change
   local lnum = api.nvim_win_get_cursor(self.win.new)[1]
+  -- shortcut: snacks.nvim's default of 200 ms; ask it once someone sets a longer animation
+  if self.went and vim.uv.now() - self.went.at < 250 and vim.wo[self.win.new].virtualedit == "all" then
+    lnum = self.went.lnum -- the animation (it sets 'virtualedit') is still on its way there
+  end
   for _ = 1, vim.v.count1 do
     local i = lnum + step
     while self.rows[i] and not matches(self.rows, i) do
@@ -570,7 +598,7 @@ function M.open(title, keys)
     vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
     vim.bo[buf].filetype = name == "files" and "review-files" or "review"
     vim.bo[buf].modifiable = false
-    if vim.g.review_smooth_scroll == false then
+    if vim.g.review_adaptive_scrolling == false then
       vim.b[buf].snacks_scroll = false -- LazyVim's animated scrolling
     end
     api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
@@ -634,6 +662,9 @@ function M.open(title, keys)
   on("WinScrolled", {}, function()
     if not self.closed and api.nvim_get_current_tabpage() == self.tab then
       self:follow_sideways(vim.v.event)
+      if self.no_animation and vim.g.review_adaptive_scrolling ~= false then
+        self:animate(true)
+      end
     end
   end)
   on({ "WinResized", "TabEnter" }, {}, function()

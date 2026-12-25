@@ -389,6 +389,10 @@ test("a jump keeps both sides together", function()
   lua([=[
     vim.opt.rtp:prepend(...)
     vim.o.scrolloff = 4
+    -- What snacks.nvim sees when it decides, as it is there before the review
+    vim.api.nvim_create_autocmd("WinScrolled", { callback = function()
+      animated = vim.b[view.buf.new].snacks_scroll ~= false
+    end })
     view = require("review.view").open("test", { { "n", "}", function(v) v:jump("file", 1) end, "" } })
     local files = {}
     for i = 1, 60 do
@@ -404,6 +408,10 @@ test("a jump keeps both sides together", function()
     local top = lua("return { vim.fn.getwininfo(view.win.old)[1].topline, vim.fn.getwininfo(view.win.new)[1].topline }")
     eq(top[1], top[2])
   end
+  eq(lua("return animated"), true)
+  lua("view:go(#view.rows - 60, #view.rows - 60)")
+  vim.wait(100)
+  eq(lua("return { animated, vim.b[view.buf.new].snacks_scroll }"), { false, true }) -- only that long jump
   stop()
 end)
 

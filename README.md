@@ -47,7 +47,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 
 ## Settings
 
-- `vim.g.review_smooth_scroll = false`: jumps in a review land at once. Without it they scroll there, if your nvim animates scrolling (LazyVim does). Counts from the next review you open.
+- **Adaptive scrolling:** if your nvim animates scrolling (LazyVim does), a jump in a review scrolls to a target less than one screen away, and lands at once on anything further. `vim.g.review_adaptive_scrolling = false`: always land at once.
 
 ## Known limits
 
