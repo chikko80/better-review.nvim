@@ -766,6 +766,7 @@ box_keys = {
     view.review:pick(nil)
   end, "all commits" },
   { "n", "<Esc>", view_key("enter_code"), "back to the code" },
+  { "n", "<C-o>", view_key("enter_code"), "back to the code" },
 }
 
 keys = {

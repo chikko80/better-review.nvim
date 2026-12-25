@@ -104,7 +104,7 @@ In the box with the commits (there is one if the merge request has at least two;
 | `Space` | add or remove a commit. They are always in a row: what is in between comes along, and removing one in the middle removes the older ones too. If all are shown, it takes only this one. With several selected (`V`): only those |
 | `Enter` | only this commit |
 | `a` | all commits |
-| `Esc` | back to the code |
+| `Esc` or `Ctrl-o` | back to the code |
 
 ## Settings
 

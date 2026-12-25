@@ -2021,6 +2021,9 @@ test("shows only some commits, and loses no comment and no mark", function()
   vim.v.errmsg = ""
   keys("gcgcgcVgc<Esc>gc") -- not nvim's own key for comments, which fails here
   eq(vim.v.errmsg, "")
+  keys("<C-o>")
+  eq(vim.api.nvim_get_current_win(), view)
+  keys("gc")
   eq(vim.bo.filetype, "review-commits")
   keys("gg<CR>") -- only the newest
   wait("the newest", function()
