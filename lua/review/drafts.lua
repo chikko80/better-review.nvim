@@ -1,11 +1,12 @@
 -- Comments that were written here and not sent yet.
 --
--- A draft: { id, body, at, path, side, line, from, text, base, start, head, old_path, ends }, or for a reply { id, body, at, reply_to }.
+-- A draft: { id, body, at, path, side, line, from, first, text, base, start, head, old_path, ends }, or for a reply { id, body, at, reply_to }.
 -- `text` is what the line says, to find it again after new commits. `base`, `start` and `head` are the version it
 -- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
 local diff = require("review.diff")
 local find_line = require("review.lsp").find_line
 local store = require("review.store")
+local lines_of = require("review.threads").lines
 local M = {}
 local KIND = "comments"
 
@@ -37,14 +38,14 @@ function M.delete(id, draft)
   M.save(id, { id = draft.id })
 end
 
----@param place { file: table, side: string, line: integer, from: integer }
+---@param place { file: table, side: string, line: integer, from: integer, first: table? } first: see threads.lua
 ---@param mr review.Mr
 function M.new(place, mr)
-  local file = place.file
+  local file, start = place.file, place.first or { side = place.side, line = place.from }
   return {
-    path = file.path, old_path = file.old_path, side = place.side, line = place.line, from = place.from,
+    path = file.path, old_path = file.old_path, side = place.side, line = place.line, from = place.from, first = place.first,
     text = file[place.side .. "_lines"][place.line], base = mr.base, start = mr.start, head = mr.head,
-    ends = { diff.position(file, place.side, place.from), diff.position(file, place.side, place.line) },
+    ends = { diff.position(file, start.side, start.line), diff.position(file, place.side, place.line) },
   }
 end
 
@@ -100,7 +101,7 @@ function M.merge(threads, drafts, files, changes)
       local line = draft.path and find(draft, files)
       out[#out + 1] = {
         id = draft.id, path = draft.path, side = draft.side, outdated = draft.path and not line or nil, notes = { note },
-        line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
+        first = draft.first, line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
       }
     end
   end
@@ -114,7 +115,12 @@ function M.position(draft, files, mr)
   local ends = draft.ends
   if line then
     local from = math.max(1, draft.from + line - draft.line)
-    ends = { diff.position(file, draft.side, from), diff.position(file, draft.side, line) }
+    local start = draft.first
+    local start_line = start and find_line(file[start.side .. "_lines"], start.line, start.text)
+    ends = {
+      start_line and diff.position(file, start.side, start_line) or diff.position(file, draft.side, from),
+      diff.position(file, draft.side, line),
+    }
   else
     mr, file = draft, { path = draft.path, old_path = draft.old_path }
   end
@@ -126,7 +132,7 @@ function M.position(draft, files, mr)
   }
   -- An unchanged line is in both halves. GitLab keeps the type, which tells us later that it was the left one.
   local left = draft.side == "old" and not last.type and "old" or nil
-  if draft.from ~= draft.line or left then
+  if draft.from ~= draft.line or draft.first or left then
     local hash = require("review.sha1")(file.path)
     local function range_end(at)
       return {
@@ -151,9 +157,8 @@ function M.text(threads, title)
       count = count + 1
       local where = "about the whole merge request"
       if thread.path then
-        local lines = thread.from and thread.from ~= thread.line and ("%d-%d"):format(thread.from, thread.line) or thread.line
-        where = ("%s:%s"):format(thread.path, lines or "")
-          .. (thread.side == "old" and " (a removed line, number in the old file)" or "")
+        where = ("%s:%s"):format(thread.path, thread.line and lines_of(thread) or "")
+          .. (thread.side == "old" and not thread.first and " (a removed line, number in the old file)" or "")
           .. (thread.outdated and " (in an older version)" or "")
       end
       table.insert(out, ("## %d. %s"):format(count, where))

@@ -1,10 +1,20 @@
 -- Pure functions: comments -> rows that go below the line of code they are about.
 --
 -- A thread: { id, path?, side?, line?, from?, resolved?, outdated?, notes = { { author, at, body, private? } } }
--- `from` is its first line if it is about several. Without a path it is about the whole merge request, without
+-- `from` is its first line if it is about several. `first` = { side, line, text? } is the first one if only the
+-- other half has it: a comment on removed and added lines. Without a path it is about the whole merge request, without
 -- a line about the whole file. `at` is a time in UTC, as GitLab writes it.
 -- A private note is one that only the user sees.
 local M = {}
+
+---The lines something is about, for a title: "12", "12-14", "old 12 to new 14"
+---@param about { side: string, line: integer, from: integer?, first: table? }
+function M.lines(about)
+  if about.first then
+    return ("%s %d to %s %d"):format(about.first.side, about.first.line, about.side, about.line)
+  end
+  return about.from and about.from ~= about.line and ("%d-%d"):format(about.from, about.line) or tostring(about.line)
+end
 
 ---"3h ago"
 function M.age(at)
@@ -81,8 +91,8 @@ function M.rows(thread, width, closed, style)
   for i, this in ipairs(thread.notes) do
     local about = { (i > 1 and "↳ " or "") .. this.author, this.at ~= "" and M.age(this.at) or nil }
     if i == 1 then
-      if thread.from and thread.from ~= thread.line then
-        table.insert(about, ("lines %d-%d"):format(thread.from, thread.line))
+      if thread.first or thread.from and thread.from ~= thread.line then
+        table.insert(about, "lines " .. M.lines(thread))
       end
       table.insert(about, thread.outdated and "on an older version" or nil)
       table.insert(about, thread.resolved and "resolved" or nil)
@@ -144,29 +154,35 @@ end
 ---Brackets next to the line numbers, from the first line of a comment on several lines down to its box
 ---@param rows table[] all rows of the review
 ---@param is_closed fun(thread: table): boolean
+---@param one_column boolean? there is one place for them, "both", not one per half
 ---@return table<integer, table<string, { [1]: string, [2]: string }>> spans row -> half -> characters, highlight group
-function M.spans(rows, is_closed)
+function M.spans(rows, is_closed, one_column)
   local spans, seen = {}, {}
   for i, row in ipairs(rows) do
     local thread = row.thread
     if thread and not seen[thread.id] then
       seen[thread.id] = true
       local side, first = row.side, nil
-      if thread.from and thread.from < (thread.line or 0) and not thread.outdated and not is_closed(thread) then
+      local start = thread.first
+      if (start or thread.from and thread.from < (thread.line or 0)) and not thread.outdated and not is_closed(thread) then
         for j = i - 1, 1, -1 do
           local line = rows[j].kind == "line" and rows[j][side]
-          if rows[j].kind == "header" or line and line < thread.from then
+          if rows[j].kind == "header" or line and thread.from and line < thread.from and not start then
+            break
+          elseif start and rows[j].kind == "line" and rows[j][start.side] == start.line then
+            first = j
             break
           end
-          first = line and j or first
+          first = not start and line and j or first
         end
       end
+      local place = one_column and "both" or side
       for j = first or i + 1, i do
         spans[j] = spans[j] or {}
-        local under = spans[j][side] -- of another comment
+        local under = spans[j][place] -- of another comment
         local text = j == first and (under and "├" or "╭") or j == i and "╰─"
           or under and (under[1] == "│" and "│" or under[1] == "╰─" and "├─" or "├") or "│"
-        spans[j][side] = { text, row.border }
+        spans[j][place] = { text, row.border }
       end
     end
   end

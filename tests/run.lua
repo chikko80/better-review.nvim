@@ -1054,6 +1054,22 @@ test("nothing is lost if GitLab refuses", function()
   keys("gg")
 end)
 
+test("a comment on removed and added lines comes back from GitLab as that", function()
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
+    author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "block", system = false, resolved = false,
+    position = { new_path = "src/cart.lua", old_path = "src/cart.lua", new_line = 51, head_sha = head,
+      line_range = { start = { type = "old", old_line = 50 }, ["end"] = { type = "new", new_line = 51 } } },
+  } } } }))
+  local thread
+  require("review.gitlab").threads({ host = "gitlab.example.com", path = "acme/web/shop", root = repo }, 5, head, function(_, list)
+    thread = list[1]
+  end)
+  wait("thread", function()
+    return thread
+  end)
+  eq({ thread.side, thread.line, thread.first }, { "new", 51, { side = "old", line = 50 } })
+end)
+
 test("changes show before GitLab's list has them", function()
   local merge = require("review.drafts").merge
   local threads = { { id = "t", notes = { { body = "a", edit = "1" }, { body = "b", edit = "2" } } }, { id = "u", notes = { { body = "c", edit = "3" } } } }

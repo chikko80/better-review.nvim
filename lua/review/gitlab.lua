@@ -50,6 +50,10 @@ local function place(thread, pos, head)
     thread.line = left and pos.old_line or pos.new_line
     local from = range.start or {}
     thread.from = from[thread.side .. "_line"]
+    local other = left and "new" or "old"
+    if not thread.from and from[other .. "_line"] then
+      thread.first = { side = other, line = from[other .. "_line"] }
+    end
     thread.outdated = pos.head_sha ~= head -- GitLab moves the others along with new commits
   end
 end
