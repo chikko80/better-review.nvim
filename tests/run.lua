@@ -6,7 +6,7 @@ vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
-vim.env.XDG_CACHE_HOME = temp .. "/cache"
+vim.env.XDG_CACHE_HOME, vim.env.XDG_STATE_HOME = temp .. "/cache", temp .. "/state"
 vim.env.PATH = temp .. "/bin:" .. vim.env.PATH
 vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_SYSTEM = "/dev/null", "/dev/null"
 
@@ -675,6 +675,51 @@ test("Enter shows the whole file, and only its changes again", function()
   assert(vim.fn.search("^line 62$", "nw") > 0)
   keys("<CR>")
   eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), folded)
+end)
+
+test("r marks a file as reviewed, folds it and goes on", function()
+  local all = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  keys("gg/line ten<CR>r")
+  eq(line(), "src/gone.lua [D]") -- the next one
+  assert(list_text():find("reviewed: 1 of 9", 1, true), list_text())
+  assert(list_text():find("✓ cart.lua", 1, true), list_text())
+  eq(vim.fn.search("line ten", "nw"), 0)
+  keys("{")
+  eq(line(), "src/cart.lua [M] ✓")
+  keys("<CR>") -- looks into it, still reviewed
+  assert(vim.fn.search("line ten", "nw") > 0)
+  keys("r")
+  eq(line(), "src/cart.lua [M]")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), all)
+  assert(list_text():find("reviewed: 0 of 9", 1, true), list_text())
+  keys("gg/line ten<CR>r")
+  local buf = vim.api.nvim_get_current_buf()
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  assert(view:go_to_line("src/cart.lua", 10, 0, "line ten"), "gd into a folded file opens it")
+  eq({ line(), vim.api.nvim_get_current_buf() }, { "line ten", buf })
+  keys("r")
+  keys("<Tab>/cart.lua<CR>r") -- in the file list: stays there
+  eq(vim.trim(line()), "✓ cart.lua")
+  keys("r")
+  eq(vim.trim(line()), "M cart.lua")
+  keys("<Tab><Tab>")
+end)
+
+test("marks are saved, for one version of a file", function()
+  local marks = require("review.marks")
+  local a, b = { path = "a", old_sha = "1", new_sha = "2" }, { path = "b", old_sha = "1", new_sha = "2" }
+  marks.set("host/x/y!1", a, true)
+  marks.set("host/x/y!1", b, true)
+  local function loaded(id, new_sha)
+    local list = { { path = "a", old_sha = "1", new_sha = new_sha }, { path = "b", old_sha = "1", new_sha = "2" } }
+    marks.load(id, list)
+    return { list[1].reviewed, list[2].reviewed }
+  end
+  eq(loaded("host/x/y!1", "2"), { true, true })
+  eq(loaded("host/x/y!1", "3"), { false, true })
+  eq(loaded("host/x/y!2", "2"), { false, false })
+  marks.set("host/x/y!1", b, false)
+  eq(loaded("host/x/y!1", "2"), { true, false })
 end)
 
 test("gd asks about the right place, Ctrl-o comes back", function()

@@ -333,10 +333,14 @@ function View:render_files()
     local lnum = #lines
     self.items[lnum + 1] = item
     if item.file then
-      local status = item.file.status
+      local status = item.file.reviewed and "✓" or item.file.status
       local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
       lines[lnum + 1] = ("%s%s %s"):format(indent, status, item.name)
-      table.insert(marks, { lnum, #indent, #indent + 1, group })
+      if item.file.reviewed then
+        table.insert(marks, { lnum, 0, #lines[lnum + 1], "ReviewMuted" })
+      else
+        table.insert(marks, { lnum, #indent, #indent + 1, group })
+      end
     else
       local arrow = item.closed and "▶" or "▼"
       lines[lnum + 1] = ("%s%s %s"):format(indent, arrow, item.name)
@@ -527,7 +531,7 @@ function View:render()
   self:save_position()
   local view = self.saved or { lnum = 1, topline = 1, col = 0 }
   local before = self.rows[view.lnum]
-  self.rows = rows.build(self.files, self.unfolded)
+  self.rows = rows.build(self.files, self.unfolded, self.folded)
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
@@ -590,13 +594,39 @@ function View:unfold(row)
   self.unfolded[row.file.path] = shown
 end
 
+---The file under the cursor, in the code or in the file list
+function View:file()
+  local row = self:row()
+  local item = not row and self.items[api.nvim_win_get_cursor(0)[1]]
+  return row and row.file or item and item.file or nil
+end
+
+---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
+function View:marked(file)
+  self.folded[file.path] = file.reviewed or nil
+  self:render()
+  if not file.reviewed or api.nvim_get_current_win() == self.win.files then
+    return
+  end
+  local found
+  for lnum, row in ipairs(self.rows) do
+    found = found or row.file == file
+    if found and row.kind == "header" and not row.file.reviewed then
+      vim.cmd("normal! m'")
+      return self:go(lnum, lnum)
+    end
+  end
+end
+
 ---Enter. In the code: shows all of the file or only its changes; on hidden lines, shows just those.
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
   local row = self:row()
   if row and row.file then
     local path = row.file.path
-    if row.kind == "gap" then
+    if self.folded[path] then
+      self.folded[path] = nil
+    elseif row.kind == "gap" then
       self:unfold(row)
     else
       local hides = vim.iter(self.rows):any(function(r)
@@ -731,6 +761,9 @@ function View:go_to_line(path, line, col, text)
   line = file and file.new_lines and require("review.lsp").find_line(file.new_lines, line, text)
   if not line then
     return false
+  elseif self.folded[path] then
+    self.folded[path] = nil
+    self:render()
   end
   local function find()
     for lnum, row in ipairs(self.rows) do
@@ -1034,7 +1067,7 @@ end
 function M.open(title, keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, closed_dirs = {}, win = {}, buf = {},
+    title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new" }) do

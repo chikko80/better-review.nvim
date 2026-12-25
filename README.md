@@ -12,6 +12,7 @@ This first version only reads. It sends nothing to GitLab. What comes later is i
 - One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
 - File list with folders; click a file to go to it
 - Next and previous file or change, always landing at the same place on the screen
+- Mark files as reviewed: they fold up, and stay marked until new commits change them
 - Unfold hidden lines, or the whole file; unfolded code is grey
 - Adaptive scrolling: short jumps are animated, long ones are not
 - Go to definition in a real checkout of the merge request, `Ctrl-o` comes back
@@ -67,6 +68,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `}` `{` | next, previous file |
 | `)` `(` or `]c` `[c` | next, previous change |
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder (a mouse click does the same) |
+| `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half |
 | `q` | close |
@@ -92,9 +94,10 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 
 ## Known limits
 
-- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), and removed text is in the left half (`Tab`).
+- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), files folded by `r` neither, and removed text is in the left half (`Tab`).
 - `?` is help, so search backwards with `/` and `N`. `Tab` is taken too, so `Ctrl-i` does not work inside the review.
 - Yanking over several rows also takes the empty rows that keep both halves aligned.
+- Reviewed marks are kept on this computer only (in `stdpath("state")`), GitLab does not know them.
 - `gd` works on unchanged and added lines, not on removed ones.
 - One look only: side by side.
 

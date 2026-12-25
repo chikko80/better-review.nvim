@@ -5,7 +5,8 @@ local M = {}
 
 ---@param files table[]
 ---@param unfolded table<string, true|table<integer, true>> per path: everything, or some lines of the new side
-function M.build(files, unfolded)
+---@param folded table<string, true>? paths of which only the header is shown
+function M.build(files, unfolded, folded)
   local rows = {}
   for _, file in ipairs(files) do
     local shown = unfolded[file.path] or {}
@@ -33,11 +34,14 @@ function M.build(files, unfolded)
     end
 
     push({ kind = "header" })
-    if file.binary or #file.hunks == 0 then
+    local hunks = file.hunks
+    if folded and folded[file.path] then
+      hunks = {}
+    elseif file.binary or #file.hunks == 0 then
       push({ kind = "note", text = file.binary and "  No text to show (binary or submodule)" or "  No changed lines" })
     end
     local old, new, next_change = 1, 1, 1
-    for _, hunk in ipairs(file.hunks) do
+    for _, hunk in ipairs(hunks) do
       if push_context(old, new, hunk.new - new) then
         push({
           kind = "hunk",
@@ -59,7 +63,7 @@ function M.build(files, unfolded)
         end
       end
     end
-    if #file.hunks > 0 then
+    if #hunks > 0 then
       push_context(old, new, #file.new_lines - new + 1)
     end
     push({ kind = "blank" })
@@ -73,7 +77,7 @@ function M.text(row, side)
   if row.kind == "line" then
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
-    return ("%s [%s]"):format(row.file.path, row.file.status) -- the new half draws over it, but search finds it
+    return ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and " ✓" or "") -- the new half draws over it, but search finds it
   elseif row.kind == "hunk" then
     return side == "old" and row.text or row.title
   elseif row.kind == "gap" then

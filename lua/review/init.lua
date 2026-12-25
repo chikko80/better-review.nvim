@@ -1,6 +1,7 @@
 -- Ties it together: opens a merge request, prepares its folder, and does what the keys say.
 local git = require("review.git")
 local gitlab = require("review.gitlab")
+local marks = require("review.marks")
 local view_module = require("review.view")
 
 local M = {}
@@ -15,14 +16,38 @@ end
 local Review = {}
 Review.__index = Review
 
-function Review:set_folder(folder)
-  self.folder = folder
+---The lines above the file list, and the list
+function Review:show_info()
+  local folder, files = self.folder, self.view.files
+  local reviewed = #vim.tbl_filter(function(file)
+    return file.reviewed
+  end, files)
   self.view.info = {
     { self.view.title, "ReviewPath" },
     { "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
+    { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted" },
     { "", "ReviewMuted" },
   }
   self.view:render_files()
+end
+
+function Review:set_folder(folder)
+  self.folder = folder
+  self:show_info()
+end
+
+function Review:toggle_reviewed()
+  local file = self.view:file()
+  if not file then
+    return warn("There is no file here")
+  end
+  marks.set(self.id, file, not file.reviewed)
+  local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
+  self:show_info()
+  self.view:marked(file)
+  if win == self.view.win.files then
+    vim.api.nvim_win_set_cursor(win, cursor)
+  end
 end
 
 function Review:fail(err)
@@ -46,7 +71,12 @@ function Review:load()
   end
   git.ensure(root, self.iid, { mr.base, mr.head }, step(function()
     git.diff(root, mr.base, mr.head, step(function(files)
+      marks.load(self.id, files)
+      for _, file in ipairs(files) do
+        self.view.folded[file.path] = file.reviewed or nil
+      end
       self.view:show(files, #files == 0 and "No changes" or nil)
+      self:show_info()
     end))
   end))
 end
@@ -220,6 +250,9 @@ keys = {
   { { "n", "x" }, "]c", view_key("jump", "change", 1), "next change" },
   { { "n", "x" }, "[c", view_key("jump", "change", -1), "previous change" },
   { "n", "<CR>", view_key("toggle"), "whole file / only changes; on hidden lines: show them" },
+  { "n", "r", function(view)
+    view.review:toggle_reviewed()
+  end, "file is reviewed / not reviewed" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
@@ -268,7 +301,7 @@ local function open(repo, iid)
   end
   local mr = gitlab.cached(repo, iid)
   local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys)
-  review = setmetatable({ repo = repo, iid = iid, mr = mr, view = view }, Review)
+  review = setmetatable({ id = id, repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
   view.on_close = remember
   remember()

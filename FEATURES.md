@@ -18,18 +18,20 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 40: Follow code (`gd`), not in tuicr
 - 41: Open fast (tuicr took about 7 seconds on a merge request with 31 files)
 
+## Done after that
+
+- 22: Mark a file as reviewed
+- 24: Marks are saved, and stay on unchanged files after new commits
+
 ## Later, in this order
 
-1. Reviewed marks
-   - 22: Mark a file as reviewed
-   - 24: Marks are saved, and stay on unchanged files after new commits
-2. Comments and approve. One way of writing comments, two places to send them: merge requests from other people get them on GitLab; merge requests from my own agents get them sent to an AI agent, which fixes them. How they reach the agent (clipboard, a file, or straight into its terminal pane) is not decided.
+1. Comments and approve. One way of writing comments, two places to send them: merge requests from other people get them on GitLab; merge requests from my own agents get them sent to an AI agent, which fixes them. How they reach the agent (clipboard, a file, or straight into its terminal pane) is not decided.
    - 26: Comment on a line or several lines
    - 29: See the team's comments
    - 32: Send as comment, approve, or draft
    - 35: Copy all comments as text for an AI agent
    - 36: Let scripts and agents read or add comments
-3. Then
+2. Then
    - 4: Pick which commits to see
    - 11: Fold files; generated files start folded
    - 8, second half: Switch to one column
