@@ -13,9 +13,12 @@ nvim -c 'set rtp+=~/vsCodeProjects/review.nvim | runtime plugin/review.lua'
 ```
 
 ```vim
+:Review
 :Review 90
 :Review https://gitlab.com/group/project/-/merge_requests/90
 ```
+
+`:Review` alone lists the open merge requests (the 100 last changed) to pick from.
 
 A link also works from another project, if the linked one is checked out next to it.
 

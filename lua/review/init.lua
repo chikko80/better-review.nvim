@@ -6,7 +6,7 @@ local view_module = require("review.view")
 local M = {}
 local reviews = {} ---@type table<string, table> by merge request
 
-local USAGE = "Use :Review 90 or :Review <link to a merge request>"
+local USAGE = "Use :Review, :Review 90 or :Review <link to a merge request>"
 
 local function warn(message)
   vim.notify(message, vim.log.levels.WARN)
@@ -200,6 +200,27 @@ local function open(repo, iid)
   end
 end
 
+local function select(repo)
+  vim.notify("Getting the open merge requests…")
+  gitlab.open_mrs(repo, function(err, mrs)
+    if err then
+      return vim.notify(err, vim.log.levels.ERROR)
+    elseif #mrs == 0 then
+      return vim.notify("No open merge requests in " .. repo.path)
+    end
+    vim.ui.select(mrs, {
+      prompt = "Open merge requests",
+      format_item = function(mr)
+        return ("!%d  %s  (%s)"):format(mr.iid, mr.title, mr.author)
+      end,
+    }, function(mr)
+      if mr then
+        open(repo, mr.iid)
+      end
+    end)
+  end)
+end
+
 ---The checkout of a linked project: here, or a folder in or next to this one.
 local function checkout_of(here, host, path)
   if here and here.host == host and here.path == path then
@@ -216,7 +237,7 @@ local function checkout_of(here, host, path)
   end
 end
 
----@param arg string number or link
+---@param arg string number, link, or empty to pick one
 function M.command(arg)
   arg = vim.trim(arg)
   local repo = git.repo(vim.fn.getcwd())
@@ -228,13 +249,17 @@ function M.command(arg)
     end
   else
     iid = arg:match("^!?(%d+)$")
-    if not iid then
+    if not iid and arg ~= "" then
       return warn(USAGE)
     elseif not repo then
       return warn("This folder is not a git checkout with an `origin`")
     end
   end
-  open(repo, tonumber(iid))
+  if iid then
+    open(repo, tonumber(iid))
+  else
+    select(repo)
+  end
 end
 
 return M

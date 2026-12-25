@@ -198,7 +198,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncat %s/mr.json\n"):format(temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in *state=opened*) cat %s/list.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp), true)
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
   write(temp .. "/bin/wt", "#!/bin/sh\necho \"$@\" >> " .. temp .. "/wt.log\n" .. script, true)
@@ -224,8 +224,42 @@ end
 
 test("says how to use it", function()
   vim.cmd.cd(repo)
+  vim.cmd("Review nonsense")
+  assert(said(":Review 90"))
+end)
+
+test("picks from the open merge requests", function()
+  fake_wt("exit 1\n")
+  local list = { { iid = 7, title = "Other", author = { name = "Ann" } }, { iid = 5, title = "Better cart", author = { name = "Bo" } } }
+  write(temp .. "/list.json", vim.json.encode(list))
+  local shown
+  local ui_select = vim.ui.select
+  local pick = 2
+  vim.ui.select = function(items, opts, on_choice)
+    shown = vim.tbl_map(opts.format_item, items)
+    on_choice(items[pick])
+  end
   vim.cmd("Review")
-  assert(said("Use :Review 90"))
+  wait("picked one on screen", function()
+    return vim.fn.search("line ten", "nw") > 0
+  end)
+  eq(shown, { "!7  Other  (Ann)", "!5  Better cart  (Bo)" })
+  keys("q")
+
+  shown, pick = nil, 3 -- cancelled
+  vim.cmd("Review")
+  wait("list", function()
+    return shown
+  end)
+  eq(#vim.api.nvim_list_tabpages(), 1)
+
+  messages = {}
+  write(temp .. "/list.json", "[]")
+  vim.cmd("Review")
+  wait("no merge requests", function()
+    return said("No open merge requests")
+  end)
+  vim.ui.select = ui_select
 end)
 
 test("a failing wt only costs gd", function()
@@ -401,7 +435,8 @@ end)
 
 test("only ever reads from GitLab", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
-    eq(call, "api projects/acme%2fweb%2fshop/merge_requests/5")
+    local project = "api projects/acme%2fweb%2fshop/merge_requests"
+    assert(call == project .. "/5" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
   end
 end)
 

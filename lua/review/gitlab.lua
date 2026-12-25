@@ -20,6 +20,26 @@ function M.cached(repo, iid)
   end
 end
 
+---The open merge requests, last changed first.
+---@param cb fun(err: string?, mrs: { iid: integer, title: string, author: string }[]?)
+function M.open_mrs(repo, cb)
+  -- shortcut: the newest 100 only, read more pages once a project has more open ones
+  local endpoint = ("projects/%s/merge_requests?state=opened&order_by=updated_at&per_page=100"):format(
+    vim.uri_encode(repo.path, "rfc2396"))
+  run({ "glab", "api", endpoint }, { cwd = repo.root }, function(err, out)
+    if err then
+      return cb(err)
+    end
+    local ok, data = pcall(vim.json.decode, out, { luanil = { object = true } })
+    if not ok or not vim.islist(data) then
+      return cb("GitLab gave no list of merge requests")
+    end
+    cb(nil, vim.tbl_map(function(mr)
+      return { iid = mr.iid, title = mr.title, author = mr.author and mr.author.name or "?" }
+    end, data))
+  end)
+end
+
 ---@param cb fun(err: string?, mr: review.Mr?)
 function M.mr(repo, iid, cb)
   local endpoint = ("projects/%s/merge_requests/%d"):format(vim.uri_encode(repo.path, "rfc2396"), iid)
