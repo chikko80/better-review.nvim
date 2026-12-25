@@ -200,7 +200,11 @@ function M.numbers()
   if number and row.change then
     bar = side == "old" and "%#ReviewRed#▌" or "%#ReviewGreen#▌"
   end
-  return ("%%#%s#%5s %s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", number or "", bar)
+  local span = view and view.spans[vim.v.lnum]
+  span = span and span[side]
+  local link = span and ("%%#%s#%s"):format(span[2], span[1]) or " "
+  return ("%%#%s#%5s%s%s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", number or "", link,
+    span and vim.endswith(span[1], "─") and "" or bar)
 end
 
 ---Splits a 'winbar' string into its characters
@@ -598,6 +602,9 @@ function View:render()
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
+  self.spans = threads.spans(self.rows, function(thread)
+    return self:is_closed(thread)
+  end)
   for _, side in ipairs({ "old", "new" }) do
     set_lines(self.buf[side], vim.tbl_map(function(row)
       return rows.text(row, side)
@@ -1177,7 +1184,7 @@ end
 function M.open(title, keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, win = {}, buf = {},
+    title = title, files = {}, rows = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new" }) do

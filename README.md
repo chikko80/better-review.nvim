@@ -72,7 +72,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `)` `(` or `]c` `[c` | next, previous change |
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
-| `]n` `[n` | next, previous comment |
+| `]n` `[n` | next, previous comment. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` saves, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
 | `a` | answer a comment, also your own |
 | `d` | delete your comment, if it is not sent |

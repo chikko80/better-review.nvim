@@ -977,6 +977,29 @@ test("both styles of comments", function()
   })
 end)
 
+test("brackets show which lines a comment is about", function()
+  local threads = require("review.threads")
+  local function line(n)
+    return { kind = "line", new = n }
+  end
+  local function comment(id, from, to)
+    return { kind = "comment", side = "new", border = id, thread = { id = id, from = from, line = to } }
+  end
+  local a, b = comment("a", 2, 3), comment("b", 1, 3)
+  local rows = { { kind = "header" }, line(1), line(2), line(3), a, a, b, b, line(4), comment("c", 4, 4) }
+  local spans = threads.spans(rows, function()
+    return false
+  end)
+  local out = {}
+  for i = 1, #rows do
+    out[i] = spans[i] and spans[i].new[1] or ""
+  end
+  eq(out, { "", "╭", "├", "│", "├─", "│", "╰─", "", "", "" })
+  eq(threads.spans(rows, function()
+    return true
+  end), {})
+end)
+
 test("marks are saved, for one version of a file", function()
   local marks = require("review.marks")
   local a, b = { path = "a", old_sha = "1", new_sha = "2" }, { path = "b", old_sha = "1", new_sha = "2" }

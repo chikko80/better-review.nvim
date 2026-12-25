@@ -141,4 +141,36 @@ function M.index(threads, files)
   end
 end
 
+---Brackets next to the line numbers, from the first line of a comment on several lines down to its box
+---@param rows table[] all rows of the review
+---@param is_closed fun(thread: table): boolean
+---@return table<integer, table<string, { [1]: string, [2]: string }>> spans row -> half -> characters, highlight group
+function M.spans(rows, is_closed)
+  local spans, seen = {}, {}
+  for i, row in ipairs(rows) do
+    local thread = row.thread
+    if thread and not seen[thread.id] then
+      seen[thread.id] = true
+      local side, first = row.side, nil
+      if thread.from and thread.from < (thread.line or 0) and not thread.outdated and not is_closed(thread) then
+        for j = i - 1, 1, -1 do
+          local line = rows[j].kind == "line" and rows[j][side]
+          if rows[j].kind == "header" or line and line < thread.from then
+            break
+          end
+          first = line and j or first
+        end
+      end
+      for j = first or i + 1, i do
+        spans[j] = spans[j] or {}
+        local under = spans[j][side] -- of another comment
+        local text = j == first and (under and "├" or "╭") or j == i and "╰─"
+          or under and (under[1] == "│" and "│" or under[1] == "╰─" and "├─" or "├") or "│"
+        spans[j][side] = { text, row.border }
+      end
+    end
+  end
+  return spans
+end
+
 return M
