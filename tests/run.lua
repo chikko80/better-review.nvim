@@ -401,7 +401,10 @@ test("a jump keeps both sides together", function()
     vim.api.nvim_create_autocmd("WinScrolled", { callback = function()
       animated = vim.b[view.buf.new].snacks_scroll ~= false
     end })
-    view = require("review.view").open("test", { { "n", "}", function(v) v:jump("file", 1) end, "" } })
+    view = require("review.view").open("test", {
+      { "n", "}", function(v) v:jump("file", 1) end, "" },
+      { "n", ")", function(v) v:jump("change", 1) end, "" },
+    })
     local files = {}
     for i = 1, 60 do
       local path = i .. ".lua"
@@ -417,6 +420,15 @@ test("a jump keeps both sides together", function()
     eq(top[1], top[2])
   end
   eq(lua("return animated"), true)
+  -- A change lands where a file does, also when it was on the screen already
+  local function row_on_screen()
+    vim.wait(100)
+    return lua("return vim.fn.line('.') - vim.fn.line('w0')")
+  end
+  local file_row = row_on_screen()
+  lua("view.rows[vim.fn.line('.') + 10].change = true")
+  vim.rpcrequest(child, "nvim_input", ")")
+  eq(row_on_screen(), file_row)
   lua("view:go(#view.rows - 60, #view.rows - 60)")
   vim.wait(100)
   eq(lua("return { animated, vim.b[view.buf.new].snacks_scroll }"), { false, true }) -- only that long jump

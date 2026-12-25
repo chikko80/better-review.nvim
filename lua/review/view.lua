@@ -303,7 +303,7 @@ end
 
 -- Rendering and moving ---------------------------------------------------------
 
----Puts both halves on a row. `top` is the first visible row.
+---Puts both halves on a row. `top` is the first visible row, but 'scrolloff' keeps its distance.
 function View:go(lnum, top, col)
   lnum = math.max(1, math.min(lnum, #self.rows))
   local before = vim.fn.getwininfo(self.win.new)[1]
@@ -316,11 +316,7 @@ function View:go(lnum, top, col)
   end
   local saved = api.nvim_win_call(self.win.new, function()
     vim.fn.winrestview({ lnum = lnum, col = col or 0, topline = top })
-    -- line("w0") also applies 'scrolloff' now; done later, 'scrollbind' would move the other half once more
-    local first = vim.fn.line("w0")
-    if not top and (lnum < first or lnum > vim.fn.line("w$")) then
-      vim.cmd("normal! zz")
-    end
+    vim.fn.line("w0") -- applies 'scrolloff' now; done later, 'scrollbind' would move the other half once more
     return vim.fn.winsaveview()
   end)
   api.nvim_win_call(self.win.old, function()
@@ -416,7 +412,7 @@ function View:jump(what, step)
   if api.nvim_get_current_win() ~= self.win.files then
     vim.cmd("normal! m'")
   end
-  self:go(lnum, what == "file" and lnum or nil)
+  self:go(lnum, lnum)
 end
 
 ---Enter. In the code: shows all of the file or only its changes; on hidden lines, shows just those.
