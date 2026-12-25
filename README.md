@@ -1,13 +1,13 @@
 # review.nvim
 
-Read a GitLab merge request in Neovim: all changes in one long scroll, side by side, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
+Read a GitLab merge request in Neovim: all changes in one long scroll, side by side or in one column, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
 
 A comment is posted on GitLab right away, or, in a review (`R`), kept here until you submit them all together (`S`). What comes later is in [FEATURES.md](FEATURES.md).
 
 ## Features
 
 - Pick from the open merge requests, or open one by number or link
-- All files in one long scroll, side by side; both halves always move together
+- All files in one long scroll, side by side (both halves always move together) or in one column
 - Syntax colors from treesitter, changed words stand out
 - One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
 - File list with folders; click a file to go to it
@@ -80,8 +80,9 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |
 | `zg` | unfolded code: grey, or normal syntax colors; remembered |
+| `zs` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
-| `Tab` | file list, old half, new half |
+| `Tab` | file list, old half, new half (in one column: file list, code) |
 | `q` | close |
 | `?` | help |
 
@@ -93,6 +94,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `zg` switches it, and from then on its last choice counts. |
+| `vim.g.review_one_column` | `false` | `true`: reviews open in one column. `zs` switches it, and from then on its last choice counts. |
 | `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
@@ -106,14 +108,15 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 
 ## Known limits
 
-- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), files folded by `r` neither, and removed text is in the left half (`Tab`).
+- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), files folded by `r` neither, and removed text is in the left half (`Tab`), or in one column (`zs`) in the same window.
 - `?` is help, so search backwards with `/` and `N`. `Tab` is taken too, so `Ctrl-i` does not work inside the review.
 - Yanking over several rows also takes the empty rows that keep both halves aligned.
 - Reviewed marks are kept on this computer only (in `stdpath("state")`), GitLab does not know them.
 - Comments that are not sent are kept on this computer too, and follow their line to newer commits. If the line is gone, they are shown at the top of the file, and sent for the version they were written on.
 - Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones.
-- One look only: side by side.
+- In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.
+- `zs` and `zg` hide vim's own keys of that name in the review.
 
 Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.dev) (`wt`) for `gd` when no matching worktree exists. Colors need the treesitter parser of the language.
 

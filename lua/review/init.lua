@@ -8,10 +8,15 @@ local view_module = require("review.view")
 
 local M = {}
 
-local grey = store.read("settings").grey_unfolded -- the last `zg`, also of an earlier nvim
-if grey ~= nil then
-  vim.g.review_grey_unfolded = grey
+for name, value in pairs(store.read("settings")) do -- the last `zg` and `zs`, also of an earlier nvim
+  vim.g["review_" .. name] = value
 end
+
+local function set(name, value)
+  vim.g["review_" .. name] = value
+  store.write("settings", nil, vim.tbl_extend("force", store.read("settings"), { [name] = value }))
+end
+
 local reviews = {} ---@type table<string, table> by merge request
 
 local USAGE = "Use :Review, :Review 90 or :Review <link to a merge request>"
@@ -255,8 +260,7 @@ function Review:comment(answer)
     draft, title = { reply_to = about.thread.id }, "Reply to " .. about.thread.notes[1].author
   else
     draft = drafts.new(about, self.mr)
-    local lines = about.from == about.line and "" .. about.line or about.from .. "-" .. about.line
-    title = ("Comment on %s:%s"):format(vim.fs.basename(about.file.path), lines)
+    title = ("Comment on %s:%s"):format(vim.fs.basename(about.file.path), require("review.threads").lines(about))
   end
   self:write(draft, title)
 end
@@ -592,14 +596,17 @@ keys = {
     view.review:finish()
   end, "submit the review, approve" },
   { "n", "zg", function()
-    vim.g.review_grey_unfolded = vim.g.review_grey_unfolded == false
-    store.write("settings", nil, { grey_unfolded = vim.g.review_grey_unfolded })
+    set("grey_unfolded", vim.g.review_grey_unfolded == false)
     vim.cmd("redraw!")
   end, "unfolded code: grey / normal colors" },
+  { "n", "zs", function(view)
+    view:toggle_one_column()
+    set("one_column", view.one_column)
+  end, "side by side / one column" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
-  { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half" },
+  { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half (or one column)" },
   { "n", "q", view_key("close"), "close the review" },
   { "n", "?", help, "this help" },
 }

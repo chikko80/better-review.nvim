@@ -9,7 +9,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 1: Open a merge request by number or link
 - 2: Pick from the list of open merge requests
 - 7: All files in one long scroll
-- 8: Side by side
+- 8: Side by side, or one column (`zs`)
 - 9: Code colors, with changed words marked stronger
 - 10: Show the whole file or only its changes: one key per file, the cursor stays on the same line. On a "lines hidden" row it shows just that part
 - 16: File list on the side
@@ -35,7 +35,6 @@ It should answer one question: does reading a merge request in nvim feel good?
 2. Then
    - 4: Pick which commits to see
    - 11: Fold files; generated files start folded
-   - 8, second half: Switch to one column
 3. After that, order not decided
    - 3: Review local changes or any commits, without a merge request
    - 5: Preselect only commits that are new since my last review

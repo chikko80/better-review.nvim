@@ -11,7 +11,7 @@ local threads = require("review.threads")
 local api = vim.api
 local ns = api.nvim_create_namespace("review")
 local FILES_WIDTH = 34
-local NUMBERS_WIDTH = 7 -- of the number column, see M.numbers
+local NUMBERS_WIDTH, BOTH_NUMBERS_WIDTH = 7, 13 -- of the number column, see M.numbers
 
 local View = {}
 View.__index = View
@@ -19,14 +19,22 @@ View.__index = View
 local M = {}
 local by_buf = {} ---@type table<integer, table> buffer -> view
 
-local function side_of(view, buf)
+local function side_of(view, buf, row)
+  if view.one_column then
+    return row and rows.side(row) or "both"
+  end
   return buf == view.buf.old and "old" or "new"
+end
+
+---The windows with a part of the review, from left to right
+function View:parts()
+  return self.one_column and { "files", "new" } or { "files", "old", "new" }
 end
 
 ---False while it is shown nowhere, and for a moment after some of its windows were closed or moved
 function View:complete()
-  return self.win.old ~= nil and vim.iter({ "files", "old", "new" }):all(function(name)
-    return api.nvim_win_is_valid(self.win[name])
+  return vim.iter(self:parts()):all(function(name)
+    return self.win[name] ~= nil and api.nvim_win_is_valid(self.win[name])
   end)
 end
 
@@ -54,8 +62,9 @@ local function draw_code(win, buf, lnum, row, side)
   if row.change then
     local group = side == "old" and "ReviewDelete" or "ReviewAdd"
     mark_row(win, buf, lnum, group)
-    if row.old and row.new then
-      row.words = row.words or { diff.words(file.old_lines[row.old], file.new_lines[row.new]) }
+    local old, new = unpack(row.pair, 1, 2)
+    if old and new then
+      row.words = row.words or { diff.words(file.old_lines[old], file.new_lines[new]) }
       for _, range in ipairs(row.words[side == "old" and 1 or 2]) do
         mark(range[1], range[2], group .. "Word", 90)
       end
@@ -75,14 +84,15 @@ local function draw_code(win, buf, lnum, row, side)
 end
 
 ---The line above a file is one line over both halves. The old half's text is in its buffer; this is what
----comes after it, and the end of a path too long for the old half.
+---comes after it, and the end of a path too long for the old half. In one column that is the only half.
 ---@return string divider the character between the halves
 ---@return string right the new half
 ---@return integer from first column after the text in the old half
 local function header_rule(view, row)
   local text = rows.text(row, "old") .. " "
-  local info = vim.fn.getwininfo(view.win.old)[1]
-  local left = api.nvim_win_call(view.win.old, vim.fn.winsaveview).leftcol
+  local win = view.win.old or view.win.new
+  local info = vim.fn.getwininfo(win)[1]
+  local left = api.nvim_win_call(win, vim.fn.winsaveview).leftcol
   local after = vim.fn.strcharpart(text, left + info.width - info.textoff) .. ("═"):rep(vim.o.columns)
   return vim.fn.strcharpart(after, 0, 1), vim.fn.strcharpart(after, 1), math.max(0, vim.fn.strdisplaywidth(text) - left)
 end
@@ -98,8 +108,8 @@ local function draw_header(view, buf, lnum, row, side)
     right = vim.fn.strcharpart(right, NUMBERS_WIDTH) -- the first part is in the number column
   end
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
-    ephemeral = true, virt_text_win_col = side == "old" and from or 0, hl_mode = "combine",
-    virt_text = side == "old" and { { ("═"):rep(vim.o.columns), "ReviewHeaderLine" } }
+    ephemeral = true, virt_text_win_col = side == "new" and 0 or from, hl_mode = "combine",
+    virt_text = side ~= "new" and { { ("═"):rep(vim.o.columns), "ReviewHeaderLine" } }
       or { { right:sub(1, right:find("═", 1, true) - 1), "ReviewHeader" }, { ("═"):rep(vim.o.columns), "ReviewHeaderLine" } },
   })
 end
@@ -109,7 +119,7 @@ local function draw_row(view, win, buf, lnum)
   if not row then
     return
   end
-  local side = side_of(view, buf)
+  local side = side_of(view, buf, row)
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
   end
@@ -181,7 +191,7 @@ api.nvim_set_decoration_provider(ns, {
   end,
 })
 
----'statuscolumn': line numbers of the file, and a bar on changed lines
+---'statuscolumn': line numbers of the file (in one column: the old and the new one), and a bar on changed lines
 function M.numbers()
   local buf = api.nvim_win_get_buf(vim.g.statusline_winid)
   local view = by_buf[buf]
@@ -189,11 +199,12 @@ function M.numbers()
     return "" -- just moved here, the other windows come next
   end
   local row = view and view.rows[vim.v.lnum]
-  local side = view and side_of(view, buf)
+  local side = view and side_of(view, buf, row)
   if row and row.kind == "header" then
     local _, right = header_rule(view, row)
-    local text = side == "old" and "  ════ " or vim.fn.strcharpart(right, 0, NUMBERS_WIDTH)
-    return "%#" .. (side == "old" and "ReviewHeaderLine" or header_group(text)) .. "#" .. text:gsub("%%", "%%%%")
+    local text = side == "new" and vim.fn.strcharpart(right, 0, NUMBERS_WIDTH)
+      or "  " .. ("═"):rep((view.one_column and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH) - 3) .. " "
+    return "%#" .. (side == "new" and header_group(text) or "ReviewHeaderLine") .. "#" .. text:gsub("%%", "%%%%")
   end
   local number = row and row[side]
   local bar = " "
@@ -201,9 +212,14 @@ function M.numbers()
     bar = side == "old" and "%#ReviewRed#▌" or "%#ReviewGreen#▌"
   end
   local span = view and view.spans[vim.v.lnum]
-  span = span and span[side]
+  span = span and span[view.one_column and "both" or side]
   local link = span and ("%%#%s#%s"):format(span[2], span[1]) or " "
-  return ("%%#%s#%5s%s%s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", number or "", link,
+  local numbers = ("%5s"):format(number or "")
+  if view and view.one_column then
+    local line = row and row.kind == "line" and row or {}
+    numbers = ("%5s %5s"):format(line.old or "", line.new or "")
+  end
+  return ("%%#%s#%s%s%s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", numbers, link,
     span and vim.endswith(span[1], "─") and "" or bar)
 end
 
@@ -282,7 +298,7 @@ function View:frame_group()
 end
 
 function View:color_frame()
-  for _, name in ipairs({ "files", "old", "new" }) do
+  for _, name in ipairs(self:parts()) do
     local win = self.win[name]
     if win and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == self.buf[name] then
       vim.wo[win][0].winhighlight = ("CursorLine:ReviewCursorLine,WinBar:@,WinBarNC:@,WinSeparator:@"):gsub("@", self:frame_group())
@@ -324,6 +340,9 @@ function M.title()
   end
   local path = "%*─ %#ReviewPath#%<" .. escape(file.path) .. " %*"
   local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%*─"):format(file.added, file.removed)
+  if view.one_column then
+    return path .. mode .. counts
+  end
   return win == view.win.old and path or "%*" .. mode .. counts
 end
 
@@ -438,10 +457,10 @@ function View:show_current()
 end
 
 ---Neovim draws the lines between the windows through the row of files too. This puts a window of one
----character on each of these two places, with what the row has there.
+---character on each of these places, with what the row has there.
 function View:fill_seams(cells, first)
   local seams = {}
-  for i, name in ipairs({ "files", "old" }) do
+  for i, name in ipairs(self.one_column and { "files" } or { "files", "old" }) do
     local info = vim.fn.getwininfo(self.win[name])[1]
     seams[i] = { info.winrow - 1, info.wincol - 1 + info.width, cells[info.wincol + info.width - first + 1] }
   end
@@ -479,7 +498,7 @@ end
 ---Neovim draws the line between the halves in every row, so it would cut the line above a file in two.
 ---This puts a window of one column on top of it.
 function View:place_divider()
-  if not self:on_screen() then
+  if self.one_column or not self:on_screen() then
     return
   end
   local info = vim.fn.getwininfo(self.win.old)[1]
@@ -508,24 +527,24 @@ end
 
 ---Remembers the position, for when the review is shown again
 function View:save_position()
-  if self.win.old and api.nvim_win_is_valid(self.win.new) and api.nvim_win_get_buf(self.win.new) == self.buf.new then
+  if self.win.files and api.nvim_win_is_valid(self.win.new) and api.nvim_win_get_buf(self.win.new) == self.buf.new then
     self.saved = api.nvim_win_call(self.win.new, vim.fn.winsaveview)
   end
 end
 
----Puts both halves on a row. `top` is the first visible row, but 'scrolloff' keeps its distance.
+---Puts the code on a row. `top` is the first visible row, but 'scrolloff' keeps its distance.
 function View:go(lnum, top, col)
   lnum = math.max(1, math.min(lnum, #self.rows))
-  if not self.win.old then
+  if not self.win.files then
     self.saved = { lnum = lnum, topline = top, col = col or 0, force = true }
     return
   end
   local before = vim.fn.getwininfo(self.win.new)[1]
   local current, other = self.win.new, self.win.old
-  if api.nvim_get_current_win() == other then
+  if other and api.nvim_get_current_win() == other then
     current, other = other, current
   end
-  if vim.wo[current].virtualedit == "all" then -- a running animation has set 'scrolloff' to 0 in this half only
+  if other and vim.wo[current].virtualedit == "all" then -- a running animation has set 'scrolloff' to 0 in this half only
     vim.wo[current].scrolloff = vim.wo[other].scrolloff
   end
   local saved = api.nvim_win_call(self.win.new, function()
@@ -533,9 +552,11 @@ function View:go(lnum, top, col)
     vim.fn.line("w0") -- applies 'scrolloff' now; done later, 'scrollbind' would move the other half once more
     return vim.fn.winsaveview()
   end)
-  api.nvim_win_call(self.win.old, function()
-    vim.fn.winrestview({ lnum = saved.lnum, col = saved.col, topline = saved.topline })
-  end)
+  if self.win.old then
+    api.nvim_win_call(self.win.old, function()
+      vim.fn.winrestview({ lnum = saved.lnum, col = saved.col, topline = saved.topline })
+    end)
+  end
   if math.abs(saved.topline - before.topline) >= before.height then
     self:animate(false) -- until WinScrolled: a long way takes too long to scroll
   end
@@ -612,28 +633,30 @@ end
 
 function View:comment_width()
   -- shortcut: the width when they are drawn, a later resize does not wrap them again
-  return math.max(20, (self.win.old and api.nvim_win_get_width(self.win.new) or 80) - NUMBERS_WIDTH - 2)
+  local numbers = self.one_column and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH
+  return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - numbers - 2)
 end
 
-function View:render()
+---@param before table? the row to stay on, if not the one under the cursor
+function View:render(before)
   self:save_position()
   local view = self.saved or { lnum = 1, topline = 1, col = 0 }
-  local before = self.rows[view.lnum]
+  before = before or self.rows[view.lnum]
   local at, width = threads.index(self.threads, self.files), self:comment_width()
   self.rows = rows.build(self.files, self.unfolded, self.folded, function(...)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
-  end)
+  end, self.one_column)
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
   self.spans = threads.spans(self.rows, function(thread)
     return self:is_closed(thread)
-  end)
+  end, self.one_column)
   for _, side in ipairs({ "old", "new" }) do
     set_lines(self.buf[side], vim.tbl_map(function(row)
-      return rows.text(row, side)
+      return rows.text(row, side_of(self, self.buf[side], row))
     end, self.rows))
   end
   self.current = nil
@@ -642,13 +665,14 @@ function View:render()
   self:go(lnum, math.max(1, lnum - (view.lnum - view.topline)), view.col)
 end
 
----The row under the cursor and which half it is in; nothing in the file list.
+---The row under the cursor and which half it is in, see rows.side for one column; nothing in the file list.
 ---@return table? row
----@return "old"|"new"|nil side
+---@return "old"|"new"|"both"|nil side
 function View:row()
   local win = api.nvim_get_current_win()
   if win ~= self.win.files then
-    return self.rows[api.nvim_win_get_cursor(win)[1]], win == self.win.old and "old" or "new"
+    local row = self.rows[api.nvim_win_get_cursor(win)[1]]
+    return row, side_of(self, api.nvim_win_get_buf(win), row)
   end
 end
 
@@ -725,8 +749,34 @@ function View:marked(file)
   end
 end
 
+---The place of a comment on some rows in one column. It belongs to the half of the last line; the first
+---line may only be in the other one.
+function View:commented_rows(first, last)
+  local lines = {}
+  for lnum = first, last do
+    local row = self.rows[lnum]
+    if row.kind == "line" and (not lines[1] or lines[1].file == row.file) then
+      table.insert(lines, row)
+    end
+  end
+  if #lines == 0 then
+    return
+  end
+  local file, side = lines[1].file, rows.side(lines[#lines])
+  local place = { file = file, side = side, line = lines[#lines][side] }
+  for _, row in ipairs(lines) do
+    place.from = place.from or row[side]
+  end
+  if not lines[1][side] then
+    local other = side == "old" and "new" or "old"
+    local line = lines[1][other]
+    place.first = { side = other, line = line, text = file[other .. "_lines"][line] }
+  end
+  return place
+end
+
 ---What a new comment is about: the selected lines, or the one under the cursor.
----@return { thread: table?, note: table?, file: table?, side: string?, line: integer?, from: integer? }?
+---@return { thread: table?, note: table?, file: table?, side: string?, line: integer?, from: integer?, first: table? }? first: see threads.lua
 function View:commented()
   if api.nvim_get_current_win() == self.win.files then
     return
@@ -741,6 +791,9 @@ function View:commented()
   local row, side = self:row()
   if first == last and row and row.thread then
     return { thread = row.thread, note = row.note }
+  end
+  if self.one_column then
+    return self:commented_rows(first, last)
   end
   for _, half in ipairs({ side, side == "old" and "new" or "old" }) do -- the other one if this has nothing here
     local place
@@ -819,7 +872,7 @@ local code_options = {
 ---@param key string <ScrollWheelDown> or <ScrollWheelUp>
 function View:wheel(key)
   local win, current = vim.fn.getmousepos().winid, api.nvim_get_current_win()
-  if win ~= self.win.old and win ~= self.win.new then
+  if self.one_column or win ~= self.win.old and win ~= self.win.new then
     return key
   end
   if current == self.win.old or current == self.win.new then
@@ -851,6 +904,9 @@ end
 ---Sideways: both halves show the same columns. Up and down is done by 'scrollbind'.
 ---@param scrolled table<string, table> |v:event| of WinScrolled
 function View:follow_sideways(scrolled)
+  if self.one_column then
+    return
+  end
   local from, to = self.win.old, self.win.new
   local function moved(win)
     return scrolled[tostring(win)] and scrolled[tostring(win)].leftcol ~= 0
@@ -885,10 +941,10 @@ function View:follow_sideways(scrolled)
 end
 
 function View:switch_window()
-  local order = { self.win.files, self.win.old, self.win.new }
-  for i, win in ipairs(order) do
-    if win == api.nvim_get_current_win() then
-      return api.nvim_set_current_win(order[i % #order + 1])
+  local order = self:parts()
+  for i, name in ipairs(order) do
+    if self.win[name] == api.nvim_get_current_win() then
+      return api.nvim_set_current_win(self.win[order[i % #order + 1]])
     end
   end
 end
@@ -984,6 +1040,59 @@ function View:keep_sizes(change)
   end
 end
 
+---Opens the old half next to the new one, with half of the place.
+function View:open_old()
+  local win = self.win.new
+  local width = api.nvim_win_get_width(win)
+  self.win.old = api.nvim_open_win(self.buf.old, false, { split = "left", win = win })
+  options(self.win.old, self.buf.old, code_options)
+  api.nvim_win_set_width(self.win.old, math.floor((width - 1) / 2))
+  vim.b[self.buf.old].winbuf_host = win
+end
+
+---Switches between one column and side by side. The cursor stays on its line.
+function View:toggle_one_column()
+  if not self:on_screen() then
+    return
+  end
+  local row, side = self:row()
+  self:save_position()
+  local before = self.rows[self.saved.lnum]
+  if row and row.kind == "line" and row.change then
+    before = { kind = "line", file = row.file, [side] = row[side] } -- a changed line is two rows in one column
+  end
+  local files_width = api.nvim_win_get_width(self.win.files)
+  self.one_column = not self.one_column
+  self:keep_sizes(function()
+    if self.one_column then
+      if api.nvim_get_current_win() == self.win.old then
+        api.nvim_set_current_win(self.win.new)
+      end
+      for _, name in ipairs({ "seam2", "divider", "old" }) do
+        if self.win[name] and api.nvim_win_is_valid(self.win[name]) then
+          api.nvim_win_close(self.win[name], true)
+        end
+        self.win[name] = nil
+      end
+    else
+      self:open_old()
+    end
+    api.nvim_win_set_width(self.win.files, files_width)
+  end)
+  self.seams = nil
+  vim.wo[self.win.new][0].statuscolumn = code_options.statuscolumn -- forgets how wide the numbers were
+  self:color_frame()
+  self:place_divider()
+  self:render(before)
+  for _, name in ipairs(self.one_column and {} or { "old", "new" }) do -- 'scrollbind' still has where they were before
+    vim.wo[self.win[name]][0].scrollbind = false
+    vim.wo[self.win[name]][0].scrollbind = true
+  end
+  if side == "old" and not self.one_column then
+    api.nvim_set_current_win(self.win.old)
+  end
+end
+
 ---Opens the file list and the old half next to a window, which shows the new half.
 function View:attach(win)
   self.win = { new = win }
@@ -993,14 +1102,13 @@ function View:attach(win)
     options(win, self.buf.new, code_options)
     self.win.files = api.nvim_open_win(self.buf.files, false, { split = "left", win = win, width = files_width })
     options(self.win.files, self.buf.files, { winfixwidth = true })
-    self.win.old = api.nvim_open_win(self.buf.old, false, { split = "left", win = win })
-    options(self.win.old, self.buf.old, code_options)
+    api.nvim_win_set_width(self.win.files, files_width)
+    if not self.one_column then
+      self:open_old()
+    end
   end)
   api.nvim_win_set_width(self.win.files, files_width)
-  api.nvim_win_set_width(self.win.old, math.floor((width - files_width - 2) / 2))
-  for _, name in ipairs({ "files", "old" }) do
-    vim.b[self.buf[name]].winbuf_host = win
-  end
+  vim.b[self.buf.files].winbuf_host = win
   self:color_frame()
   self:place_divider()
   local shown, saved = api.nvim_win_call(win, vim.fn.winsaveview), self.saved
@@ -1014,7 +1122,7 @@ end
 ---Closes the windows next to the review's window. That one stays.
 function View:detach()
   local win = self.win
-  if not win.old then
+  if not win.files then
     return
   end
   local function close()
@@ -1040,12 +1148,12 @@ end
 function View:leave()
   if not api.nvim_buf_is_loaded(self.buf.new) then
     return self:close()
-  elseif not self.win.old then
+  elseif not self.win.files then
     return
   end
   local host = self.win.new
   local host_open = api.nvim_win_is_valid(host)
-  for _, name in ipairs({ "files", "old" }) do
+  for _, name in ipairs(self.one_column and { "files" } or { "files", "old" }) do
     local win = self.win[name]
     if not api.nvim_win_is_valid(win) then
       return self:close()
@@ -1071,7 +1179,7 @@ function View:leave()
   if not moved_to and not host_open then
     return self:close()
   end
-  local newest = self.win.old
+  local newest = self.win.old or self.win.files
   self:detach()
   if moved_to then
     self.saved = self.saved and vim.tbl_extend("force", self.saved, { force = true })
@@ -1085,12 +1193,12 @@ end
 function View:arrive()
   if self.closed then
     return
-  elseif not self.win.old then
+  elseif not self.win.files then
     local win = windows_with(self.buf.new)[1]
     return win and self:attach(win)
   end
   -- A split of one of our windows shows the same again. Put it next to the whole review, with a file in it.
-  for _, name in ipairs({ "new", "old", "files" }) do
+  for _, name in ipairs(self.one_column and { "new", "files" } or { "new", "old", "files" }) do
     for _, win in ipairs(windows_with(self.buf[name])) do
       if win ~= self.win[name] and self.own_tab and api.nvim_win_get_tabpage(win) ~= api.nvim_win_get_tabpage(self.win.new) then
         -- Ctrl-o out of a followed definition: back to the review itself
@@ -1148,7 +1256,7 @@ local function find_window()
     local buf = api.nvim_win_get_buf(win)
     local view = by_buf[buf]
     if api.nvim_win_get_config(win).relative == "" and not vim.wo[win].winfixbuf then
-      if view and view.win.old then
+      if view and view.win.files then
         return view.win.new
       elseif vim.bo[buf].buftype == "" or vim.bo[buf].filetype:find("dashboard", 1, true) then
         return win
@@ -1161,7 +1269,7 @@ end
 ---Shows the review and puts the cursor in it.
 function View:focus()
   update()
-  if not self.win.old then
+  if not self.win.files then
     local host
     for _, win in ipairs(api.nvim_list_wins()) do
       if vim.tbl_contains(vim.w[win].winbuf_bufs or {}, self.buf.new) then
@@ -1211,7 +1319,7 @@ function M.open(title, keys)
   colors.setup()
   local self = setmetatable({
     title = title, files = {}, rows = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, win = {}, buf = {},
-    own_tab = vim.g.review_own_tab == true,
+    own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new" }) do
     local buf = api.nvim_create_buf(name == "new" and not self.own_tab, true)

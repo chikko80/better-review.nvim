@@ -1054,6 +1054,152 @@ test("nothing is lost if GitLab refuses", function()
   keys("gg")
 end)
 
+test("one column: removed lines above added ones, unchanged ones once", function()
+  local cart = by_path["src/cart.lua"]
+  local function comments(path, side, line)
+    return side == "old" and line == 50 and { { kind = "comment", side = "old", text = "why?" } } or {}
+  end
+  local out, list = {}, rows.build({ cart }, {}, nil, comments, true)
+  for _, row in ipairs(list) do
+    if row.kind == "comment" or row.kind == "line" and row.new ~= 47 and (row.old or 0) < 53 and (row.old or 50) > 47 then
+      table.insert(out, { rows.side(row), row.old or 0, row.new or 0, rows.text(row, rows.side(row)) })
+    end
+  end
+  eq(out, {
+    { "new", 0, 10, "line ten" },
+    { "new", 48, 48, "line 48" },
+    { "new", 49, 49, "line 49" },
+    { "old", 50, 0, "line 50" },
+    { "old", 0, 0, "why?" },
+    { "new", 0, 50, "line 50 changed" },
+    { "new", 0, 51, "added after 50" },
+    { "new", 0, 52, "added too" },
+    { "new", 51, 53, "line 51" },
+    { "new", 52, 54, "line 52" },
+  })
+  -- The same row is found in the other layout
+  local both = rows.build({ cart }, {})
+  for i, row in ipairs(list) do
+    if row.kind ~= "comment" then
+      local there = both[rows.find(both, row)]
+      eq({ there.kind, there.from, row.old and there.old, row.new and there.new }, { row.kind, row.from, row.old, row.new })
+      if row.kind ~= "blank" then
+        eq(rows.find(list, row), i)
+      end
+    end
+  end
+end)
+
+test("zs switches to one column and back, on the same line", function()
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  becomes("files old new")
+  local store = require("review.store")
+  local function bar()
+    return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str
+  end
+  local function numbers()
+    vim.cmd("redraw")
+    return vim.trim(vim.api.nvim_eval_statusline(vim.wo.statuscolumn, { winid = 0, use_statuscol_lnum = vim.fn.line(".") }).str)
+  end
+  local files_width = vim.api.nvim_win_get_width(vim.fn.bufwinid("review://files/"))
+  keys("gg/^line 50 changed$<CR><Tab><Tab>")
+  eq(line(), "line 50")
+  keys("zs") -- from the old half: on the removed line
+  becomes("files new")
+  eq({ line(), numbers() }, { "line 50", "50       ▌" })
+  eq(vim.api.nvim_win_get_width(vim.fn.bufwinid("review://files/")), files_width)
+  assert(bar():find("src/cart.lua", 1, true) and bar():find("+4 -3", 1, true), bar())
+  keys("zs")
+  becomes("files old new")
+  eq({ line(), vim.api.nvim_buf_get_name(0):match("^review://(%a+)") }, { "line 50", "old" })
+  keys("<Tab>zs") -- from the new half: on the added line
+  eq({ line(), numbers() }, { "line 50 changed", "50 ▌" })
+  keys("j")
+  eq({ line(), numbers() }, { "added after 50", "51 ▌" })
+  keys("gg/^line 52$<CR>")
+  eq(numbers(), "52    54")
+
+  -- Moving
+  keys("gg/^line ten$<CR>)")
+  eq(line(), "line 50")
+  keys("(")
+  eq(line(), "line 10")
+  keys("}")
+  eq(line(), "src/gone.lua [D]")
+  local lnum = vim.fn.line(".")
+  keys("<Tab><Tab>")
+  eq({ line(), vim.fn.line(".") }, { "src/gone.lua [D]", lnum })
+  keys("gg/^line 10$<CR>")
+  messages = {}
+  keys("gd")
+  assert(said("removed"))
+
+  -- Left and shown again, and a split of it
+  vim.cmd("edit " .. temp .. "/code.txt")
+  becomes("code.txt")
+  open("5")
+  becomes("files new")
+  eq(line(), "line 10")
+  vim.cmd("rightbelow vsplit")
+  becomes("files new code.txt")
+  vim.cmd("close")
+  becomes("files new")
+
+  -- Comments
+  local before = #posts()
+  local function post(where, text)
+    keys(where .. "c")
+    eq(vim.bo.filetype, "markdown")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+    before = before + 1
+    wait("posted", function()
+      return #posts() == before and vim.fn.search("│  " .. text, "nw") == 0 -- GitLab's stand-in has none
+    end)
+    local position = posts()[before].position
+    local range = position.line_range
+    return { position.old_line or 0, position.new_line or 0, range and { range.start.type, range.start.old_line or 0, range["end"].type or "both", range["end"].new_line or 0 } }
+  end
+  eq(post("gg/^line 50$<CR>", "removed"), { 50, 0 })
+  eq(post("gg/^line 50 changed$<CR>", "added"), { 0, 50 })
+  eq(post("gg/^line 49$<CR>", "unchanged"), { 49, 49 })
+  eq(post("gg/^line 50$<CR>V2j", "both"), { 0, 51, { "old", 50, "new", 51 } })
+  eq(post("gg/^line 50$<CR>V4j", "to unchanged"), { 51, 53, { "old", 50, "both", 53 } })
+
+  -- In a review it waits here, with all its lines in the title and next to the numbers, in both layouts
+  keys("R")
+  keys("gg/^line 50$<CR>V2jc")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "waits" })
+  keys("<CR>")
+  assert(vim.fn.search("lines old 50 to new 51", "nw") > 0)
+  keys("gg/^line 50$<CR>")
+  eq(numbers(), "50      ╭▌")
+  keys("/waits<CR>zs")
+  assert(line():find("50 to new 51", 1, true) or line():find("waits", 1, true), line())
+  keys("gg/^line 50 changed$<CR>")
+  eq(numbers(), "50╭▌")
+  keys("gg/waits<CR>")
+  local confirm = vim.fn.confirm
+  vim.fn.confirm = function()
+    return 1
+  end
+  keys("d")
+  vim.fn.confirm = confirm
+  keys("R")
+
+  -- Remembered, next to the other setting
+  keys("zgzszg")
+  eq(store.read("settings"), { grey_unfolded = true, one_column = true })
+  keys("q")
+  open("5")
+  becomes("files new")
+  keys("zs")
+  becomes("files old new")
+  eq(vim.g.review_one_column, false)
+  keys("gg")
+end)
+
 test("a comment on removed and added lines comes back from GitLab as that", function()
   write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
     author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "block", system = false, resolved = false,
@@ -1068,6 +1214,41 @@ test("a comment on removed and added lines comes back from GitLab as that", func
     return thread
   end)
   eq({ thread.side, thread.line, thread.first }, { "new", 51, { side = "old", line = 50 } })
+end)
+
+test("after switching layouts far down, both halves are at the same place", function()
+  local child, lua, stop = second_nvim()
+  lua([=[
+    vim.opt.rtp:prepend(...)
+    vim.o.scrolloff = 4
+    view = require("review.view").open("test", { { "n", "zs", function(v) v:toggle_one_column() end, "" } })
+    local file = { path = "a", old_path = "a", status = "M", added = 80, removed = 80, hunks = {}, changes = {}, old_lines = {}, new_lines = {} }
+    for i = 1, 400 do
+      file.old_lines[i], file.new_lines[i] = "line " .. i, i % 5 == 0 and "new " .. i or "line " .. i
+      if i % 5 == 0 then
+        table.insert(file.changes, { old = i, old_n = 1, new = i, new_n = 1 })
+      end
+    end
+    file.hunks = { { old = 1, old_n = 400, new = 1, new_n = 400, title = "" } }
+    view:show({ file })
+    vim.api.nvim_set_current_win(view.win.new)
+  ]=], root)
+  vim.rpcrequest(child, "nvim_input", "200G")
+  local before
+  for i = 1, 5 do
+    vim.wait(100)
+    local now = lua([=[
+      local function top(win)
+        return win and vim.fn.getwininfo(win)[1].topline
+      end
+      return { vim.api.nvim_get_current_line(), top(view.win.new), top(view.win.old) or top(view.win.new), vim.fn.winline() }
+    ]=])
+    eq(now[2], now[3])
+    before = before or { now[1], now[4] }
+    eq({ now[1], now[4] }, before) -- also as far from the top as before
+    vim.rpcrequest(child, "nvim_input", i == 3 and "<C-e><C-y>" or "zs")
+  end
+  stop()
 end)
 
 test("changes show before GitLab's list has them", function()

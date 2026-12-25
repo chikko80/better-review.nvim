@@ -1,5 +1,5 @@
 -- Pure functions: files -> the rows of the long scroll.
--- Both halves get one buffer line per row, which keeps them aligned.
+-- Both halves get one buffer line per row, which keeps them aligned. In one column a changed line is two rows.
 local diff = require("review.diff")
 local M = {}
 
@@ -7,7 +7,8 @@ local M = {}
 ---@param unfolded table<string, true|table<integer, true>> per path: everything, or some lines of the new side
 ---@param folded table<string, true>? paths of which only the header is shown
 ---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
-function M.build(files, unfolded, folded, comments)
+---@param one_column boolean? the removed lines of a block above the added ones, not next to them
+function M.build(files, unfolded, folded, comments, one_column)
   comments = comments or function()
     return {}
   end
@@ -75,8 +76,17 @@ function M.build(files, unfolded, folded, comments)
       while new < hunk.new + hunk.new_n or old < hunk.old + hunk.old_n do
         local change = file.changes[next_change]
         if change and change.old == old and change.new == new then
-          for _, pair in ipairs(diff.pair(file, change)) do
-            push({ kind = "line", old = pair[1], new = pair[2], change = true })
+          local pairs_ = diff.pair(file, change)
+          for _, side in ipairs(one_column and { "old", "new" } or {}) do
+            for _, pair in ipairs(pairs_) do
+              local line = pair[side == "old" and 1 or 2]
+              if line then
+                push({ kind = "line", [side] = line, change = true, pair = pair })
+              end
+            end
+          end
+          for _, pair in ipairs(one_column and {} or pairs_) do
+            push({ kind = "line", old = pair[1], new = pair[2], change = true, pair = pair })
           end
           old, new, next_change = old + change.old_n, new + change.new_n, next_change + 1
         else
@@ -93,15 +103,24 @@ function M.build(files, unfolded, folded, comments)
   return rows
 end
 
----What a row says in one half.
----@param side "old"|"new"
+---Which half a row belongs to in one column; "both" if to none
+---@return "old"|"new"|"both"
+function M.side(row)
+  if row.kind == "line" then
+    return row.new and "new" or "old"
+  end
+  return row.side or "both"
+end
+
+---What a row says in one half, or in one column (then `side` is that of M.side).
+---@param side "old"|"new"|"both"
 function M.text(row, side)
   if row.kind == "line" then
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
     return ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and " ✓" or "") -- the new half draws over it, but search finds it
   elseif row.kind == "hunk" then
-    return side == "old" and row.text or row.title
+    return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
   elseif row.kind == "comment" then
     return side == row.side and row.text or ""
   elseif row.kind == "gap" then
@@ -128,6 +147,8 @@ function M.find(rows, wanted)
             distance = math.min(distance or math.huge, math.abs(row[side] - wanted[side]))
           end
         end
+      elseif wanted.kind == "gap" and row.kind == "gap" and row.from == wanted.from then
+        distance = 0
       elseif wanted.kind == "gap" and row.kind == "line" and row.new then
         distance = math.abs(row.new - wanted.from)
       elseif row.kind == wanted.kind and wanted.kind ~= "gap" and row.text == wanted.text then
