@@ -75,7 +75,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `]n` `[n` | next, previous comment. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
 | `a` | answer a comment, also your own |
-| `d` | delete your comment, also if it is on GitLab; asks first |
+| `d` | delete your comment, also if it is on GitLab; asks first, `Enter` is yes |
 | `Y` | copy your unsent comments as text, for an AI agent |
 | `R` | start a review: your comments wait on this computer, and the top line says how many. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |

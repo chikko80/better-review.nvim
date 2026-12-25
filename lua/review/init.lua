@@ -243,7 +243,7 @@ function Review:delete_comment()
   end
   local text = vim.fn.strcharpart((note.body:gsub("%s+", " ")), 0, 60)
   local question = note.draft and "Delete this comment?" or "Delete this comment on GitLab, for everyone?"
-  if vim.fn.confirm(question .. "\n" .. text, "&Yes\n&No", 2) ~= 1 then
+  if vim.fn.confirm(question .. "\n" .. text, "&Yes\n&No", 1) ~= 1 then
     return
   elseif note.draft then
     drafts.delete(self.id, note.draft)
