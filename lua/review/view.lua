@@ -1,0 +1,477 @@
+-- The review tab: file list, two code windows, colors, and moving around. Knows nothing of GitLab.
+local colors = require("review.colors")
+local diff = require("review.diff")
+local rows = require("review.rows")
+local syntax = require("review.syntax")
+
+local api = vim.api
+local ns = api.nvim_create_namespace("review")
+local FILES_WIDTH = 34
+
+local View = {}
+View.__index = View
+
+local M = {}
+local by_buf = {} ---@type table<integer, table> buffer -> view
+
+local function side_of(view, buf)
+  return buf == view.buf.old and "old" or "new"
+end
+
+-- Drawing ------------------------------------------------------------------
+
+---Colors a whole row, also right of the text (`line_hl_group` does nothing in ephemeral marks).
+local function mark_row(win, buf, lnum, group)
+  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete") then
+    group = group .. "Cursor" -- the mark hides 'cursorline'
+  end
+  api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
+    ephemeral = true, end_row = lnum + 1, end_col = 0, hl_group = group, hl_eol = true, priority = 10, strict = false,
+  })
+end
+
+local function draw_code(win, buf, lnum, row, side)
+  local file = row.file
+  local text = file[side .. "_lines"][row[side]] or ""
+  local function mark(from, to, group, priority)
+    to = math.min(to, #text)
+    if from < to then
+      api.nvim_buf_set_extmark(buf, ns, lnum, from, { ephemeral = true, end_col = to, hl_group = group, priority = priority })
+    end
+  end
+  if row.change then
+    local group = side == "old" and "ReviewDelete" or "ReviewAdd"
+    mark_row(win, buf, lnum, group)
+    if row.old and row.new then
+      row.words = row.words or { diff.words(file.old_lines[row.old], file.new_lines[row.new]) }
+      for _, range in ipairs(row.words[side == "old" and 1 or 2]) do
+        mark(range[1], range[2], group .. "Word", 90)
+      end
+    end
+  end
+  local colored = syntax.line(file, side, row[side], function()
+    if api.nvim_buf_is_valid(buf) then
+      api.nvim__redraw({ buf = buf, valid = false })
+    end
+  end)
+  for _, hl in ipairs(colored or {}) do
+    mark(unpack(hl))
+  end
+end
+
+local function draw_row(view, win, buf, lnum)
+  local row = view.rows[lnum + 1]
+  if not row then
+    return
+  end
+  local side = side_of(view, buf)
+  if row.kind == "line" then
+    return row[side] and draw_code(win, buf, lnum, row, side)
+  end
+  if row.kind == "header" and side == "new" then
+    api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
+      ephemeral = true, virt_text_pos = "right_align", hl_mode = "combine",
+      virt_text = { { ("+%d "):format(row.file.added), "ReviewGreen" }, { ("-%d "):format(row.file.removed), "ReviewRed" } },
+    })
+  end
+  if row.kind ~= "blank" then
+    mark_row(win, buf, lnum, row.kind == "header" and "ReviewHeader" or "ReviewMuted")
+  end
+end
+
+api.nvim_set_decoration_provider(ns, {
+  on_win = function(_, _, buf)
+    return by_buf[buf] ~= nil and buf ~= by_buf[buf].buf.files
+  end,
+  on_range = function(_, win, buf, first, _, last, last_col)
+    for lnum = first, last_col > 0 and last or last - 1 do
+      draw_row(by_buf[buf], win, buf, lnum)
+    end
+  end,
+})
+
+---'statuscolumn': line numbers of the file, and a bar on changed lines
+function M.numbers()
+  local buf = api.nvim_win_get_buf(vim.g.statusline_winid)
+  local view = by_buf[buf]
+  local row = view and view.rows[vim.v.lnum]
+  local side = view and side_of(view, buf)
+  local number = row and row[side]
+  local bar = " "
+  if number and row.change then
+    bar = side == "old" and "%#ReviewRed#▌" or "%#ReviewGreen#▌"
+  end
+  return ("%%#%s#%5s %s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", number or "", bar)
+end
+
+---'winbar': the frame's top line with the current file
+function M.title()
+  local win = vim.g.statusline_winid
+  local view = by_buf[api.nvim_win_get_buf(win)]
+  if not view then
+    return ""
+  end
+  local function escape(text)
+    return (text:gsub("%%", "%%%%"))
+  end
+  if win == view.win.files then
+    return ("%%#ReviewBorder#─ %%#ReviewMuted#Files · %d %%#ReviewBorder#"):format(#view.files)
+  end
+  local file = view.current
+  if not file then
+    return "%#ReviewBorder#─ %#ReviewPath#" .. escape(view.title) .. " %#ReviewBorder#"
+  end
+  local path = "%#ReviewBorder#─ %#ReviewPath#%<" .. escape(file.path) .. " %#ReviewBorder#"
+  local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%#ReviewBorder#─"):format(file.added, file.removed)
+  return win == view.win.old and path or "%#ReviewBorder#" .. counts
+end
+
+-- File list ------------------------------------------------------------------
+
+---Files and folders in the order of the diff; a folder with nothing but one folder shares its line.
+local function tree_items(files, closed)
+  local root = { dirs = {}, order = {} }
+  for _, file in ipairs(files) do
+    local node = root
+    local parts = vim.split(file.path, "/", { plain = true })
+    for i = 1, #parts - 1 do
+      if not node.dirs[parts[i]] then
+        node.dirs[parts[i]] = { dirs = {}, order = {}, path = table.concat(parts, "/", 1, i) }
+        table.insert(node.order, { name = parts[i], node = node.dirs[parts[i]] })
+      end
+      node = node.dirs[parts[i]]
+    end
+    table.insert(node.order, { name = parts[#parts], file = file })
+  end
+  local items = {}
+  local function walk(node, depth)
+    for _, entry in ipairs(node.order) do
+      if entry.node then
+        while #entry.node.order == 1 and entry.node.order[1].node do
+          local only = entry.node.order[1]
+          entry = { name = entry.name .. "/" .. only.name, node = only.node }
+        end
+        local dir = entry.node.path
+        table.insert(items, { depth = depth, name = entry.name .. "/", dir = dir, closed = closed[dir] })
+        if not closed[dir] then
+          walk(entry.node, depth + 1)
+        end
+      else
+        table.insert(items, { depth = depth, name = entry.name, file = entry.file })
+      end
+    end
+  end
+  walk(root, 0)
+  return items
+end
+
+local function set_lines(buf, lines)
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+end
+
+function View:render_files()
+  local buf, lines, marks = self.buf.files, {}, {}
+  self.items = {}
+  for _, info in ipairs(self.info) do
+    table.insert(lines, " " .. info[1])
+    table.insert(marks, { #lines - 1, 0, #info[1] + 1, info[2] })
+  end
+  for _, item in ipairs(tree_items(self.files, self.closed_dirs)) do
+    local indent = " " .. ("  "):rep(item.depth)
+    local lnum = #lines
+    self.items[lnum + 1] = item
+    if item.file then
+      local status = item.file.status
+      local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
+      lines[lnum + 1] = ("%s%s %s"):format(indent, status, item.name)
+      table.insert(marks, { lnum, #indent, #indent + 1, group })
+    else
+      local arrow = item.closed and "▶" or "▼"
+      lines[lnum + 1] = ("%s%s %s"):format(indent, arrow, item.name)
+      table.insert(marks, { lnum, #indent, #indent + #arrow, "ReviewPath" })
+    end
+  end
+  set_lines(buf, lines)
+  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for _, mark in ipairs(marks) do
+    api.nvim_buf_set_extmark(buf, ns, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
+  end
+  self:show_current()
+end
+
+---Highlights the file under the cursor of the code in the list.
+function View:show_current()
+  local buf = self.buf.files
+  if self.current_mark then
+    api.nvim_buf_del_extmark(buf, ns, self.current_mark)
+    self.current_mark = nil
+  end
+  for lnum, item in pairs(self.items) do
+    if self.current and item.file == self.current then
+      self.current_mark = api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { line_hl_group = "ReviewCurrent" })
+      if api.nvim_get_current_win() ~= self.win.files then
+        api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
+      end
+    end
+  end
+end
+
+-- Rendering and moving ---------------------------------------------------------
+
+---Puts both halves on a row. `top` is the first visible row.
+function View:go(lnum, top, col)
+  lnum = math.max(1, math.min(lnum, #self.rows))
+  local saved = api.nvim_win_call(self.win.new, function()
+    vim.fn.winrestview({ lnum = lnum, col = col or 0, topline = top })
+    if not top and (lnum < vim.fn.line("w0") or lnum > vim.fn.line("w$")) then
+      vim.cmd("normal! zz")
+    end
+    return vim.fn.winsaveview() -- 'scrolloff' may have moved it
+  end)
+  api.nvim_win_call(self.win.old, function()
+    vim.fn.winrestview({ lnum = saved.lnum, col = saved.col, topline = saved.topline })
+  end)
+  self:track(lnum)
+end
+
+---Notes which file a row is in, for the title and the file list.
+function View:track(lnum)
+  local file = self.rows[lnum] and self.rows[lnum].file
+  if file ~= self.current then
+    self.current = file
+    self:show_current()
+    api.nvim__redraw({ winbar = true })
+  end
+end
+
+---Shows other files, or a message while there are none; the cursor stays on the same line of code.
+function View:show(files, message)
+  self.files, self.message = files, message
+  self:render_files()
+  self:render()
+end
+
+function View:render()
+  local view = api.nvim_win_call(self.win.new, vim.fn.winsaveview)
+  local before = self.rows[view.lnum]
+  self.rows = rows.build(self.files, self.unfolded)
+  if self.message then
+    self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
+  end
+  for _, side in ipairs({ "old", "new" }) do
+    set_lines(self.buf[side], vim.tbl_map(function(row)
+      return rows.text(row, side)
+    end, self.rows))
+  end
+  self.current = nil
+  local lnum = before and before.file and rows.find(self.rows, before) or 1
+  self:go(lnum, math.max(1, lnum - (view.lnum - view.topline)), view.col)
+end
+
+---The row under the cursor and which half it is in; nothing in the file list.
+---@return table? row
+---@return "old"|"new"|nil side
+function View:row()
+  local win = api.nvim_get_current_win()
+  if win ~= self.win.files then
+    return self.rows[api.nvim_win_get_cursor(win)[1]], win == self.win.old and "old" or "new"
+  end
+end
+
+local function is_header(list, i)
+  return list[i].kind == "header"
+end
+
+local function is_change(list, i)
+  return list[i].change and not (list[i - 1] and list[i - 1].change)
+end
+
+---@param what "file"|"change"
+---@param step 1|-1
+function View:jump(what, step)
+  local matches = what == "file" and is_header or is_change
+  local lnum = api.nvim_win_get_cursor(self.win.new)[1]
+  for _ = 1, vim.v.count1 do
+    local i = lnum + step
+    while self.rows[i] and not matches(self.rows, i) do
+      i = i + step
+    end
+    lnum = self.rows[i] and i or lnum
+  end
+  if api.nvim_get_current_win() ~= self.win.files then
+    vim.cmd("normal! m'")
+  end
+  self:go(lnum, what == "file" and lnum or nil)
+end
+
+---Enter. In the code: shows all of the file or only its changes; on hidden lines, shows just those.
+---In the file list: goes to the file, or opens and closes the folder.
+function View:toggle()
+  local row = self:row()
+  if row and row.file then
+    local path = row.file.path
+    if row.kind == "gap" then
+      local shown = self.unfolded[path] or {}
+      for line = row.from, row.to do
+        shown[line] = true
+      end
+      self.unfolded[path] = shown
+    else
+      local hides = vim.iter(self.rows):any(function(r)
+        return r.kind == "gap" and r.file == row.file
+      end)
+      self.unfolded[path] = hides or nil
+    end
+    return self:render()
+  end
+  local item = api.nvim_get_current_win() == self.win.files and self.items[api.nvim_win_get_cursor(0)[1]]
+  if item and item.dir then
+    local cursor = api.nvim_win_get_cursor(0)
+    self.closed_dirs[item.dir] = not item.closed or nil
+    self:render_files()
+    api.nvim_win_set_cursor(0, cursor)
+  elseif item then
+    for lnum, r in ipairs(self.rows) do
+      if r.kind == "header" and r.file == item.file then
+        api.nvim_set_current_win(self.win.new)
+        return self:go(lnum, lnum)
+      end
+    end
+  end
+end
+
+-- Windows ------------------------------------------------------------------------
+
+local function options(win, buf, extra)
+  api.nvim_win_set_buf(win, buf)
+  local defaults = {
+    number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", foldenable = false, wrap = false,
+    list = false, spell = false, cursorline = true, cursorlineopt = "line", colorcolumn = "", conceallevel = 0,
+    winbar = "%!v:lua.require'review.view'.title()",
+    winhighlight = "CursorLine:ReviewCursorLine,WinBar:ReviewBorder,WinBarNC:ReviewBorder,WinSeparator:ReviewBorder",
+    fillchars = "wbr:─,eob: ,vert:│", statuscolumn = "",
+  }
+  for name, value in pairs(vim.tbl_extend("force", defaults, extra)) do
+    vim.wo[win][0][name] = value -- only while the review's buffer is in the window
+  end
+end
+
+local code_options = {
+  statuscolumn = "%!v:lua.require'review.view'.numbers()", scrollbind = true, cursorbind = true,
+}
+
+function View:switch_window()
+  local order = { self.win.files, self.win.old, self.win.new }
+  for i, win in ipairs(order) do
+    if win == api.nvim_get_current_win() then
+      return api.nvim_set_current_win(order[i % #order + 1])
+    end
+  end
+end
+
+---Runs `show` in a new tab. Its jump list starts in the review, so Ctrl-o leads back (see BufEnter below).
+function View:open_code(show)
+  self.leaving = true
+  vim.cmd("tab split")
+  local ok, err = pcall(show)
+  self.leaving = false
+  if not ok then
+    vim.notify(tostring(err), vim.log.levels.ERROR)
+  end
+end
+
+function View:close()
+  if self.closed then
+    return
+  end
+  self.closed = true
+  api.nvim_del_augroup_by_id(self.group)
+  if api.nvim_tabpage_is_valid(self.tab) then
+    if #api.nvim_list_tabpages() == 1 then
+      vim.cmd("tabnew")
+    end
+    vim.cmd("tabclose! " .. api.nvim_tabpage_get_number(self.tab))
+  end
+  for _, buf in pairs(self.buf) do
+    by_buf[buf] = nil
+    pcall(api.nvim_buf_delete, buf, { force = true })
+  end
+end
+
+---Opens the tab with nothing in it yet.
+---@param title string
+---@param keys { [1]: string|string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
+function M.open(title, keys)
+  colors.setup()
+  local self = setmetatable({
+    title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, closed_dirs = {}, win = {}, buf = {},
+  }, View)
+  vim.cmd("tabnew")
+  self.tab = api.nvim_get_current_tabpage()
+  self.win.new = api.nvim_get_current_win()
+  local empty = api.nvim_get_current_buf()
+  for _, name in ipairs({ "files", "old", "new" }) do
+    local buf = api.nvim_create_buf(false, true)
+    self.buf[name], by_buf[buf] = buf, self
+    vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
+    vim.bo[buf].filetype = name == "files" and "review-files" or "review"
+    vim.bo[buf].modifiable = false
+    api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
+    for _, key in ipairs(keys) do
+      vim.keymap.set(key[1], key[2], function()
+        key[3](self)
+      end, { buffer = buf, nowait = true, desc = key[4] })
+    end
+  end
+  options(self.win.new, self.buf.new, code_options)
+  api.nvim_buf_delete(empty, { force = true })
+  self.win.files = api.nvim_open_win(self.buf.files, false, { split = "left", win = self.win.new, width = FILES_WIDTH })
+  options(self.win.files, self.buf.files, { winfixwidth = true })
+  self.win.old = api.nvim_open_win(self.buf.old, false, { split = "left", win = self.win.new })
+  options(self.win.old, self.buf.old, code_options)
+
+  self.group = api.nvim_create_augroup("review." .. self.tab, {})
+  local function on(events, opts, fn)
+    opts.group, opts.callback = self.group, fn
+    api.nvim_create_autocmd(events, opts)
+  end
+  for _, name in ipairs({ "old", "new" }) do
+    on("CursorMoved", { buffer = self.buf[name] }, function()
+      -- 'cursorbind' has not moved the other window yet
+      local lnum = api.nvim_win_get_cursor(0)[1]
+      local file = self.rows[lnum] and self.rows[lnum].file
+      if api.nvim_get_current_tabpage() == self.tab and file ~= self.current then
+        self.current = file
+        self:show_current()
+        api.nvim__redraw({ winbar = true })
+      end
+    end)
+    -- Ctrl-o out of a followed definition ends here, in the other tab: go back to the review itself
+    on("BufEnter", { buffer = self.buf[name] }, function()
+      vim.bo[self.buf[name]].buflisted = false -- Ctrl-o turns it on
+      local tab, win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
+      if tab ~= self.tab and not self.leaving then
+        vim.schedule(function()
+          if not self.closed and api.nvim_win_is_valid(win) and by_buf[api.nvim_win_get_buf(win)] == self then
+            api.nvim_set_current_tabpage(self.tab)
+            api.nvim_win_close(win, true)
+          end
+        end)
+      end
+    end)
+  end
+  on("WinClosed", {}, function(event)
+    local win = tonumber(event.match)
+    if win == self.win.new or win == self.win.old or win == self.win.files then
+      vim.schedule(function()
+        self:close()
+      end)
+    end
+  end)
+  on("ColorScheme", {}, colors.setup)
+  return self
+end
+
+return M
