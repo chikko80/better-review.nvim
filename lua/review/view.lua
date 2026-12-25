@@ -570,7 +570,9 @@ function M.open(title, keys)
     vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
     vim.bo[buf].filetype = name == "files" and "review-files" or "review"
     vim.bo[buf].modifiable = false
-    vim.b[buf].snacks_scroll = false -- jumps land at once, also with LazyVim's animated scrolling
+    if not vim.g.review_smooth_scroll then
+      vim.b[buf].snacks_scroll = false -- LazyVim's animated scrolling
+    end
     api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
     for _, key in ipairs(keys) do
       vim.keymap.set(key[1], key[2], function()

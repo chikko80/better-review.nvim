@@ -45,6 +45,10 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `q` | close |
 | `?` | help |
 
+## Settings
+
+- `vim.g.review_smooth_scroll = true`: jumps in a review scroll there, if your nvim animates scrolling (LazyVim does). Without it they land at once. Counts from the next review you open.
+
 ## Known limits
 
 - `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), and removed text is in the left half (`Tab`).
