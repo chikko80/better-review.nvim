@@ -667,6 +667,9 @@ test("Enter shows the whole file, and only its changes again", function()
   assert(vim.fn.search("^line 62$", "nw") > 0)
   keys("zg")
   eq(vim.g.review_grey_unfolded, false)
+  local new_nvim = vim.system({ vim.v.progpath, "--clean", "--headless", "--cmd", "set rtp^=" .. root,
+    "-c", "lua require('review') io.stdout:write(tostring(vim.g.review_grey_unfolded))", "-c", "qa!" }):wait()
+  eq(new_nvim.stdout, "false") -- remembered
   keys("zg")
   eq(vim.g.review_grey_unfolded, true)
   eq(vim.fn.search("  ⋯ 7 lines hidden", "nw"), 0)

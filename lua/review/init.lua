@@ -7,6 +7,11 @@ local store = require("review.store")
 local view_module = require("review.view")
 
 local M = {}
+
+local grey = store.read("settings").grey_unfolded -- the last `zg`, also of an earlier nvim
+if grey ~= nil then
+  vim.g.review_grey_unfolded = grey
+end
 local reviews = {} ---@type table<string, table> by merge request
 
 local USAGE = "Use :Review, :Review 90 or :Review <link to a merge request>"
@@ -588,6 +593,7 @@ keys = {
   end, "submit the review, approve" },
   { "n", "zg", function()
     vim.g.review_grey_unfolded = vim.g.review_grey_unfolded == false
+    store.write("settings", nil, { grey_unfolded = vim.g.review_grey_unfolded })
     vim.cmd("redraw!")
   end, "unfolded code: grey / normal colors" },
   { "n", "gd", function(view)
