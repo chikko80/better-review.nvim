@@ -22,6 +22,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 - Unfold hidden lines, or the whole file; unfolded code is grey
 - Adaptive scrolling: short jumps are animated, long ones are not
 - Go to definition in a real checkout of the merge request, `Ctrl-o` comes back
+- Shows only the commits that are new since your last review, and goes back to the line where you stopped
 - Comes back after `:restart`
 
 ## Install
@@ -110,6 +111,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | Setting | Default | |
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
+| `vim.g.review_only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). `false`: always all. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `zg` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_column` | `false` | `true`: reviews open in one column. `zs` switches it, and from then on its last choice counts. |
 | `vim.g.review_ignore_space` | `false` | `true`: lines that differ only in spaces and tabs look unchanged. `zw` switches it, and from then on its last choice counts. |
@@ -122,7 +124,15 @@ By default the review behaves like a file: it opens in the current window, `:buf
 
 With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is also in the row of files of its split, and its keys to switch, move and close files work on the review.
 
-`:restart` brings a review back if `'sessionoptions'` contains `globals` (LazyVim sets that), but at its first line and folded again.
+`:restart` brings a review back if `'sessionoptions'` contains `globals` (LazyVim sets that).
+
+Opening a review again goes back to the line where you closed it, but what you opened or closed by hand is as at first. If that line is gone, it goes to the closest one.
+
+### Since your last review
+
+Your last review is the last time you marked a file (`r`), a comment of yours got to GitLab, or you approved. Only looking does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
+
+One marked file or one comment is enough: it counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
 
 ## Known limits
 
