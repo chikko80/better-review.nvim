@@ -48,6 +48,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 ## Settings
 
 - **Adaptive scrolling:** if your nvim animates scrolling (LazyVim does), a jump in a review scrolls to a target less than one screen away, and lands at once on anything further. `vim.g.review_adaptive_scrolling = false`: always land at once.
+- **Grey unfolded code:** lines you unfold with `Enter` are grey, so the change and the lines around it stand out. `vim.g.review_grey_unfolded = false`: normal syntax colors.
 
 ## Known limits
 

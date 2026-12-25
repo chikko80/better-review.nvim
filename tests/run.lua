@@ -172,6 +172,14 @@ test("hidden lines, and unfolding a part", function()
   eq(gaps(nil), { { 1, 6 }, { 14, 46 }, { 56, 88 }, { 95, 101 } })
   eq(gaps({ [20] = true, [21] = true }), { { 1, 6 }, { 14, 19 }, { 22, 46 }, { 56, 88 }, { 95, 101 } })
   eq(gaps(true), {})
+  -- Only what was hidden is marked (and drawn grey), not the lines around a change
+  local grey = {}
+  for _, row in ipairs(rows.build({ cart }, { ["src/cart.lua"] = { [20] = true, [21] = true } })) do
+    if row.unfolded then
+      table.insert(grey, row.new)
+    end
+  end
+  eq(grey, { 20, 21 })
 end)
 
 test("pairs the similar lines of a block", function()

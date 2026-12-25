@@ -18,9 +18,10 @@ function M.build(files, unfolded)
     local function push_context(old, new, count)
       local hidden
       for i = 0, count - 1 do
-        if shown == true or shown[new + i] or count == 1 then -- a "1 line hidden" row would save nothing
+        local unfolded_line = shown == true or shown[new + i]
+        if unfolded_line or count == 1 then -- a "1 line hidden" row would save nothing
           hidden = nil
-          push({ kind = "line", old = old + i, new = new + i })
+          push({ kind = "line", old = old + i, new = new + i, unfolded = unfolded_line })
         elseif hidden then
           hidden.to = new + i
         else

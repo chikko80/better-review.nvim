@@ -50,6 +50,9 @@ local function draw_code(win, buf, lnum, row, side)
       end
     end
   end
+  if row.unfolded and vim.g.review_grey_unfolded ~= false then
+    return mark(0, #text, "ReviewUnfolded", 10)
+  end
   local colored = syntax.line(file, side, row[side], function()
     if api.nvim_buf_is_valid(buf) then
       api.nvim__redraw({ buf = buf, valid = false })
