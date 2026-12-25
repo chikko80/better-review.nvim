@@ -447,6 +447,36 @@ test("a jump keeps both sides together", function()
   stop()
 end)
 
+test("the file list does not follow an animation on its way", function()
+  local view = require("review.view").open("test", {})
+  local files = {}
+  for i = 1, 5 do
+    local path = i .. ".lua"
+    files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+  end
+  view:show(files)
+  view:jump("file", 3)
+  local target, seen = view.current, {}
+  local track = view.track
+  view.track = function(self, lnum)
+    table.insert(seen, self.rows[lnum].file.path)
+    return track(self, lnum)
+  end
+  local last = vim.fn.line(".")
+  vim.wo.virtualedit = "all" -- as snacks.nvim does until it is there
+  for lnum = 1, last do
+    vim.api.nvim_win_set_cursor(0, { lnum, 0 })
+    view:follow_cursor()
+    vim.wait(20)
+  end
+  vim.wo.virtualedit = ""
+  vim.wait(60)
+  eq(view.current, target)
+  eq(seen, { target.path })
+  view:close()
+  open("5") -- it was behind this one
+end)
+
 test("scrolling the side without the cursor moves both", function()
   local child, lua, stop = second_nvim()
   lua([=[

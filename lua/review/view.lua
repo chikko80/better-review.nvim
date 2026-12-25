@@ -483,6 +483,8 @@ function View:animate(on)
     if on then
       -- Off made it forget the position, and it would not animate the next jump. This makes it look again.
       pcall(api.nvim_exec_autocmds, "TextChanged", { group = "snacks_scroll", buffer = self.buf[side] })
+    elseif self.win[side] and vim.wo[self.win[side]].virtualedit == "all" then
+      vim.wo[self.win[side]].virtualedit = vim.go.virtualedit -- turned off on its way, it does not put this back
     end
   end
 end
@@ -494,6 +496,23 @@ function View:track(lnum)
     self.current = file
     self:show_current()
     api.nvim__redraw({ winbar = true })
+  end
+end
+
+---Tracks the file under the cursor. Animated scrolling moves the cursor through everything on the way:
+---then this waits for the end, or the title and the file list would flicker.
+function View:follow_cursor()
+  local win = api.nvim_get_current_win()
+  if not self:on_screen() or (win ~= self.win.old and win ~= self.win.new) then
+    return
+  elseif vim.wo[win].virtualedit ~= "all" or vim.go.virtualedit == "all" then -- snacks.nvim sets it meanwhile
+    return self:track(api.nvim_win_get_cursor(win)[1])
+  elseif not self.waiting then
+    self.waiting = true
+    vim.defer_fn(function()
+      self.waiting = false
+      self:follow_cursor()
+    end, 30)
   end
 end
 
@@ -1058,10 +1077,7 @@ function M.open(title, keys)
   end
   for _, name in ipairs({ "old", "new" }) do
     on("CursorMoved", { buffer = self.buf[name] }, function()
-      -- 'cursorbind' has not moved the other window yet
-      if self:on_screen() and api.nvim_get_current_win() == self.win[name] then
-        self:track(api.nvim_win_get_cursor(0)[1])
-      end
+      self:follow_cursor()
     end)
   end
   on({ "BufLeave", "BufWinLeave" }, { buffer = self.buf.new }, function()
