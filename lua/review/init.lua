@@ -586,7 +586,7 @@ keys = {
   { "n", "S", function(view)
     view.review:finish()
   end, "submit the review, approve" },
-  { "n", "u", function()
+  { "n", "zg", function()
     vim.g.review_grey_unfolded = vim.g.review_grey_unfolded == false
     vim.cmd("redraw!")
   end, "unfolded code: grey / normal colors" },
