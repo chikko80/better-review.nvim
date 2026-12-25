@@ -39,7 +39,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 |---|---|
 | `}` `{` | next, previous file |
 | `)` `(` or `]c` `[c` | next, previous change |
-| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder |
+| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `gd` | go to definition, in a new tab; `Ctrl-o` comes back |
 | `Tab` | file list, old half, new half |
 | `q` | close |

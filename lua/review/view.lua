@@ -461,6 +461,21 @@ function View:wheel(key)
     key == "<ScrollWheelDown>" and "<C-e>" or "<C-y>")
 end
 
+---A click in the file list does the same as Enter. Runs on release: the press has moved the cursor there.
+function View:click()
+  if api.nvim_get_mode().mode ~= "n" then
+    vim.cmd("normal! \27") -- a double click or a small drag selects text
+  end
+  local pos, info = vim.fn.getmousepos(), vim.fn.getwininfo(self.win.files)[1]
+  local lnum = info.topline + pos.winrow - info.winbar - 1
+  -- Not on the title, the edge (dragged to resize), or below the last file
+  if pos.winid == self.win.files and pos.winrow > info.winbar and pos.wincol <= info.width and self.items[lnum] then
+    api.nvim_set_current_win(self.win.files)
+    api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
+    self:toggle()
+  end
+end
+
 ---Sideways: both halves show the same columns. Up and down is done by 'scrollbind'.
 ---@param scrolled table<string, table> |v:event| of WinScrolled
 function View:follow_sideways(scrolled)
@@ -564,6 +579,11 @@ function M.open(title, keys)
         return self:wheel(key)
       end, { buffer = buf, expr = true })
     end
+  end
+  for _, clicks in ipairs({ "", "2-", "3-", "4-" }) do -- fast clicks have their own names
+    vim.keymap.set({ "n", "x" }, "<" .. clicks .. "LeftRelease>", function()
+      self:click()
+    end, { buffer = self.buf.files })
   end
   options(self.win.new, self.buf.new, code_options)
   api.nvim_buf_delete(empty, { force = true })

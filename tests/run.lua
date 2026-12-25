@@ -317,9 +317,10 @@ test("both halves stay together, and moving works", function()
   end
 end)
 
-test("scrolling the side without the cursor moves both", function()
-  -- Mouse and WinScrolled need a real screen, so this one runs in a second nvim
-  local socket = temp .. "/nvim.sock"
+---Mouse and WinScrolled need a real screen: a second nvim
+---@return integer channel, fun(code: string, ...): any lua, fun() stop
+local function second_nvim()
+  local socket = vim.fn.tempname() .. ".sock"
   local job = vim.fn.jobstart({ vim.v.progpath, "--clean", "--listen", socket }, {
     pty = true, width = 160, height = 40, env = { TERM = "xterm-256color" },
   })
@@ -330,6 +331,61 @@ test("scrolling the side without the cursor moves both", function()
   local function lua(code, ...)
     return vim.rpcrequest(child, "nvim_exec_lua", code, { ... })
   end
+  return child, lua, function()
+    vim.fn.chanclose(child)
+    vim.fn.jobstop(job)
+  end
+end
+
+test("a click in the file list goes to the file, or closes the folder", function()
+  local child, lua, stop = second_nvim()
+  lua([=[
+    vim.opt.rtp:prepend(...)
+    vim.o.mouse = "a"
+    view = require("review.view").open("test", {})
+    local files = {}
+    for i, path in ipairs({ "a.lua", "dir/b.lua", "dir/c.lua" }) do
+      files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+    end
+    view:show(files)
+    vim.api.nvim_set_current_win(view.win.new)
+  ]=], root)
+  local top = lua("return vim.fn.getwininfo(view.win.files)[1].winrow") -- 0-based: the first item
+  local function click(row, times)
+    for _ = 1, times or 1 do
+      vim.rpcrequest(child, "nvim_input_mouse", "left", "press", "", 0, row, 6)
+      vim.rpcrequest(child, "nvim_input_mouse", "left", "release", "", 0, row, 6)
+    end
+  end
+  local function state()
+    return lua([=[
+      local win = vim.api.nvim_get_current_win()
+      return { win == view.win.new and "new" or "files", vim.api.nvim_get_current_line(), #view.items, vim.fn.mode() }
+    ]=])
+  end
+  local function becomes(want)
+    local ok = vim.wait(3000, function()
+      return vim.deep_equal(state(), want)
+    end, 10)
+    if not ok then
+      eq(state(), want)
+    end
+  end
+  click(top + 2) -- the list: a.lua, dir/, b.lua, c.lua
+  becomes({ "new", "dir/b.lua [M]", 4, "n" })
+  click(top + 3, 2)
+  becomes({ "new", "dir/c.lua [M]", 4, "n" })
+  click(top + 1)
+  becomes({ "files", " ▶ dir/", 2, "n" })
+  click(top)
+  becomes({ "new", "a.lua [M]", 2, "n" })
+  click(top + 10) -- below the list: nothing opens
+  becomes({ "files", " ▶ dir/", 2, "n" })
+  stop()
+end)
+
+test("scrolling the side without the cursor moves both", function()
+  local child, lua, stop = second_nvim()
   lua([=[
     vim.opt.rtp:prepend(...)
     vim.o.scrolloff = 4
@@ -360,8 +416,7 @@ test("scrolling the side without the cursor moves both", function()
       ]=]))
     end)
   end
-  vim.fn.chanclose(child)
-  vim.fn.jobstop(job)
+  stop()
 end)
 
 test("the line above a file has no gap, also with a long path and after scrolling", function()
