@@ -1,4 +1,5 @@
 -- Ties it together: opens a merge request, prepares its folder, and does what the keys say.
+local commits = require("review.commits")
 local drafts = require("review.drafts")
 local git = require("review.git")
 local gitlab = require("review.gitlab")
@@ -8,7 +9,7 @@ local view_module = require("review.view")
 
 local M = {}
 
-for name, value in pairs(store.read("settings")) do -- the last `zg` and `zs`, also of an earlier nvim
+for name, value in pairs(store.read("settings")) do -- the last `zg`, `zs` and `zc`, also of an earlier nvim
   vim.g["review_" .. name] = value
 end
 
@@ -40,6 +41,9 @@ function Review:show_info()
     { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted" },
     { "", "ReviewMuted" },
   }
+  if self.elsewhere > 0 then
+    table.insert(self.view.info, 4, { ("%d comment%s on other commits"):format(self.elsewhere, self.elsewhere == 1 and "" or "s"), "ReviewMuted" })
+  end
   self.view:render_files()
 end
 
@@ -82,16 +86,71 @@ function Review:load()
     end
   end
   git.ensure(root, self.iid, { mr.base, mr.head }, step(function()
-    git.diff(root, mr.base, mr.head, step(function(files)
-      marks.load(self.id, files)
-      for _, file in ipairs(files) do
-        self.view.folded[file.path] = file.reviewed or nil
-      end
-      self.view:show(files, #files == 0 and "No changes" or nil)
-      self:show_info()
-      self:show_threads()
+    git.commits(root, mr.base, mr.head, step(function(list)
+      git.diff(root, mr.base, mr.head, step(function(files)
+        if self.picked then
+          vim.notify("There are new commits, so all are shown again")
+        end
+        self.commits, self.full, self.picked = list, files, nil
+        self.view:set_commits(list)
+        self:show_files(files, mr)
+      end))
     end))
   end))
+end
+
+---@param version table see commits.version
+function Review:show_files(files, version)
+  self.shown = version
+  marks.load(self.id, files)
+  for _, file in ipairs(files) do
+    self.view.folded[file.path] = file.reviewed or nil
+  end
+  local picked = version.picked
+  self.view.part = picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
+  self.view:show(files, #files == 0 and "No changes" or nil)
+  self:show_info()
+  self:show_threads()
+end
+
+---Shows only some of the commits
+---@param picked { [1]: integer, [2]: integer }? nil: all
+function Review:pick(picked)
+  self.picked = picked
+  self.view:set_picked(picked)
+  local version, mr = commits.version(self.mr, self.commits, picked), self.mr
+  local function show(files)
+    for path, lines in pairs(self.view.unfolded) do
+      self.view.unfolded[path] = lines == true or nil -- the numbers of single lines are others now
+    end
+    self:show_files(files, version)
+  end
+  if not picked then
+    return show(self.full)
+  end
+  git.diff(self.repo.root, version.base, version.head, function(err, files)
+    if self.view.closed or self.picked ~= picked or self.mr ~= mr then
+      return -- another choice was made meanwhile
+    elseif err then
+      self.picked = self.shown.picked
+      self.view:set_picked(self.picked)
+      return vim.notify(err, vim.log.levels.ERROR)
+    end
+    show(files)
+  end)
+end
+
+---Whether there are commits to pick from; says so if not
+function Review:has_commits()
+  if #self.commits < 2 then
+    warn(self.full and "This merge request has only one commit" or "The commits are not loaded")
+  end
+  return #self.commits > 1
+end
+
+---Whether the code shown is older than the one in the folder
+function Review:is_older()
+  return self.shown.head ~= self.mr.head
 end
 
 function Review:prepare_folder()
@@ -117,14 +176,14 @@ function Review:prepare_folder()
 end
 
 function Review:fetch_threads()
-  local head = self.mr.head
+  local mr = self.mr
   self.fetches = (self.fetches or 0) + 1
   local number = self.fetches
   local included = vim.tbl_filter(function(change)
     return change.done
   end, self.changes)
-  gitlab.threads(self.repo, self.iid, head, function(err, threads)
-    if self.view.closed or head ~= self.mr.head then
+  gitlab.threads(self.repo, self.iid, mr, function(err, threads)
+    if self.view.closed or mr.head ~= self.mr.head then
       return
     elseif err then
       return warn("Cannot show the comments: " .. err)
@@ -214,7 +273,16 @@ end
 
 function Review:show_threads()
   self:show_mode()
-  self.view:set_threads(drafts.merge(self.threads, drafts.all(self.id), self.view.files, self.changes))
+  local threads, elsewhere = drafts.merge(self.threads, drafts.all(self.id), self.full or {}, self.changes), 0
+  self.all_threads = threads
+  if self.shown and self.shown.picked then
+    threads, elsewhere = commits.place(threads, self.full, self.view.files, self.shown)
+  end
+  if elsewhere ~= self.elsewhere then
+    self.elsewhere = elsewhere
+    self:show_info()
+  end
+  self.view:set_threads(threads)
 end
 
 ---Changes a comment that is on GitLab already
@@ -259,7 +327,10 @@ function Review:comment(answer)
     end
     draft, title = { reply_to = about.thread.id }, "Reply to " .. about.thread.notes[1].author
   else
-    draft = drafts.new(about, self.mr)
+    draft = drafts.new(about, self.shown)
+    if self.shown.picked then
+      commits.note_place(draft, about.file, self.full, self.mr.head)
+    end
     title = ("Comment on %s:%s"):format(vim.fs.basename(about.file.path), require("review.threads").lines(about))
   end
   self:write(draft, title)
@@ -286,7 +357,7 @@ function Review:write(draft, title, text)
           id = ("sending-%d"):format(vim.uv.hrtime()), body = new, at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         })
         self:change({ draft = comment, author = gitlab.my_name(self.repo) }, function(cb)
-          self:send(comment, self.view.files, self.mr, cb)
+          self:send(comment, self.full, self.mr, cb)
         end, function(err)
           if leaving then -- no window any more to try again in
             return drafts.save(self.id, comment)
@@ -332,7 +403,7 @@ function Review:copy_comments()
   if #drafts.all(self.id) == 0 then
     return warn("You have no comments that are not sent. Start a review with R, then write some with c")
   end
-  vim.fn.setreg("+", drafts.text(self.view.threads, self.view.title))
+  vim.fn.setreg("+", drafts.text(self.all_threads, self.view.title))
   vim.notify(("Copied %d of your comments"):format(#drafts.all(self.id)))
 end
 
@@ -342,7 +413,7 @@ function Review:send_comments()
     return warn("Still sending")
   end
   self.sending = true
-  local list, mr, files, sent = drafts.all(self.id), self.mr, self.view.files, 0
+  local list, mr, files, sent = drafts.all(self.id), self.mr, self.full or {}, 0
   local function next_one()
     local draft = list[sent + 1]
     local function done(err)
@@ -434,7 +505,7 @@ function Review:fetch()
     local before = self.mr
     self.mr = mr
     self.view.title = ("!%d %s"):format(self.iid, mr.title)
-    if not before or before.head ~= mr.head or before.base ~= mr.base or #self.view.files == 0 then
+    if not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0 then
       self:load()
     else
       before.start = mr.start
@@ -478,9 +549,16 @@ function Review:definition()
   if not vim.uv.fs_stat(path) then
     return warn("Not in the review's folder: " .. path)
   end
+  local line = row.new
+  if self:is_older() then
+    line = commits.map(row.file.new_lines, vim.fn.readfile(path))(line)
+    if not line then
+      return warn("Newer commits changed this line, and gd only knows the newest code")
+    end
+  end
   require("review.lsp").definition({
     path = path,
-    line = row.new,
+    line = line,
     text = row.file.new_lines[row.new],
     col = cursor[2],
     still_here = still_here,
@@ -499,8 +577,14 @@ end
 ---Shows a definition: in the review if it has that file, else in a floating window over it.
 ---@param spot review.Spot
 function Review:go_to(spot)
-  local view, path = self.view, self:relative(spot.path)
-  if path and view:go_to_line(path, spot.line, spot.col, spot.lines[spot.line]) then
+  local view, path, line = self.view, self:relative(spot.path), spot.line
+  if path and self:is_older() then
+    local file = vim.iter(view.files):find(function(f)
+      return f.path == path
+    end)
+    line = file and commits.map(spot.lines, file.new_lines)(line)
+  end
+  if path and line and view:go_to_line(path, line, spot.col, spot.lines[spot.line]) then
     return self.peek and self.peek:close()
   end
   if not (self.peek and self.peek:is_open()) then
@@ -537,12 +621,17 @@ function Review:go_to(spot)
   self.peek:show(spot)
 end
 
-local keys -- modes, key, action, description
+local keys, box_keys -- modes, key, action, description
 
 local function help()
   local lines = {}
-  for _, key in ipairs(keys) do
-    lines[#lines + 1] = ("  %-6s %s"):format(key[2], key[4])
+  for _, list in ipairs({ keys, box_keys }) do
+    if list == box_keys then
+      vim.list_extend(lines, { "", "  In the box with the commits:" })
+    end
+    for _, key in ipairs(list) do
+      lines[#lines + 1] = ("  %-7s %s"):format(key[2], key[4])
+    end
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -563,6 +652,50 @@ local function view_key(method, ...)
     view[method](view, unpack(args))
   end
 end
+
+local function step_commit(by)
+  return function(view)
+    local review = view.review
+    if review:has_commits() then
+      review:pick(commits.step(review.picked, by, #review.commits))
+    end
+  end
+end
+
+---@param on boolean?
+local function show_box(view, on)
+  if view.box ~= on then
+    view:show_box(on)
+    set("hide_commits", not on)
+  end
+end
+
+local close_key = { "n", "q", view_key("close"), "close the review" }
+local window_key = { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half (or one column) / commits" }
+local help_key = { "n", "?", help, "this help" }
+local step_keys = {
+  { "n", "]g", step_commit(1), "only the next commit; after the newest: all" },
+  { "n", "[g", step_commit(-1), "only the commit before; before the oldest: all" },
+  { "n", "zc", function(view)
+    if view.review:has_commits() then
+      show_box(view, not view.box)
+    end
+  end, "show / hide the box with the commits" },
+}
+
+box_keys = {
+  { "n", "<Space>", function(view)
+    local review = view.review
+    review:pick(commits.toggle(review.picked, vim.fn.line("."), #review.commits))
+  end, "add or remove a commit; always a row without gaps" },
+  { "n", "<CR>", function(view)
+    view.review:pick(commits.only(vim.fn.line("."), #view.review.commits))
+  end, "only this commit" },
+  { "n", "a", function(view)
+    view.review:pick(nil)
+  end, "all commits" },
+  { "n", "<Esc>", view_key("enter_code"), "back to the code" },
+}
 
 keys = {
   { { "n", "x" }, "}", view_key("jump", "file", 1), "next file" },
@@ -606,9 +739,18 @@ keys = {
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
-  { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half (or one column)" },
-  { "n", "q", view_key("close"), "close the review" },
-  { "n", "?", help, "this help" },
+  step_keys[1],
+  step_keys[2],
+  step_keys[3],
+  { "n", "gc", function(view)
+    if view.review:has_commits() then
+      show_box(view, true)
+      vim.api.nvim_set_current_win(view.win.commits)
+    end
+  end, "go to the box with the commits" },
+  window_key,
+  close_key,
+  help_key,
 }
 
 ---Notes the open reviews in a global: `:restart` saves those with the session ('sessionoptions' has "globals").
@@ -650,9 +792,10 @@ local function open(repo, iid)
     return review:fetch()
   end
   local mr = gitlab.cached(repo, iid)
-  local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys)
-  review = setmetatable({ id = id, threads = {}, changes = {}, repo = repo, iid = iid, mr = mr, view = view }, Review)
+  local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys, vim.list_extend({ window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
+  review = setmetatable({ id = id, threads = {}, changes = {}, commits = {}, elsewhere = 0, repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
+  view.box = vim.g.review_hide_commits ~= true
   view.on_close = remember
   remember()
   view:show({}, "Loading…")

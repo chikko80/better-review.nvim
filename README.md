@@ -12,6 +12,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 - One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
 - File list with folders; click a file to go to it
 - Next and previous file or change, always landing at the same place on the screen
+- Show only some of the commits: pick them in a box above the code, or step through them one by one
 - Mark files as reviewed: they fold up, and stay marked until new commits change them
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together, or copy them as text for an AI agent
 - Approve
@@ -70,6 +71,9 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 |---|---|
 | `}` `{` | next, previous file |
 | `)` `(` or `]c` `[c` | next, previous change |
+| `]g` `[g` | only the next (newer), previous commit; after the last one all are shown again |
+| `gc` | go to the box with the commits (`Tab` gets there too) |
+| `zc` | show or hide that box; remembered |
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
 | `]n` `[n` | next, previous comment. A bracket next to the line numbers shows which lines a comment on several lines is about |
@@ -85,6 +89,15 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `Tab` | file list, old half, new half (in one column: file list, code) |
 | `q` | close |
 | `?` | help |
+
+In the box with the commits (there is one if the merge request has at least two; `✓` are the ones shown):
+
+| Key | |
+|---|---|
+| `Space` | add or remove a commit. They are always in a row: what is in between comes along, and removing one in the middle removes the older ones too. If all are shown, it takes only this one |
+| `Enter` | only this commit |
+| `a` | all commits |
+| `Esc` | back to the code |
 
 ## Settings
 
@@ -113,8 +126,11 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 - Yanking over several rows also takes the empty rows that keep both halves aligned.
 - Reviewed marks are kept on this computer only (in `stdpath("state")`), GitLab does not know them.
 - Comments that are not sent are kept on this computer too, and follow their line to newer commits. If the line is gone, they are shown at the top of the file, and sent for the version they were written on.
+- With only some commits shown, comments on lines that are not in them are left out, the file list says how many. A comment written there is sent for these commits, and GitLab moves it to its place in the whole merge request. If a later commit changed that line, it is shown at the top of the file, "on an older version".
+- A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
+- What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
 - Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
-- `gd` works on unchanged and added lines, not on removed ones.
+- `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.
 - `zs` and `zg` hide vim's own keys of that name in the review.
 

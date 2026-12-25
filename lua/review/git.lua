@@ -52,6 +52,26 @@ function M.ensure(repo, iid, shas, cb)
   end)
 end
 
+---The commits of a merge request, newest first.
+---@param cb fun(err: string?, commits: { sha: string, parent: string, short: string, title: string }[]?)
+function M.commits(repo, base, head, cb)
+  -- First parents only: then each one starts where the one before it ends. What was merged in is one commit.
+  git(repo, { "log", "--first-parent", "--format=%H %P%x00%h%x00%s", base .. ".." .. head }, function(err, out)
+    if err then
+      return cb(err)
+    end
+    local commits = {}
+    for _, line in ipairs(diff.lines(out)) do
+      local shas, short, title = unpack(vim.split(line, "\0", { plain = true }))
+      local sha, parent = shas:match("^(%x+) (%x+)")
+      if sha then
+        commits[#commits + 1] = { sha = sha, parent = parent, short = short, title = title }
+      end
+    end
+    cb(nil, commits)
+  end)
+end
+
 ---Changes between two commits, with the full text of both sides.
 function M.diff(repo, from, to, cb)
   git(repo, {

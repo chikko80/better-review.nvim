@@ -41,7 +41,7 @@ function M.open_mrs(repo, cb)
 end
 
 ---Sets where a thread is
-local function place(thread, pos, head)
+local function place(thread, pos, mr)
   if pos then
     thread.path = pos.new_path or pos.old_path
     local range = pos.line_range or {}
@@ -54,13 +54,15 @@ local function place(thread, pos, head)
     if not thread.from and from[other .. "_line"] then
       thread.first = { side = other, line = from[other .. "_line"] }
     end
-    thread.outdated = pos.head_sha ~= head -- GitLab moves the others along with new commits
+    thread.origin = { base = pos.base_sha, head = pos.head_sha, line = thread.line, from = thread.from, first = thread.first }
+    -- GitLab moves the others along with new commits. One on a line that only some commits remove keeps their base.
+    thread.outdated = pos.head_sha ~= mr.head or left and pos.base_sha ~= mr.base
   end
 end
 
 ---One of GitLab's discussions as a thread (see threads.lua), or nil if GitLab wrote it itself ("added 1 commit").
 ---@param me integer the user's id
-local function thread_of(discussion, head, me)
+local function thread_of(discussion, mr, me)
   local notes = {}
   for _, note in ipairs(discussion.notes) do
     if not note.system then
@@ -75,7 +77,7 @@ local function thread_of(discussion, head, me)
   end
   local first = discussion.notes[1]
   local thread = { id = discussion.id, notes = notes, resolved = first.resolved == true }
-  place(thread, first.position, head)
+  place(thread, first.position, mr)
   return thread
 end
 local function endpoint_of(repo, iid, rest)
@@ -128,9 +130,9 @@ function M.my_name(repo)
 end
 
 ---All comments, as threads. Notes the user can change or delete have `edit`, see M.edit.
----@param head string the commit that is shown
+---@param mr review.Mr
 ---@param cb fun(err: string?, threads: table[]?)
-function M.threads(repo, iid, head, cb)
+function M.threads(repo, iid, mr, cb)
   me(repo, function(me_err, id)
     if me_err then
       return cb(me_err)
@@ -141,7 +143,7 @@ function M.threads(repo, iid, head, cb)
       end
       local threads = {}
       for _, discussion in ipairs(discussions) do
-        threads[#threads + 1] = thread_of(discussion, head, id)
+        threads[#threads + 1] = thread_of(discussion, mr, id)
       end
       cb(nil, threads)
     end)

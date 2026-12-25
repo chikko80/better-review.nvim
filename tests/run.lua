@@ -719,7 +719,7 @@ test("shows GitLab's comments below their lines", function()
       system = false, position = position }, extra or {})
   end
   local function at(path, old, new, from, sha)
-    return { new_path = path, old_path = path, old_line = old, new_line = new, head_sha = sha or head,
+    return { new_path = path, old_path = path, old_line = old, new_line = new, base_sha = base, head_sha = sha or head,
       line_range = from and { start = { new_line = from } } }
   end
   local plain = vim.api.nvim_buf_get_lines(0, 0, -1, false)
@@ -1539,6 +1539,185 @@ test("an existing folder on another commit is reported and left alone", function
     return said("Update that folder yourself")
   end)
   eq(sh(worktree, "git", "rev-parse", "HEAD"), head)
+  keys("q")
+end)
+
+test("picking commits: always in a row", function()
+  local commits = require("review.commits")
+  local toggle, step = commits.toggle, commits.step
+  eq(toggle(nil, 3, 5), { 3, 3 }) -- all were shown: only this one
+  eq(toggle({ 3, 3 }, 1, 5), { 1, 3 }) -- fills the gap
+  eq(toggle({ 2, 3 }, 5, 5), { 2, 5 })
+  eq(toggle({ 1, 3 }, 5, 5), nil) -- that is all
+  eq(toggle({ 1, 4 }, 1, 5), { 2, 4 })
+  eq(toggle({ 1, 4 }, 4, 5), { 1, 3 })
+  eq(toggle({ 1, 4 }, 3, 5), { 1, 2 })
+  eq(toggle({ 2, 2 }, 2, 5), nil)
+  eq({ step(nil, 1, 3), step({ 3, 3 }, 1, 3), step({ 1, 1 }, -1, 3), step(nil, -1, 3) }, { { 3, 3 }, { 2, 2 }, { 2, 2 }, { 1, 1 } })
+  eq({ step({ 1, 1 }, 1, 3) or "all", step({ 3, 3 }, -1, 3) or "all" }, { "all", "all" })
+  eq(commits.only(1, 1), nil)
+end)
+
+test("where a line is in another version", function()
+  local map = require("review.commits").map
+  local function all(from, to)
+    local at = map(from, to)
+    return vim.iter(ipairs(from)):map(function(i)
+      return at(i) or 0
+    end):totable()
+  end
+  eq(all({ "a", "}", "b", "}" }, { "x", "a", "}", "b", "}" }), { 2, 3, 4, 5 })
+  eq(all({ "a", "b", "c", "d" }, { "a", "d" }), { 1, 0, 0, 2 })
+  eq(all({ "a", "b", "c" }, { "a", "B", "b2", "c" }), { 1, 0, 4 })
+  eq(all({ "a" }, {}), { 0 })
+  eq(all({ "a", "b" }, { "a", "b" }), { 1, 2 })
+end)
+
+test("comments in the version of some commits", function()
+  local place = require("review.commits").place
+  local full = { { path = "a", old_lines = { "1", "2" }, new_lines = { "0", "1", "2" } } }
+  local shown = { { path = "a", old_lines = { "2" }, new_lines = { "1", "2" } } }
+  local version = { base = "b2", head = "h1" }
+  local function at(thread)
+    local out, elsewhere = place({ vim.tbl_extend("keep", thread, { path = "a", side = "new" }) }, full, shown, version)
+    return out[1] and { out[1].line, out[1].from, out[1].first and "first" } or elsewhere
+  end
+  local first = { side = "old", line = 1 }
+  eq(at({ line = 3, from = 2, first = first }), { 2, 1 })
+  eq(at({ line = 1 }), 1) -- that line is not in there
+  eq(at({ line = 1, side = "old" }), 1)
+  eq(at({ line = 2, outdated = true }), 1)
+  eq(at({ line = 9, outdated = true, origin = { base = "b2", head = "h1", line = 1, first = first } }), { 1, nil, "first" })
+  eq(at({ line = 9, outdated = true, origin = { base = "b1", head = "h1", line = 1, first = first } }), { 1 })
+  eq(at({ path = "gone", line = 1 }), 1)
+  eq(#place({ { id = "about everything" } }, full, shown, version), 1)
+end)
+
+test("shows only some commits, and loses no comment and no mark", function()
+  sh(repo, "git", "checkout", "-q", "--detach", head)
+  local lines = numbered(100, { [10] = "line ten, again", [50] = { "line 50 changed", "added after 50", "added too" }, [90] = {} })
+  write(repo .. "/src/cart.lua", "top 1\ntop 2\n" .. lines)
+  local second = commit(repo, "second")
+  write(repo .. "/src/added.lua", "x\ny\nz\n")
+  local third = commit(repo, "third")
+  local folder = temp .. "/reviews/third"
+  sh(repo, "git", "checkout", "-q", "main")
+  sh(repo, "git", "worktree", "add", "-q", "--detach", folder, third)
+  write(temp .. "/mr.json", mr_json(third))
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
+    author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "on sixty", system = false,
+    position = { new_path = "src/cart.lua", old_path = "src/cart.lua", old_line = 60, new_line = 64, base_sha = base, head_sha = third },
+  } } } }))
+  messages = {}
+  vim.cmd("Review 5")
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  wait("new commits and comments", function()
+    return has("line ten, again") and has("on sixty") and list_text():find("ready", 1, true)
+  end)
+  local view = vim.api.nvim_get_current_win()
+  local function box()
+    return vim.tbl_map(function(l)
+      return (l:gsub("%x%x%x%x%x%x%x+", "#"))
+    end, vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://commits/"), 0, -1, false))
+  end
+  local function bar()
+    return vim.api.nvim_eval_statusline(vim.wo[view].winbar, { winid = view, use_winbar = true }).str
+  end
+  eq(box(), { " ✓ #  third", " ✓ #  second", " ✓ #  change" })
+  eq(#vim.api.nvim_tabpage_list_wins(0), 5) -- list, both halves, their divider, box
+  local function above(text)
+    local at = vim.fn.search("\\V" .. text, "nw")
+    return vim.fn.getline(at - 2)
+  end
+  keys("]g") -- the oldest
+  wait("the first commit", function()
+    return has("line ten\\$")
+  end)
+  eq(box(), { "   #  third", "   #  second", " ✓ #  change" })
+  assert(bar():find("1 of 3 commits", 1, true), bar())
+  eq(above("on sixty"), "line 60")
+
+  -- A comment on a line that a later commit changes, one on a line that only moves
+  keys("R")
+  for text, where in pairs({ gone = "line ten", moved = "line 48" }) do
+    vim.fn.search("^" .. where .. "$", "w")
+    keys("c")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+    assert(has(text), text)
+  end
+  keys("gg/^line ten$<CR>gd")
+  assert(said("Newer commits changed this line"))
+  vim.fn.search("^src/cart.lua", "w")
+  keys("r")
+  assert(list_text():find("✓ M cart.lua", 1, true), list_text())
+
+  keys("]g") -- the second one
+  wait("the second commit", function()
+    return has("top 1") and not has("added too")
+  end)
+  assert(not has("gone\\$") and list_text():find("1 comment on other commits", 1, true), list_text())
+  assert(list_text():find("▢ M cart.lua", 1, true), list_text())
+  keys("]g]g")
+  wait("all commits", function()
+    return has("on sixty") and has("added too")
+  end)
+  assert(not bar():find("of 3 commits", 1, true))
+  assert(list_text():find("▢ M cart.lua", 1, true), list_text()) -- only a part was reviewed
+  assert(has("gone\\$") and has("on an older version"))
+  keys("[g[g[g[g")
+  wait("all commits again", function()
+    return box()[1] == " ✓ #  third" and box()[3] == " ✓ #  change" and has("on sixty")
+  end)
+
+  local before = #posts() -- sent while all commits are shown
+  local select = vim.ui.select
+  vim.ui.select = function(items, _, cb)
+    cb(vim.iter(items):find(function(item)
+      return item[1]:find("everyone", 1, true)
+    end))
+  end
+  keys("S")
+  vim.ui.select = select
+  wait("sent", function()
+    return said("Sent 2 comments")
+  end)
+  local by_text = {}
+  for i = before + 1, #posts() do
+    by_text[posts()[i].body] = posts()[i].position
+  end
+  eq({ by_text.gone.base_sha, by_text.gone.head_sha, by_text.gone.new_line }, { base, head, 10 })
+  eq({ by_text.moved.head_sha, by_text.moved.new_line }, { third, 50 })
+
+  keys("gc")
+  eq(vim.bo.filetype, "review-commits")
+  keys("gg<CR>") -- only the newest
+  wait("the newest", function()
+    return #vim.tbl_filter(function(l) return l:find("✓", 1, true) end, box()) == 1 and list_text():find("added.lua", 1, true) and not list_text():find("cart.lua", 1, true)
+  end)
+  keys("j<Space>")
+  eq(box(), { " ✓ #  third", " ✓ #  second", "   #  change" })
+  keys("a<Esc>")
+  eq(vim.api.nvim_get_current_win(), view)
+  keys("zc")
+  eq(#vim.api.nvim_tabpage_list_wins(0), 4)
+  eq(require("review.store").read("settings").hide_commits, true)
+  keys("zc")
+  eq(#vim.api.nvim_tabpage_list_wins(0), 5)
+  keys("zs") -- one column: list, code, box
+  eq(#vim.api.nvim_tabpage_list_wins(0), 3)
+  keys("]g")
+  wait("the first commit in one column", function()
+    return has("cart.lua [M] ✓") -- the mark from before
+  end)
+  vim.fn.search("^src/cart.lua", "w")
+  keys("<CR>")
+  assert(has("line ten\\$"))
+  eq(above("on sixty"), "line 60")
+  keys("zs[g")
+  eq(#vim.api.nvim_tabpage_list_wins(0), 5)
   keys("q")
 end)
 

@@ -3,6 +3,7 @@
 -- A draft: { id, body, at, path, side, line, from, first, text, base, start, head, old_path, ends }, or for a reply { id, body, at, reply_to }.
 -- `text` is what the line says, to find it again after new commits. `base`, `start` and `head` are the version it
 -- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
+-- `part`: it was written while only some commits were shown (see commits.note_place).
 local diff = require("review.diff")
 local find_line = require("review.lsp").find_line
 local store = require("review.store")
@@ -53,6 +54,9 @@ end
 local function find(draft, files)
   for _, file in ipairs(files) do
     if file.path == draft.path then
+      if draft.part then
+        return draft.part.line and find_line(file[draft.side .. "_lines"], draft.part.line, draft.text), file
+      end
       return find_line(file[draft.side .. "_lines"], draft.line, draft.text), file
     end
   end
@@ -101,7 +105,9 @@ function M.merge(threads, drafts, files, changes)
       local line = draft.path and find(draft, files)
       out[#out + 1] = {
         id = draft.id, path = draft.path, side = draft.side, outdated = draft.path and not line or nil, notes = { note },
-        first = draft.first, line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
+        origin = { base = draft.base, head = draft.head, line = draft.line, from = draft.from, first = draft.first },
+        first = not draft.part and draft.first or nil, -- its number is one of that version
+        line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
       }
     end
   end
@@ -113,7 +119,8 @@ end
 function M.position(draft, files, mr)
   local line, file = find(draft, files)
   local ends = draft.ends
-  if line then
+  -- One written on some of the commits is sent as that, GitLab finds its place; unless it is sure where it is in all
+  if line and (not draft.part or draft.part.exact == mr.head) then
     local from = math.max(1, draft.from + line - draft.line)
     local start = draft.first
     local start_line = start and find_line(file[start.side .. "_lines"], start.line, start.text)

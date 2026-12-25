@@ -48,6 +48,7 @@ function M.setup()
     ReviewRed = { fg = red },
     ReviewYellow = { fg = yellow },
     ReviewBadge = { fg = base, bg = yellow, bold = true },
+    ReviewPart = { fg = base, bg = accent, bold = true },
     ReviewMuted = { fg = muted },
     ReviewUnfolded = { fg = mix(text, base, 0.6) },
     ReviewNumber = { fg = mix(muted, base, 0.8) },

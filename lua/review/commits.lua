@@ -1,0 +1,144 @@
+-- Pure functions for showing only some commits of a merge request.
+--
+-- Commits are listed newest first. `picked` is { first, last } in that list, always without gaps, or nil for all of them.
+local M = {}
+
+local function normal(first, last, count)
+  if first > 1 or last < count then
+    return { first, last }
+  end
+end
+
+---Enter on a commit
+function M.only(i, count)
+  return normal(i, i, count)
+end
+
+---Space on a commit
+---@return { [1]: integer, [2]: integer }? picked
+function M.toggle(picked, i, count)
+  if not picked then
+    return normal(i, i, count)
+  end
+  local first, last = picked[1], picked[2]
+  if i < first or i > last then
+    return normal(math.min(first, i), math.max(last, i), count)
+  elseif first == last then
+    return nil -- none would show nothing
+  elseif i == first then
+    return { first + 1, last }
+  end
+  return { first, i - 1 } -- the older ones go too: there are no gaps
+end
+
+---The next single commit, from the oldest to the newest; after the last one comes all again
+---@param by 1|-1 1 is newer
+function M.step(picked, by, count)
+  local i
+  if by == 1 then
+    i = (picked and picked[1] or count + 1) - 1
+  else
+    i = (picked and picked[2] or 0) + 1
+  end
+  if i >= 1 and i <= count then
+    return normal(i, i, count)
+  end
+end
+
+---The version that shows only the picked commits
+---@param mr review.Mr
+---@param commits { sha: string, parent: string }[]
+function M.version(mr, commits, picked)
+  if not picked then
+    return mr
+  end
+  local base = commits[picked[2]].parent
+  return { base = base, start = base, head = commits[picked[1]].sha, picked = picked }
+end
+
+---Where the lines of one text are in another one
+---@param from string[]
+---@param to string[]
+---@return fun(line: integer): integer? nil if that line is not in there
+function M.map(from, to)
+  local function text(lines)
+    return #lines > 0 and table.concat(lines, "\n") .. "\n" or ""
+  end
+  local hunks = vim.text.diff(text(from), text(to), { result_type = "indices" })
+  return function(line)
+    local ahead = 0
+    for _, h in ipairs(hunks) do
+      local start = h[2] == 0 and h[1] + 1 or h[1] -- for nothing it names the line before
+      if line < start then
+        break
+      elseif line < start + h[2] then
+        return nil
+      end
+      ahead = (h[4] == 0 and h[3] + 1 or h[3]) + h[4] - start - h[2]
+    end
+    return line + ahead
+  end
+end
+
+local function find_file(files, path)
+  return vim.iter(files):find(function(file)
+    return file.path == path
+  end)
+end
+
+---Notes in a new comment, written while only some commits are shown, where it is when all are shown
+---@param draft table see drafts.lua
+---@param file table the file it was written in
+---@param full table[] the files of the whole merge request
+---@param head string the newest commit
+function M.note_place(draft, file, full, head)
+  local lines = draft.side .. "_lines"
+  local whole = find_file(full, draft.path)
+  local map = whole and M.map(file[lines], whole[lines])
+  local line, from = map and map(draft.line), map and map(draft.from)
+  draft.part = { line = line, exact = not draft.first and line and from and line - from == draft.line - draft.from and head or nil }
+end
+
+---The threads that belong to the picked commits, on the lines they have there
+---@param threads table[] placed for the whole merge request
+---@param full table[] its files
+---@param files table[] the files shown
+---@param version table see M.version
+---@return table[] threads
+---@return integer elsewhere how many are left out
+function M.place(threads, full, files, version)
+  local out, elsewhere, maps = {}, 0, {}
+  local function map_of(path, lines)
+    local key = lines .. path
+    if maps[key] == nil then
+      local a, b = find_file(full, path), find_file(files, path)
+      maps[key] = a and b and M.map(a[lines], b[lines]) or false
+    end
+    return maps[key]
+  end
+  for _, thread in ipairs(threads) do
+    local side = thread.side or "new"
+    local origin, sha = thread.origin or {}, side == "new" and "head" or "base"
+    local line, from, first
+    if not thread.path or not thread.line then
+      line = not thread.path or find_file(files, thread.path) ~= nil
+    elseif origin[sha] == version[sha] then
+      line, from = find_file(files, thread.path) and origin.line, origin.from
+      first = origin.base == version.base and origin.head == version.head and origin.first or nil
+    elseif not thread.outdated then
+      local map = map_of(thread.path, side .. "_lines")
+      line = map and map(thread.line)
+      from = line and thread.from and map(thread.from)
+    end
+    if line then
+      local copy = vim.tbl_extend("force", thread, { outdated = false })
+      copy.line, copy.from, copy.first = line ~= true and line or nil, from or nil, first
+      out[#out + 1] = copy
+    else
+      elsewhere = elsewhere + 1
+    end
+  end
+  return out, elsewhere
+end
+
+return M
