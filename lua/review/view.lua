@@ -333,13 +333,15 @@ function View:render_files()
     local lnum = #lines
     self.items[lnum + 1] = item
     if item.file then
-      local status = item.file.reviewed and "✓" or item.file.status
+      local status, box = item.file.status, item.file.reviewed and "✓" or "▢"
       local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
-      lines[lnum + 1] = ("%s%s %s"):format(indent, status, item.name)
+      lines[lnum + 1] = ("%s%s %s %s"):format(indent, box, status, item.name)
+      local from = #indent + #box
+      table.insert(marks, { lnum, #indent, from, item.file.reviewed and "ReviewGreen" or "ReviewMuted" })
       if item.file.reviewed then
-        table.insert(marks, { lnum, 0, #lines[lnum + 1], "ReviewMuted" })
+        table.insert(marks, { lnum, from, #lines[lnum + 1], "ReviewMuted" })
       else
-        table.insert(marks, { lnum, #indent, #indent + 1, group })
+        table.insert(marks, { lnum, from + 1, from + 2, group })
       end
     else
       local arrow = item.closed and "▶" or "▼"
