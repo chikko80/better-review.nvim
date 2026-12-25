@@ -1218,13 +1218,21 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   eq({ vim.api.nvim_win_get_cursor(0), line() }, { { 2, 0 }, "y" })
   eq(vim.trim(vim.api.nvim_win_get_config(0).title[1][1]), "src/helper.lua")
   -- From there on to another file, and back step by step
-  write(worktree .. "/src/other.lua", "1\n2\n3\n")
-  target = { "/src/other.lua", 2, 0 }
+  write(worktree .. "/src/other.big", "1\n2\n3\n")
+  target = { "/src/other.big", 2, 0 }
   keys("gd")
   wait("definition of the definition", function()
     return line() == "3"
   end)
   assert(asked.textDocument.uri:find("src/helper.lua", 1, true))
+  target = { "/src/helper.lua", 0, 0 } -- no server starts for other.big by itself
+  keys("gd")
+  wait("definition from a file without a server", function()
+    return vim.api.nvim_win_get_config(0).title[1][1]:find("helper.lua", 1, true)
+  end)
+  assert(asked.textDocument.uri:find("src/other.big", 1, true))
+  keys("<C-o>")
+  eq(line(), "3")
   keys("<C-o>")
   eq({ floating(), line() }, { true, "y" })
   keys("<C-o>")

@@ -34,8 +34,9 @@ local function load(path)
   return buf
 end
 
----@param opts { path: string, line: integer, text: string, col: integer, still_here: (fun(): boolean), go: fun(spot: review.Spot) }
----still_here: whether the cursor is where `gd` was pressed; go: shows the definition
+---@param opts { path: string, line: integer, text: string, col: integer, still_here: (fun(): boolean), go: fun(spot: review.Spot), client: integer? }
+---still_here: whether the cursor is where `gd` was pressed; go: shows the definition;
+---client: the language server that found this file. It may not start for it by itself: big files, files of a library
 function M.definition(opts)
   latest = latest + 1
   local this, started = latest, vim.uv.now()
@@ -46,6 +47,10 @@ function M.definition(opts)
   local line = M.find_line(vim.api.nvim_buf_get_lines(buf, 0, -1, false), opts.line, opts.text)
   if not line then
     return vim.notify("This line is not in " .. opts.path, vim.log.levels.WARN)
+  end
+
+  if opts.client and vim.lsp.get_client_by_id(opts.client) and #vim.lsp.get_clients({ bufnr = buf, method = METHOD }) == 0 then
+    vim.lsp.buf_attach_client(buf, opts.client)
   end
 
   local told, idle_since = false, nil
@@ -66,7 +71,7 @@ function M.definition(opts)
         return vim.notify("Cannot read " .. path, vim.log.levels.WARN)
       end
       opts.go({
-        path = path, line = start.line + 1, lines = lines,
+        path = path, line = start.line + 1, lines = lines, client = client.id,
         col = vim.str_byteindex(text, client.offset_encoding, start.character, false),
       })
     elseif told then

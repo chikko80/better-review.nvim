@@ -11,6 +11,7 @@ local M = {}
 ---@field line integer 1-based
 ---@field col integer 0-based, bytes
 ---@field lines string[] the whole file
+---@field client integer? the language server that found it
 
 ---@param actions { title: fun(path: string): string; definition: fun(peek: table); edit: fun(spot: review.Spot) }
 function M.new(actions)

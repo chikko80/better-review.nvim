@@ -507,7 +507,7 @@ function Review:go_to(spot)
       definition = function(peek)
         local from = vim.deepcopy(peek:spot())
         require("review.lsp").definition({
-          path = from.path, line = from.line, text = from.lines[from.line], col = from.col,
+          path = from.path, line = from.line, text = from.lines[from.line], col = from.col, client = from.client,
           still_here = function()
             if not peek:is_open() or vim.api.nvim_get_current_win() ~= peek.win then
               return false
