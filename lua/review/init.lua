@@ -132,16 +132,57 @@ function Review:definition()
     text = row.file.new_lines[row.new],
     col = cursor[2],
     still_here = still_here,
-    in_review = function(file, line, col, text)
-      local folder = vim.uv.fs_realpath(self.folder.path)
-      local real = vim.uv.fs_realpath(file)
-      local relative = folder and real and vim.fs.relpath(folder, real)
-      return relative ~= nil and view:go_to_line(relative, line, col, text)
-    end,
-    open = function(show)
-      view:open_code(show)
+    go = function(spot)
+      self:go_to(spot)
     end,
   })
+end
+
+---The path inside of the review's folder, if it is in there
+function Review:relative(path)
+  local folder, real = vim.uv.fs_realpath(self.folder.path), vim.uv.fs_realpath(path)
+  return folder and real and vim.fs.relpath(folder, real)
+end
+
+---Shows a definition: in the review if it has that file, else in a floating window over it.
+---@param spot review.Spot
+function Review:go_to(spot)
+  local view, path = self.view, self:relative(spot.path)
+  if path and view:go_to_line(path, spot.line, spot.col, spot.lines[spot.line]) then
+    return self.peek and self.peek:close()
+  end
+  if not (self.peek and self.peek:is_open()) then
+    self.peek = require("review.peek").new({
+      title = function(file)
+        return self:relative(file) or vim.fn.fnamemodify(file, ":~")
+      end,
+      definition = function(peek)
+        local from = vim.deepcopy(peek:spot())
+        require("review.lsp").definition({
+          path = from.path, line = from.line, text = from.lines[from.line], col = from.col,
+          still_here = function()
+            if not peek:is_open() or vim.api.nvim_get_current_win() ~= peek.win then
+              return false
+            end
+            local now = peek:spot()
+            return now.path == from.path and now.line == from.line and now.col == from.col
+          end,
+          go = function(next_spot)
+            self:go_to(next_spot)
+          end,
+        })
+      end,
+      edit = function(file)
+        view:open_code(function()
+          vim.cmd("normal! m'")
+          vim.cmd.edit(vim.fn.fnameescape(file.path))
+          vim.api.nvim_win_set_cursor(0, { file.line, file.col })
+          vim.cmd("normal! zz")
+        end)
+      end,
+    })
+  end
+  self.peek:show(spot)
 end
 
 local keys -- modes, key, action, description
@@ -181,7 +222,7 @@ keys = {
   { "n", "<CR>", view_key("toggle"), "whole file / only changes; on hidden lines: show them" },
   { "n", "gd", function(view)
     view.review:definition()
-  end, "go to definition (in the review if it has that file), Ctrl-o comes back" },
+  end, "go to definition, Ctrl-o comes back" },
   { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half" },
   { "n", "q", view_key("close"), "close the review" },
   { "n", "?", help, "this help" },

@@ -66,7 +66,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `}` `{` | next, previous file |
 | `)` `(` or `]c` `[c` | next, previous change |
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder (a mouse click does the same) |
-| `gd` | go to definition; `Ctrl-o` comes back. Stays in the review if the merge request changes that file, else opens the file in the same window |
+| `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half |
 | `q` | close |
 | `?` | help |
@@ -79,7 +79,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. |
-| `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `gd` opens another tab page, and it is not in winbuf.nvim's row. |
+| `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
 Colors can be set too, see [Colors](#colors).
 

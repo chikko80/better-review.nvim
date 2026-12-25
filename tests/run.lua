@@ -683,11 +683,49 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   keys("gg/added after 50<CR>3l")
   local spot, win = vim.api.nvim_win_get_cursor(0), vim.api.nvim_get_current_win()
   keys("gd")
-  wait("definition", function()
-    return vim.api.nvim_buf_get_name(0):find("src/helper.lua", 1, true) ~= nil
-  end)
+  local function floating()
+    return vim.api.nvim_win_get_config(0).relative ~= ""
+  end
+  wait("definition", floating)
   eq(asked.position, { line = 51, character = 3 })
   assert(asked.textDocument.uri:find("src/cart.lua", 1, true))
+  eq({ vim.api.nvim_win_get_cursor(0), line() }, { { 2, 0 }, "y" })
+  eq(vim.trim(vim.api.nvim_win_get_config(0).title[1][1]), "src/helper.lua")
+  -- From there on to another file, and back step by step
+  write(worktree .. "/src/other.lua", "1\n2\n3\n")
+  target = { "/src/other.lua", 2, 0 }
+  keys("gd")
+  wait("definition of the definition", function()
+    return line() == "3"
+  end)
+  assert(asked.textDocument.uri:find("src/helper.lua", 1, true))
+  keys("<C-o>")
+  eq({ floating(), line() }, { true, "y" })
+  keys("<C-o>")
+  eq({ floating(), vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0) }, { false, win, spot })
+  -- From there into the review
+  target = { "/src/helper.lua", 1, 0 }
+  keys("gd")
+  wait("definition", floating)
+  target = { "/src/cart.lua", 10, 0 }
+  keys("gd")
+  wait("definition in the review", function()
+    return line() == "line ten"
+  end)
+  wait("floating window closed", function()
+    return not vim.iter(vim.api.nvim_tabpage_list_wins(0)):any(function(w)
+      local config = vim.api.nvim_win_get_config(w)
+      return config.relative ~= "" and config.focusable
+    end)
+  end)
+  keys("<C-o>")
+  eq(vim.api.nvim_win_get_cursor(0), spot)
+  -- Open it as a file
+  target = { "/src/helper.lua", 1, 0 }
+  keys("gd")
+  wait("definition", floating)
+  keys("<CR>")
+  becomes("helper.lua")
   eq(vim.api.nvim_win_get_cursor(0), { 2, 0 })
   eq(vim.wo.scrollbind, false)
   eq(vim.wo.winbar, "")
@@ -729,9 +767,8 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   end)
   win = vim.api.nvim_get_current_win()
   keys("gg/added after 50<CR>3lgd")
-  wait("definition", function()
-    return vim.api.nvim_buf_get_name(0):find("src/helper.lua", 1, true) ~= nil
-  end)
+  wait("definition", floating)
+  keys("<CR>")
   becomes("helper.lua")
   eq(#vim.api.nvim_list_tabpages(), 3)
   keys("<C-o>")
