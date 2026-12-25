@@ -79,6 +79,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `Y` | copy your unsent comments as text, for an AI agent |
 | `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |
+| `u` | unfolded code: grey, or normal syntax colors; until nvim is closed |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half |
 | `q` | close |
@@ -91,7 +92,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | Setting | Default | |
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
-| `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. |
+| `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `u` switches it. |
 | `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 

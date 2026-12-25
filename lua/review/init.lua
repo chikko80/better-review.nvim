@@ -586,6 +586,10 @@ keys = {
   { "n", "S", function(view)
     view.review:finish()
   end, "submit the review, approve" },
+  { "n", "u", function()
+    vim.g.review_grey_unfolded = vim.g.review_grey_unfolded == false
+    vim.cmd("redraw!")
+  end, "unfolded code: grey / normal colors" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
