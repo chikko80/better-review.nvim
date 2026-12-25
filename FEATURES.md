@@ -24,6 +24,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 5: Preselect only commits that are new since my last review
 - 6: Continue a saved review: at the line where I stopped
 - 11: Fold files; generated files start folded
+- 12: Show only one file at a time
 - 13: Description on top
 - 14: Ignore whitespace changes (`zw`)
 - 22: Mark a file as reviewed
@@ -40,7 +41,6 @@ It should answer one question: does reading a merge request in nvim feel good?
    - 36: Let scripts and agents read or add comments
 2. Then, order not decided
    - 3: Review local changes or any commits, without a merge request
-   - 12: Show only one file at a time
 
 ## Not planned
 

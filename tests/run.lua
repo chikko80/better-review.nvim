@@ -849,6 +849,87 @@ test("the description is above everything, and nothing jumps when it comes", fun
   end)
 end)
 
+test("zo shows one file, and every jump goes on in the others", function()
+  local view = require("review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
+  local function file(path)
+    return { path = path, old_path = path, status = "A", added = 3, removed = 0, old_lines = {}, new_lines = { "a", "b", "c", "d" },
+      hunks = { { old = 1, old_n = 0, new = 1, new_n = 3 } }, changes = { { old = 1, old_n = 0, new = 1, new_n = 3 } } }
+  end
+  local function thread(id, path, at)
+    return { id = id, path = path, side = at and "new", line = at, notes = { { author = id, at = "", body = "text" } } }
+  end
+  local function at()
+    local paths = {}
+    for _, row in ipairs(view.rows) do
+      paths[row.file and row.file.path or "top"] = true
+    end
+    paths = vim.tbl_keys(paths)
+    table.sort(paths)
+    return { table.concat(paths, " "), line() }
+  end
+  view.folded["2.lua"] = true
+  view:show({ file("1.lua"), file("2.lua"), file("3.lua") })
+  view:set_threads({ thread("whole"), thread("t2", "2.lua", 2), thread("t3", "3.lua", 3) })
+  vim.fn.search("3.lua")
+  vim.fn.search("^b$")
+  view:toggle_one_file()
+  eq(at(), { "3.lua", "b" })
+  assert(view:badges():find("file 3 of 3", 1, true))
+  assert(#view.items >= 3)
+  view:toggle_one_file()
+  eq(at(), { "1.lua 2.lua 3.lua top", "b" })
+  view:toggle_one_file()
+
+  view:jump("file", -1)
+  view:jump("file", -1) -- a closed one stays closed
+  eq(at(), { "2.lua", "▶ 2.lua [A] · 3 changed lines · 1 comment" })
+  view:jump("change", -1)
+  eq(at(), { "1.lua top", "a" }) -- comments on everything are above the first file
+  view:jump("change", 1) -- not into the closed one
+  eq(at(), { "3.lua", "a" })
+  view:jump("change", 1) -- no more
+  eq(at(), { "3.lua", "a" })
+  keys("<C-o>")
+  eq(at(), { "1.lua top", "a" })
+  keys("<C-o>")
+  eq(at()[1], "2.lua")
+  view:jump("comment", 1) -- opens it
+  eq({ at()[1], view:row().thread.id }, { "2.lua", "t2" })
+  view:jump("comment", 1)
+  eq({ at()[1], view:row().thread.id }, { "3.lua", "t3" })
+  view:jump("comment", -1)
+  view:jump("comment", -1)
+  eq({ at()[1], view:row().thread.id }, { "1.lua top", "whole" })
+
+  assert(view:go_to_line("3.lua", 4, 0, "d")) -- as gd does
+  eq(at(), { "3.lua", "d" })
+  keys("gg<C-o>") -- vim's own jump in this file comes first
+  eq(at(), { "3.lua", "d" })
+  keys("<C-o>")
+  eq(at()[1], "1.lua top")
+
+  view:jump("file", 1)
+  view:jump("file", 1)
+  view:jump("file", 1) -- its first row, which is not the top of the review
+  local place = view:place()
+  eq(place.path, "3.lua")
+  view:go_to_place({})
+  eq(at()[1], "1.lua top")
+  view:go_to_place(place)
+  eq(at(), { "3.lua", "3.lua [A]" })
+  view:go_to_place({ path = "3.lua", side = "new", line = 4, text = "d" }) -- a hidden line
+  eq(at(), { "3.lua", "d" })
+  view:go_to_place({})
+
+  view.files[1].reviewed = true -- as r does
+  view:marked(view.files[1])
+  eq(at(), { "2.lua", "2.lua [A]" })
+  view:show({ view.files[1], view.files[3] }) -- other commits, without this file
+  eq(at()[1], "1.lua top")
+  view:close()
+  open("5") -- it was behind this one
+end)
+
 test("generated files start closed, one opened by hand stays open", function()
   local is_generated = diff.is_generated
   diff.is_generated = function(file)

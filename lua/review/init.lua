@@ -806,9 +806,14 @@ keys = {
     view:toggle_space()
     set("ignore_space", view.ignore_space)
   end, "ignore changes of spaces only / show them" },
+  { "n", "zo", function(view)
+    view:toggle_one_file()
+    set("one_file", view.one_file)
+  end, "only this file / all files in one long scroll" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
+  { "n", "<C-o>", view_key("go_back"), "back, also to the file shown before (zo)" },
   step_keys[1],
   step_keys[2],
   step_keys[3],
