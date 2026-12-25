@@ -1,0 +1,113 @@
+-- Pure functions: comments -> rows that go below the line of code they are about.
+--
+-- A thread: { id, path?, side?, line?, from?, resolved?, outdated?, notes = { { author, at, body, private? } } }
+-- `from` is its first line if it is about several. Without a path it is about the whole merge request, without
+-- a line about the whole file. `at` is a time in UTC, as GitLab writes it.
+-- A private note is one that only the user sees.
+local M = {}
+
+---"3h ago"
+function M.age(at)
+  local year, month, day, hour, min, sec = at:match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+  if not year then
+    return at
+  end
+  local now = os.date("!*t")
+  now.isdst = false
+  local seconds = os.time(now --[[@as osdateparam]])
+    - os.time({ year = year, month = month, day = day, hour = hour, min = min, sec = sec, isdst = false })
+  for _, unit in ipairs({ { 86400, "d" }, { 3600, "h" }, { 60, "min" } }) do
+    if seconds >= unit[1] then
+      return ("%d%s ago"):format(math.floor(seconds / unit[1]), unit[2])
+    end
+  end
+  return "just now"
+end
+
+---Breaks a line at spaces, or inside of a word that is longer than a whole line
+local function wrap(text, width)
+  local out, line = {}, text:match("^%s*")
+  local empty = true
+  for word in text:gmatch("%S+") do
+    if not empty and vim.fn.strdisplaywidth(line .. " " .. word) > width then
+      table.insert(out, line)
+      line, empty = "", true
+    end
+    line = line .. (empty and "" or " ") .. word
+    empty = false
+    while vim.fn.strdisplaywidth(line) > width do
+      local count = vim.fn.strcharlen(line) - 1
+      while count > 1 and vim.fn.strdisplaywidth(vim.fn.strcharpart(line, 0, count)) > width do
+        count = count - 1
+      end
+      table.insert(out, vim.fn.strcharpart(line, 0, count))
+      line = vim.fn.strcharpart(line, count)
+    end
+  end
+  table.insert(out, line)
+  return out
+end
+
+---The rows of one thread
+---@param width integer room for the text
+---@param closed boolean? only one row
+function M.rows(thread, width, closed)
+  local rows = {}
+  local note
+  local function push(text, group)
+    rows[#rows + 1] = {
+      kind = "comment", text = text, group = group, thread = thread, note = note, side = thread.side or "new",
+    }
+  end
+  local first = thread.notes[1]
+  if closed then
+    local text = ("%s %s: %s"):format(thread.resolved and "✓" or "▶", first.author, (first.body:gsub("%s+", " ")))
+    if vim.fn.strdisplaywidth(text) > width then
+      text = vim.fn.strcharpart(text, 0, width - 1) .. "…"
+    end
+    push(text, "ReviewMuted")
+    return rows
+  end
+  for i, this in ipairs(thread.notes) do
+    note = this
+    local about = { note.at ~= "" and M.age(note.at) or nil }
+    if i == 1 then
+      if thread.from and thread.from ~= thread.line then
+        table.insert(about, ("lines %d-%d"):format(thread.from, thread.line))
+      end
+      table.insert(about, thread.outdated and "on an older version" or nil)
+      table.insert(about, thread.resolved and "resolved" or nil)
+    end
+    push(table.concat(vim.list_extend({ (i == 1 and "┏ " or "┃ ") .. note.author }, about), " · "), note.private and "ReviewYellow" or "ReviewPath")
+    for _, line in ipairs(vim.split(vim.trim(note.body):gsub("\r", ""):gsub("\t", "  "), "\n", { plain = true })) do
+      for _, part in ipairs(wrap(line, width - 2)) do
+        push("┃ " .. part)
+      end
+    end
+  end
+  return rows
+end
+
+---Where the threads go
+---@param files table[]
+---@return fun(path: string, side: string?, line: integer?): table[] threads at a place; "" for the top of the review
+function M.index(threads, files)
+  local places, known = {}, {}
+  for _, file in ipairs(files) do
+    known[file.path] = true
+  end
+  local function key(path, side, line)
+    return line and ("%s\n%s\n%d"):format(path, side, line) or path
+  end
+  for _, thread in ipairs(threads) do
+    local place = not known[thread.path] and "" or thread.outdated and thread.path
+      or key(thread.path, thread.side, thread.line)
+    places[place] = places[place] or {}
+    table.insert(places[place], thread)
+  end
+  return function(path, side, line)
+    return places[key(path, side, line)] or {}
+  end
+end
+
+return M

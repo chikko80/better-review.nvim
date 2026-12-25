@@ -2,7 +2,7 @@
 
 Read a GitLab merge request in Neovim: all changes in one long scroll, side by side, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
 
-This first version only reads. It sends nothing to GitLab. What comes later is in [FEATURES.md](FEATURES.md).
+It sends something to GitLab only when you choose that in the menu of `S`. What comes later is in [FEATURES.md](FEATURES.md).
 
 ## Features
 
@@ -13,6 +13,9 @@ This first version only reads. It sends nothing to GitLab. What comes later is i
 - File list with folders; click a file to go to it
 - Next and previous file or change, always landing at the same place on the screen
 - Mark files as reviewed: they fold up, and stay marked until new commits change them
+- Write comments on one or more lines and answer others; send them to GitLab, or copy them as text for an AI agent
+- Approve
+- See the comments on GitLab below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Unfold hidden lines, or the whole file; unfolded code is grey
 - Adaptive scrolling: short jumps are animated, long ones are not
 - Go to definition in a real checkout of the merge request, `Ctrl-o` comes back
@@ -67,8 +70,13 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 |---|---|
 | `}` `{` | next, previous file |
 | `)` `(` or `]c` `[c` | next, previous change |
-| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder (a mouse click does the same) |
+| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
+| `]n` `[n` | next, previous comment |
+| `c` | write a comment on this line or the selected ones; on a comment: answer it, or change yours. `Ctrl-s` or `:w` saves, `q` cancels |
+| `d` | delete your comment, if it is not sent |
+| `Y` | copy your unsent comments as text, for an AI agent |
+| `S` | menu: send your comments (for everyone, or as drafts that only you see until you submit them on GitLab), copy or delete them, approve |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half |
 | `q` | close |
@@ -98,6 +106,8 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 - `?` is help, so search backwards with `/` and `N`. `Tab` is taken too, so `Ctrl-i` does not work inside the review.
 - Yanking over several rows also takes the empty rows that keep both halves aligned.
 - Reviewed marks are kept on this computer only (in `stdpath("state")`), GitLab does not know them.
+- Comments that are not sent are kept on this computer too, and follow their line to newer commits. If the line is gone, they are shown at the top of the file, and sent for the version they were written on.
+- Comments cannot be resolved, changed or deleted once they are on GitLab. New ones of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones.
 - One look only: side by side.
 

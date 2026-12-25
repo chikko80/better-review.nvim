@@ -1,0 +1,144 @@
+-- Comments that were written here and not sent yet.
+--
+-- A draft: { id, body, at, path, side, line, from, text, base, start, head, old_path, ends }, or for a reply { id, body, at, reply_to }.
+-- `text` is what the line says, to find it again after new commits. `base`, `start` and `head` are the version it
+-- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
+local diff = require("review.diff")
+local find_line = require("review.lsp").find_line
+local store = require("review.store")
+local M = {}
+local KIND = "comments"
+
+---@return table[]
+function M.all(id)
+  return store.read(id, KIND)
+end
+
+---Adds a draft, or changes the one with the same id. Without a body it is deleted.
+function M.save(id, draft)
+  local drafts = M.all(id) -- again: another nvim may have changed them
+  local index = #drafts + 1
+  for i, other in ipairs(drafts) do
+    if other.id == draft.id then
+      index = i
+    end
+  end
+  if vim.trim(draft.body or "") == "" then
+    if drafts[index] then
+      table.remove(drafts, index)
+    end
+  else
+    drafts[index] = draft
+  end
+  store.write(id, KIND, drafts)
+end
+
+function M.delete(id, draft)
+  M.save(id, { id = draft.id })
+end
+
+---@param place { file: table, side: string, line: integer, from: integer }
+---@param mr review.Mr
+function M.new(place, mr)
+  local file = place.file
+  return {
+    path = file.path, old_path = file.old_path, side = place.side, line = place.line, from = place.from,
+    text = file[place.side .. "_lines"][place.line], base = mr.base, start = mr.start, head = mr.head,
+    ends = { diff.position(file, place.side, place.from), diff.position(file, place.side, place.line) },
+  }
+end
+
+---Where a draft is in the files shown now: its line, or nil if that is gone
+local function find(draft, files)
+  for _, file in ipairs(files) do
+    if file.path == draft.path then
+      return find_line(file[draft.side .. "_lines"], draft.line, draft.text), file
+    end
+  end
+end
+
+---The threads to show: those of GitLab, with the drafts in them
+function M.merge(threads, drafts, files)
+  local out, by_id = {}, {}
+  for _, thread in ipairs(threads) do
+    local copy = vim.tbl_extend("force", thread, { notes = vim.list_slice(thread.notes) })
+    out[#out + 1], by_id[thread.id] = copy, copy
+  end
+  for _, draft in ipairs(drafts) do
+    local note = { author = "You, not sent", at = draft.at, body = draft.body, draft = draft, private = true }
+    local thread = by_id[draft.reply_to]
+    if thread then
+      table.insert(thread.notes, note)
+      thread.resolved = false -- or the reply is hidden
+    else
+      local line = draft.path and find(draft, files)
+      out[#out + 1] = {
+        id = draft.id, path = draft.path, side = draft.side, outdated = draft.path and not line or nil, notes = { note },
+        line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
+      }
+    end
+  end
+  return out
+end
+
+---What GitLab wants to know about the place of a draft: in the version shown now, or else in the one it was written on
+---@param mr review.Mr
+function M.position(draft, files, mr)
+  local line, file = find(draft, files)
+  local ends = draft.ends
+  if line then
+    local from = math.max(1, draft.from + line - draft.line)
+    ends = { diff.position(file, draft.side, from), diff.position(file, draft.side, line) }
+  else
+    mr, file = draft, { path = draft.path, old_path = draft.old_path }
+  end
+  local first, last = ends[1], ends[2]
+  local position = {
+    position_type = "text", base_sha = mr.base, start_sha = mr.start or mr.base, head_sha = mr.head,
+    old_path = file.old_path or file.path, new_path = file.path,
+    old_line = last.type ~= "new" and last.old or nil, new_line = last.type ~= "old" and last.new or nil,
+  }
+  if draft.from ~= draft.line then
+    local hash = require("review.sha1")(file.path)
+    local function range_end(at)
+      return {
+        line_code = ("%s_%d_%d"):format(hash, at.old, at.new), type = at.type,
+        old_line = at.type ~= "new" and at.old or nil, new_line = at.type ~= "old" and at.new or nil,
+      }
+    end
+    position.line_range = { start = range_end(first), ["end"] = range_end(last) }
+  end
+  return position
+end
+
+---All drafts as text for an AI agent
+---@param title string
+function M.text(threads, title)
+  local out, count = {}, 0
+  for _, thread in ipairs(threads) do
+    local mine = vim.tbl_filter(function(note)
+      return note.draft ~= nil
+    end, thread.notes)
+    if #mine > 0 then
+      count = count + 1
+      local where = "about the whole merge request"
+      if thread.path then
+        local lines = thread.from and thread.from ~= thread.line and ("%d-%d"):format(thread.from, thread.line) or thread.line
+        where = ("%s:%s"):format(thread.path, lines or "")
+          .. (thread.side == "old" and " (a removed line, number in the old file)" or "")
+          .. (thread.outdated and " (in an older version)" or "")
+      end
+      table.insert(out, ("## %d. %s"):format(count, where))
+      if mine[1].draft.text then
+        table.insert(out, "Code: `" .. vim.trim(mine[1].draft.text) .. "`")
+      end
+      for _, note in ipairs(thread.notes) do
+        table.insert(out, note.draft and note.body or ("> %s: %s"):format(note.author, (note.body:gsub("\n", "\n> "))))
+      end
+    end
+  end
+  table.insert(out, 1, "I reviewed " .. title .. ". Please address every comment below. Lines with > are what others wrote.")
+  return table.concat(out, "\n\n") .. "\n"
+end
+
+return M

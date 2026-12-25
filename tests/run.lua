@@ -207,7 +207,8 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in *state=opened*) cat %s/list.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in *POST*) cat >> %s/posts.log; echo >> %s/posts.log; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *draft_notes*) echo '[]';; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
+write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
   write(temp .. "/bin/wt", "#!/bin/sh\necho \"$@\" >> " .. temp .. "/wt.log\n" .. script, true)
@@ -705,6 +706,196 @@ test("r marks a file as reviewed, folds it and goes on", function()
   keys("<Tab><Tab>")
 end)
 
+test("shows GitLab's comments below their lines", function()
+  local function note(body, position, extra)
+    return vim.tbl_extend("force", { author = { name = "Ann" }, created_at = "2020-01-01T00:00:00.000Z", body = body,
+      system = false, position = position }, extra or {})
+  end
+  local function at(path, old, new, from, sha)
+    return { new_path = path, old_path = path, old_line = old, new_line = new, head_sha = sha or head,
+      line_range = from and { start = { new_line = from } } }
+  end
+  local plain = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  write(temp .. "/discussions.json", vim.json.encode({
+    { id = "1", notes = { note("on a new line\n\n" .. ("word "):rep(60), at("src/cart.lua", nil, 10)), note("a reply") } },
+    { id = "2", notes = { note("on a removed line", at("src/cart.lua", 90)) } },
+    { id = "3", notes = { note("on a hidden line", at("src/cart.lua", 30, 30, 28)) } },
+    { id = "4", notes = { note("done", at("src/cart.lua", nil, 51), { resolved = true }) } },
+    { id = "5", notes = { note("older", at("src/cart.lua", nil, 10, nil, "abc")) } },
+    { id = "6", notes = { note("about everything") } },
+    { id = "7", notes = { note("added 1 commit", nil, { system = true }) } },
+  }))
+  open("5")
+  wait("comments", function()
+    return vim.fn.search("on a new line", "nw") > 0
+  end)
+  local new = vim.api.nvim_buf_get_lines(vim.api.nvim_get_current_buf(), 0, -1, false)
+  local function after(text) -- the code line above a comment's heading
+    for i, l in ipairs(new) do
+      if l:find(text, 1, true) then
+        return new[i - 2]
+      end
+    end
+  end
+  eq(after("on a new line"), "line ten")
+  eq(after("on a hidden line"), "line 30")
+  eq(after("┃ older"), "src/cart.lua [M]")
+  eq(new[2], "┃ about everything")
+  assert(vim.iter(new):any(function(l) return l:find("lines 28-30", 1, true) end))
+  assert(vim.tbl_contains(new, "✓ Ann: done"))
+  assert(not vim.iter(new):any(function(l) return l:find("added 1 commit", 1, true) or l:find("on a removed", 1, true) end))
+  local old = vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://old/"), 0, -1, false)
+  eq(#old, #new)
+  for i, l in ipairs(old) do
+    if l == "┃ on a removed line" then
+      eq(old[i - 2], "line 90")
+    end
+  end
+  assert(vim.tbl_contains(old, "┃ on a removed line"))
+  assert(list_text():find("cart.lua (4)", 1, true), list_text())
+  keys("gg/done<CR><CR>")
+  assert(line():find("resolved", 1, true), line())
+  keys("<CR>")
+  eq(line(), "✓ Ann: done")
+  keys("gg/line ten<CR>)")
+  eq(line(), "line 50 changed")
+  keys(")") -- a comment in the middle of a change does not split it
+  eq(line(), "") -- the removed line 90
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function()
+    return vim.deep_equal(vim.api.nvim_buf_get_lines(0, 0, -1, false), plain)
+  end)
+  keys("gg")
+end)
+
+local function posts()
+  local out = {}
+  for _, l in ipairs(vim.fn.filereadable(temp .. "/posts.log") == 1 and vim.fn.readfile(temp .. "/posts.log") or {}) do
+    out[#out + 1] = vim.json.decode(l)
+  end
+  return out
+end
+
+test("comments are written, changed, copied and sent", function()
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
+    author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "why?", system = false, resolved = false,
+    position = { new_path = "src/cart.lua", old_path = "src/cart.lua", new_line = 10, head_sha = head },
+  } } } }))
+  open("5")
+  local view = vim.api.nvim_get_current_win()
+  local function shown(text)
+    return vim.iter(vim.api.nvim_buf_get_lines(0, 0, -1, false)):any(function(l)
+      return l:find(text, 1, true) ~= nil
+    end)
+  end
+  wait("comments", function()
+    return shown("why?")
+  end)
+  local function type_comment(where, text)
+    keys(where .. "c")
+    eq(vim.bo.filetype, "markdown")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, "\n"))
+    keys("<C-s>")
+    eq(vim.api.nvim_get_current_win(), view)
+  end
+  type_comment("gg/^line 50 changed<CR>Vj", "two lines")
+  assert(shown("lines 50-51"))
+  type_comment("gg/^line 12$<CR>", "unchanged line")
+  type_comment("gg/why<CR>", "because")
+  type_comment("gg/unchanged line<CR>", "changed text")
+  assert(shown("changed text") and not shown("unchanged line"))
+  type_comment("gg/^line 12$<CR>", "oops")
+  keys("gg]n]n")
+  assert(line():find("You, not sent", 1, true), line())
+  keys("[n")
+  assert(line():find("Ann", 1, true), line())
+  keys("d") -- not mine
+  assert(shown("why?"))
+  keys("/oops<CR>d")
+  assert(not shown("oops"))
+
+  open("5") -- still there after GitLab was asked again
+  assert(shown("because") and shown("two lines"))
+  vim.g.clipboard = { name = "test", copy = { ["+"] = function(l) vim.g.copied = table.concat(l, "\n") end },
+    paste = { ["+"] = function() return {} end } }
+  keys("Y")
+  for _, text in ipairs({ "src/cart.lua:50-51\n\nCode: `added after 50`\n\ntwo lines", "src/cart.lua:12\n", "> Ann: why?\n\nbecause" }) do
+    assert(vim.g.copied:find(text, 1, true), vim.g.copied)
+  end
+  eq(posts(), {}) -- nothing was sent so far
+
+  local choices
+  local select = vim.ui.select
+  vim.ui.select = function(items, _, cb)
+    choices = #items
+    cb(vim.iter(items):find(function(item)
+      return item[1]:find("everyone", 1, true) or #items == 1
+    end))
+  end
+  keys("S")
+  eq(choices, 5)
+  wait("sent", function()
+    return said("Sent 3 comments")
+  end)
+  local sent = posts()
+  eq(#sent, 3)
+  local hash = require("review.sha1")("src/cart.lua")
+  eq(sent[1], { body = "two lines", position = {
+    position_type = "text", base_sha = base, start_sha = base, head_sha = head, old_path = "src/cart.lua", new_path = "src/cart.lua",
+    new_line = 51, line_range = {
+      start = { line_code = hash .. "_51_50", type = "new", new_line = 50 },
+      ["end"] = { line_code = hash .. "_51_51", type = "new", new_line = 51 },
+    },
+  } })
+  eq({ sent[2].position.old_line, sent[2].position.new_line, sent[2].position.line_range }, { 12, 12 })
+  eq(sent[3], { body = "because" })
+  keys("S") -- only approving is left
+  eq(choices, 1)
+  wait("approved", function()
+    return said("Approved !5")
+  end)
+  eq(posts()[4], { sha = head })
+  vim.ui.select = select
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function()
+    return not shown("why?")
+  end)
+  keys("gg")
+end)
+
+test("a comment follows its line to newer commits", function()
+  local drafts = require("review.drafts")
+  local file = by_path["src/cart.lua"]
+  local mr = { base = "b", start = "s", head = "h" }
+  local draft = drafts.new({ file = file, side = "new", line = 60, from = 58 }, mr)
+  eq({ draft.ends[2].old, draft.ends[2].new }, { 58, 60 })
+  local newer = vim.tbl_extend("force", file, { new_lines = vim.list_extend({ "x", "y" }, file.new_lines),
+    changes = { { old = 1, old_n = 0, new = 1, new_n = 2 } } })
+  local now = { base = "b", start = "s", head = "h2" }
+  local thread = drafts.merge({}, { draft }, { newer })[1]
+  eq({ thread.from, thread.line, thread.outdated }, { 60, 62 })
+  local position = drafts.position(draft, { newer }, now)
+  eq({ position.head_sha, position.old_line, position.new_line }, { "h2", 60, 62 })
+  local gone = vim.tbl_extend("force", file, { new_lines = { "x" } })
+  eq(drafts.merge({}, { draft }, { gone })[1].outdated, true)
+  position = drafts.position(draft, { gone }, now) -- on the version it was written on
+  eq({ position.head_sha, position.old_line, position.new_line }, { "h", 58, 60 })
+end)
+
+test("lines in both halves, and GitLab's names for them", function()
+  local file = by_path["src/cart.lua"]
+  eq(diff.position(file, "new", 10), { old = 11, new = 10, type = "new" })
+  eq(diff.position(file, "old", 50), { old = 50, new = 50, type = "old" })
+  eq(diff.position(file, "new", 53), { old = 51, new = 53 })
+  eq(diff.position(file, "old", 100), { old = 100, new = 101 })
+  local sha1 = require("review.sha1")
+  eq(sha1("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d")
+  eq(sha1(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+  eq(sha1(("a"):rep(119)), "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56")
+end)
+
 test("marks are saved, for one version of a file", function()
   local marks = require("review.marks")
   local a, b = { path = "a", old_sha = "1", new_sha = "2" }, { path = "b", old_sha = "1", new_sha = "2" }
@@ -905,10 +1096,12 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
-test("only ever reads from GitLab", function()
+test("only reads from GitLab, but for sending comments and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
-    assert(call == project .. "/5" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
+    local posted = call:match("^(.-) %-X POST")
+    assert(posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+      or call == project .. "/5/draft_notes?per_page=100&page=1" or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
   end
 end)
 

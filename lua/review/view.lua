@@ -6,6 +6,7 @@ local colors = require("review.colors")
 local diff = require("review.diff")
 local rows = require("review.rows")
 local syntax = require("review.syntax")
+local threads = require("review.threads")
 
 local api = vim.api
 local ns = api.nvim_create_namespace("review")
@@ -33,7 +34,7 @@ end
 
 ---Colors a whole row, also right of the text (`line_hl_group` does nothing in ephemeral marks).
 local function mark_row(win, buf, lnum, group)
-  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete") then
+  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete" or group == "ReviewComment") then
     group = group .. "Cursor" -- the mark hides 'cursorline'
   end
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
@@ -111,6 +112,15 @@ local function draw_row(view, win, buf, lnum)
   local side = side_of(view, buf)
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
+  end
+  if row.kind == "comment" then
+    if row.side == side then
+      mark_row(win, buf, lnum, "ReviewComment")
+      api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
+        ephemeral = true, end_col = #row.text, hl_group = row.group, priority = 20, strict = false,
+      })
+    end
+    return
   end
   if row.kind == "header" then
     draw_header(view, buf, lnum, row, side)
@@ -324,6 +334,12 @@ function View:render_files()
   vim.b[self.buf.new].winbuf_name = self.title
   local buf, lines, marks = self.buf.files, {}, {}
   self.items = {}
+  local open = {} -- unresolved threads per file
+  for _, thread in ipairs(self.threads) do
+    if thread.path and not thread.resolved then
+      open[thread.path] = (open[thread.path] or 0) + 1
+    end
+  end
   for _, info in ipairs(self.info) do
     table.insert(lines, " " .. info[1])
     table.insert(marks, { #lines - 1, 0, #info[1] + 1, info[2] })
@@ -337,6 +353,11 @@ function View:render_files()
       local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
       lines[lnum + 1] = ("%s%s %s %s"):format(indent, box, status, item.name)
       local from = #indent + #box
+      if open[item.file.path] then
+        local text = lines[lnum + 1]
+        lines[lnum + 1] = ("%s (%d)"):format(text, open[item.file.path])
+        table.insert(marks, { lnum, #text, #lines[lnum + 1], "ReviewYellow" })
+      end
       table.insert(marks, { lnum, #indent, from, item.file.reviewed and "ReviewGreen" or "ReviewMuted" })
       if item.file.reviewed then
         table.insert(marks, { lnum, from, #lines[lnum + 1], "ReviewMuted" })
@@ -529,11 +550,39 @@ function View:show(files, message)
   self:render()
 end
 
+---@param list table[] see threads.lua
+function View:set_threads(list)
+  self.threads = list
+  self:render_files()
+  if #self.files > 0 then
+    self:render()
+  end
+end
+
+---Resolved threads are one line, until Enter opens them.
+function View:is_closed(thread)
+  local closed = self.closed_threads[thread.id]
+  if closed == nil then
+    return thread.resolved == true
+  end
+  return closed
+end
+
+function View:comment_width()
+  -- shortcut: the width when they are drawn, a later resize does not wrap them again
+  return math.max(20, (self.win.old and api.nvim_win_get_width(self.win.new) or 80) - NUMBERS_WIDTH - 2)
+end
+
 function View:render()
   self:save_position()
   local view = self.saved or { lnum = 1, topline = 1, col = 0 }
   local before = self.rows[view.lnum]
-  self.rows = rows.build(self.files, self.unfolded, self.folded)
+  local at, width = threads.index(self.threads, self.files), self:comment_width()
+  self.rows = rows.build(self.files, self.unfolded, self.folded, function(...)
+    return vim.iter(at(...)):map(function(thread)
+      return threads.rows(thread, width, self:is_closed(thread))
+    end):flatten():totable()
+  end)
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
@@ -543,7 +592,8 @@ function View:render()
     end, self.rows))
   end
   self.current = nil
-  local lnum = before and before.file and rows.find(self.rows, before) or 1
+  local at_top = view.lnum == 1 and view.topline == 1 -- stays there, also if comments come above the first file
+  local lnum = not at_top and before and (before.file or before.thread) and rows.find(self.rows, before) or 1
   self:go(lnum, math.max(1, lnum - (view.lnum - view.topline)), view.col)
 end
 
@@ -562,13 +612,23 @@ local function is_header(list, i)
 end
 
 local function is_change(list, i)
-  return list[i].change and not (list[i - 1] and list[i - 1].change)
+  local before = i - 1
+  while list[before] and list[before].kind == "comment" do
+    before = before - 1
+  end
+  return list[i].change and not (list[before] and list[before].change)
 end
 
----@param what "file"|"change"
+local function is_comment(list, i)
+  return list[i].thread and not (list[i - 1] and list[i - 1].thread == list[i].thread)
+end
+
+local jumps = { file = is_header, change = is_change, comment = is_comment }
+
+---@param what "file"|"change"|"comment"
 ---@param step 1|-1
 function View:jump(what, step)
-  local matches = what == "file" and is_header or is_change
+  local matches = jumps[what]
   local lnum = api.nvim_win_get_cursor(self.win.new)[1]
   -- shortcut: snacks.nvim's default of 200 ms; ask it once someone sets a longer animation
   if self.went and vim.uv.now() - self.went.at < 250 and vim.wo[self.win.new].virtualedit == "all" then
@@ -584,7 +644,7 @@ function View:jump(what, step)
   if api.nvim_get_current_win() ~= self.win.files then
     vim.cmd("normal! m'")
   end
-  self:go(lnum, lnum)
+  self:go(lnum, what == "comment" and math.max(1, lnum - 5) or lnum) -- a comment needs the code above it
 end
 
 ---Shows the lines of a "lines hidden" row from the next render() on
@@ -620,10 +680,46 @@ function View:marked(file)
   end
 end
 
+---What a new comment is about: the selected lines, or the one under the cursor.
+---@return { thread: table?, note: table?, file: table?, side: string?, line: integer?, from: integer? }?
+function View:commented()
+  if api.nvim_get_current_win() == self.win.files then
+    return
+  end
+  local first, last = vim.fn.line("v"), vim.fn.line(".")
+  if api.nvim_get_mode().mode:find("^[vV\22]") then
+    vim.cmd("normal! \27")
+  else
+    first = last
+  end
+  first, last = math.min(first, last), math.max(first, last)
+  local row, side = self:row()
+  if first == last and row and row.thread then
+    return { thread = row.thread, note = row.note }
+  end
+  for _, half in ipairs({ side, side == "old" and "new" or "old" }) do -- the other one if this has nothing here
+    local place
+    for lnum = first, last do
+      local r = self.rows[lnum]
+      if r.kind == "line" and r[half] and (not place or place.file == r.file) then
+        place = place or { file = r.file, side = half, from = r[half] }
+        place.line = r[half]
+      end
+    end
+    if place then
+      return place
+    end
+  end
+end
+
 ---Enter. In the code: shows all of the file or only its changes; on hidden lines, shows just those.
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
   local row = self:row()
+  if row and row.thread then
+    self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
+    return self:render()
+  end
   if row and row.file then
     local path = row.file.path
     if self.folded[path] then
@@ -1069,7 +1165,7 @@ end
 function M.open(title, keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, win = {}, buf = {},
+    title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new" }) do

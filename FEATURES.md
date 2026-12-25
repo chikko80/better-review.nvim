@@ -22,14 +22,15 @@ It should answer one question: does reading a merge request in nvim feel good?
 
 - 22: Mark a file as reviewed
 - 24: Marks are saved, and stay on unchanged files after new commits
+- 26: Comment on a line or several lines
+- 29: See the team's comments
+- 32: Send as comment, approve, or draft
+- 35: Copy all comments as text for an AI agent
+- 30, one half: Jump to the next comment
 
 ## Later, in this order
 
 1. Comments and approve. One way of writing comments, two places to send them: merge requests from other people get them on GitLab; merge requests from my own agents get them sent to an AI agent, which fixes them. How they reach the agent (clipboard, a file, or straight into its terminal pane) is not decided.
-   - 26: Comment on a line or several lines
-   - 29: See the team's comments
-   - 32: Send as comment, approve, or draft
-   - 35: Copy all comments as text for an AI agent
    - 36: Let scripts and agents read or add comments
 2. Then
    - 4: Pick which commits to see
@@ -52,7 +53,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 25: Hide reviewed files, or jump to the next open one
 - 27: Comment on a file or the whole merge request
 - 28: Suggest a code change
-- 30: List of all comments, jump to one
+- 30: List of all comments
 - 31: Comment types, like "issue" or "nit"
 - 33: Request changes
 - 34: Switch the merge request between draft and ready

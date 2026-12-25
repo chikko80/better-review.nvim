@@ -161,4 +161,21 @@ function M.words(old, new)
   return old_ranges, new_ranges
 end
 
+---A line in both halves. Of a removed or added line, the other number is where that half goes on.
+---@param side "old"|"new"
+---@return { old: integer, new: integer, type: "old"|"new"|nil } type: of a line that only one half has
+function M.position(file, side, line)
+  local ahead = 0 -- how much the new half is ahead of the old one
+  for _, change in ipairs(file.changes) do
+    if line < change[side] then
+      break
+    elseif line < change[side] + change[side .. "_n"] then
+      return side == "old" and { old = line, new = change.new, type = "old" }
+        or { old = change.old + change.old_n, new = line, type = "new" }
+    end
+    ahead = change.new + change.new_n - change.old - change.old_n
+  end
+  return side == "old" and { old = line, new = line + ahead } or { old = line - ahead, new = line }
+end
+
 return M

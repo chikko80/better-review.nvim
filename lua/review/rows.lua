@@ -6,13 +6,29 @@ local M = {}
 ---@param files table[]
 ---@param unfolded table<string, true|table<integer, true>> per path: everything, or some lines of the new side
 ---@param folded table<string, true>? paths of which only the header is shown
-function M.build(files, unfolded, folded)
+---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
+function M.build(files, unfolded, folded, comments)
+  comments = comments or function()
+    return {}
+  end
   local rows = {}
+  local top = comments("")
+  if #top > 0 then
+    vim.list_extend(rows, top)
+    rows[#rows + 1] = { kind = "blank" }
+  end
   for _, file in ipairs(files) do
     local shown = unfolded[file.path] or {}
     local function push(row)
       row.file = file
       rows[#rows + 1] = row
+      for _, side in ipairs(row.kind == "line" and { "old", "new" } or {}) do
+        -- A line that did not change can be commented in both halves
+        for _, comment in ipairs(row[side] and comments(file.path, side, row[side]) or {}) do
+          comment.file = file
+          rows[#rows + 1] = comment
+        end
+      end
     end
 
     ---Unchanged lines outside of the hunks; returns whether the last ones are hidden
@@ -20,7 +36,8 @@ function M.build(files, unfolded, folded)
       local hidden
       for i = 0, count - 1 do
         local unfolded_line = shown == true or shown[new + i]
-        if unfolded_line or count == 1 then -- a "1 line hidden" row would save nothing
+        local commented = #comments(file.path, "new", new + i) > 0 or #comments(file.path, "old", old + i) > 0
+        if unfolded_line or commented or count == 1 then -- a "1 line hidden" row would save nothing
           hidden = nil
           push({ kind = "line", old = old + i, new = new + i, unfolded = unfolded_line })
         elseif hidden then
@@ -34,8 +51,13 @@ function M.build(files, unfolded, folded)
     end
 
     push({ kind = "header" })
-    local hunks = file.hunks
-    if folded and folded[file.path] then
+    local hunks, is_folded = file.hunks, folded and folded[file.path]
+    if not is_folded then
+      for _, comment in ipairs(comments(file.path)) do
+        push(comment)
+      end
+    end
+    if is_folded then
       hunks = {}
     elseif file.binary or #file.hunks == 0 then
       push({ kind = "note", text = file.binary and "  No text to show (binary or submodule)" or "  No changed lines" })
@@ -80,6 +102,8 @@ function M.text(row, side)
     return ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and " ✓" or "") -- the new half draws over it, but search finds it
   elseif row.kind == "hunk" then
     return side == "old" and row.text or row.title
+  elseif row.kind == "comment" then
+    return side == row.side and row.text or ""
   elseif row.kind == "gap" then
     return ("  ⋯ %d lines hidden"):format(row.to - row.from + 1)
   end
@@ -91,9 +115,14 @@ end
 function M.find(rows, wanted)
   local best, best_distance
   for i, row in ipairs(rows) do
-    if row.file and row.file.path == wanted.file.path then
+    local same_thread = row.thread and wanted.thread and row.thread.id == wanted.thread.id
+    if same_thread or row.file and wanted.file and row.file.path == wanted.file.path then
       local distance
-      if wanted.kind == "line" and row.kind == "line" then
+      if same_thread then
+        distance = row.text == wanted.text and 0 or 1
+      elseif wanted.thread and row.kind == "line" and row[wanted.side] == wanted.thread.line then
+        distance = 2 -- the comment is gone
+      elseif wanted.kind == "line" and row.kind == "line" then
         for _, side in ipairs({ "old", "new" }) do
           if wanted[side] and row[side] then
             distance = math.min(distance or math.huge, math.abs(row[side] - wanted[side]))

@@ -1,4 +1,5 @@
 -- Ties it together: opens a merge request, prepares its folder, and does what the keys say.
+local drafts = require("review.drafts")
 local git = require("review.git")
 local gitlab = require("review.gitlab")
 local marks = require("review.marks")
@@ -77,6 +78,7 @@ function Review:load()
       end
       self.view:show(files, #files == 0 and "No changes" or nil)
       self:show_info()
+      self:show_threads()
     end))
   end))
 end
@@ -103,6 +105,161 @@ function Review:prepare_folder()
   end)
 end
 
+function Review:fetch_threads()
+  local head = self.mr.head
+  gitlab.threads(self.repo, self.iid, head, function(err, threads)
+    if self.view.closed or head ~= self.mr.head then
+      return
+    elseif err then
+      return warn("Cannot show the comments: " .. err)
+    end
+    self.threads = threads
+    self:show_threads()
+  end)
+end
+
+function Review:show_threads()
+  self.view:set_threads(drafts.merge(self.threads, drafts.all(self.id), self.view.files))
+end
+
+---Writes a comment, changes one that is not sent, or answers one.
+function Review:comment()
+  local about = self.view:commented()
+  if not about then
+    return warn("Go to a line of code or a comment first")
+  elseif about.note and about.note.private and not about.note.draft then
+    return warn("This draft is on GitLab already, change it there")
+  end
+  local draft, title = about.note and about.note.draft, nil
+  if draft then
+    title = "Change your comment"
+  elseif about.thread then
+    if about.thread.notes[1].private then
+      return warn("Your first comment here is not sent yet: press c on it to change it")
+    end
+    draft, title = { reply_to = about.thread.id }, "Reply to " .. about.thread.notes[1].author
+  else
+    draft = drafts.new(about, self.mr)
+    local lines = about.from == about.line and "" .. about.line or about.from .. "-" .. about.line
+    title = ("Comment on %s:%s"):format(vim.fs.basename(about.file.path), lines)
+  end
+  require("review.input").open({
+    title = title,
+    text = draft.body,
+    save = function(text)
+      drafts.save(self.id, vim.tbl_extend("force", draft, {
+        id = draft.id or ("draft-%d-%d"):format(os.time(), vim.uv.hrtime()), body = text, at = draft.at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
+      }))
+      if not self.view.closed then
+        self:show_threads()
+      end
+    end,
+  })
+end
+
+function Review:delete_comment()
+  local row = self.view:row()
+  local draft = row and row.note and row.note.draft
+  if not draft then
+    return warn("Go to a comment of yours that is not sent")
+  end
+  drafts.delete(self.id, draft)
+  self:show_threads()
+end
+
+function Review:copy_comments()
+  if #drafts.all(self.id) == 0 then
+    return warn("You have no comments that are not sent. Write one with c")
+  end
+  vim.fn.setreg("+", drafts.text(self.view.threads, self.view.title))
+  vim.notify(("Copied %d of your comments"):format(#drafts.all(self.id)))
+end
+
+---Sends one after the other. What is sent is deleted here at once, so nothing is sent twice.
+---@param private boolean
+function Review:send_comments(private)
+  if self.sending then
+    return warn("Still sending")
+  end
+  self.sending = true
+  local list, mr, files, sent = drafts.all(self.id), self.mr, self.view.files, 0
+  local function next_one()
+    local draft = list[sent + 1]
+    local function done(err)
+      self.sending = false
+      if err then
+        vim.notify(("Sent %d of %d comments, then: %s"):format(sent, #list, err), vim.log.levels.ERROR)
+      else
+        vim.notify(("Sent %d %s"):format(sent, private and "drafts, only you see them. Submit them on GitLab" or "comments"))
+      end
+      if not self.view.closed then
+        self:show_threads()
+        self:fetch_threads()
+      end
+    end
+    if not draft then
+      return done()
+    end
+    gitlab.send(self.repo, self.iid, {
+      body = draft.body, reply_to = draft.reply_to, position = draft.path and drafts.position(draft, files, mr) or nil,
+    }, private, function(err)
+      if err then
+        return done(err)
+      end
+      drafts.delete(self.id, draft)
+      sent = sent + 1
+      next_one()
+    end)
+  end
+  next_one()
+end
+
+function Review:finish()
+  local count = #drafts.all(self.id)
+  local choices = { { "Approve", function()
+    gitlab.approve(self.repo, self.iid, self.mr.head, function(err)
+      if err then
+        local why = err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err
+        return vim.notify("Not approved: " .. why, vim.log.levels.ERROR)
+      end
+      vim.notify("Approved !" .. self.iid)
+    end)
+  end } }
+  if count > 0 then
+    choices = {
+      -- The harmless one first: that is what a hasty Enter takes
+      { "Copy as text for an AI agent", function()
+        self:copy_comments()
+      end },
+      { "Send to GitLab as drafts, only you see them", function()
+        self:send_comments(true)
+      end },
+      { "Send to GitLab, everyone sees them", function()
+        self:send_comments(false)
+      end },
+      choices[1],
+      { "Delete them", function()
+        if vim.fn.confirm(("Delete your %d unsent comments?"):format(count), "&Yes\n&No", 2) == 1 then
+          for _, draft in ipairs(drafts.all(self.id)) do
+            drafts.delete(self.id, draft)
+          end
+          self:show_threads()
+        end
+      end },
+    }
+  end
+  vim.ui.select(choices, {
+    prompt = count == 0 and "No unsent comments" or ("Your %d unsent comments"):format(count),
+    format_item = function(choice)
+      return choice[1]
+    end,
+  }, function(choice)
+    if choice then
+      choice[2]()
+    end
+  end)
+end
+
 ---Asks GitLab for the current commits. The diff is already on screen if they were known from last time.
 function Review:fetch()
   gitlab.mr(self.repo, self.iid, function(err, mr)
@@ -118,9 +275,11 @@ function Review:fetch()
     if not before or before.head ~= mr.head or before.base ~= mr.base or #self.view.files == 0 then
       self:load()
     else
+      before.start = mr.start
       self.mr = before -- the same, and a running load() compares it
     end
     self:prepare_folder()
+    self:fetch_threads()
   end)
 end
 
@@ -247,12 +406,26 @@ keys = {
   { { "n", "x" }, "{", view_key("jump", "file", -1), "previous file" },
   { { "n", "x" }, ")", view_key("jump", "change", 1), "next change" },
   { { "n", "x" }, "(", view_key("jump", "change", -1), "previous change" },
+  { { "n", "x" }, "]n", view_key("jump", "comment", 1), "next comment" },
+  { { "n", "x" }, "[n", view_key("jump", "comment", -1), "previous comment" },
   { { "n", "x" }, "]c", view_key("jump", "change", 1), "next change" },
   { { "n", "x" }, "[c", view_key("jump", "change", -1), "previous change" },
-  { "n", "<CR>", view_key("toggle"), "whole file / only changes; on hidden lines: show them" },
+  { "n", "<CR>", view_key("toggle"), "whole file / only changes; opens hidden lines, comments" },
   { "n", "r", function(view)
     view.review:toggle_reviewed()
   end, "file is reviewed / not reviewed" },
+  { { "n", "x" }, "c", function(view)
+    view.review:comment()
+  end, "write a comment; on a comment: answer it, or change yours" },
+  { "n", "d", function(view)
+    view.review:delete_comment()
+  end, "delete your comment, if it is not sent" },
+  { "n", "Y", function(view)
+    view.review:copy_comments()
+  end, "copy your comments as text, for an AI agent" },
+  { "n", "S", function(view)
+    view.review:finish()
+  end, "send or delete your comments, approve" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },
@@ -301,7 +474,7 @@ local function open(repo, iid)
   end
   local mr = gitlab.cached(repo, iid)
   local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys)
-  review = setmetatable({ id = id, repo = repo, iid = iid, mr = mr, view = view }, Review)
+  review = setmetatable({ id = id, threads = {}, repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
   view.on_close = remember
   remember()

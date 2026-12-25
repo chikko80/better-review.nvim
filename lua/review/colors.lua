@@ -39,6 +39,8 @@ function M.setup()
     ReviewDelete = { bg = delete },
     ReviewDeleteCursor = { bg = mix(text, delete, 0.12) },
     ReviewDeleteWord = { bg = mix(red, base, 0.40) },
+    ReviewComment = { bg = mix(yellow, base, 0.10) },
+    ReviewCommentCursor = { bg = mix(text, mix(yellow, base, 0.10), 0.12) },
     ReviewGreen = { fg = green },
     ReviewRed = { fg = red },
     ReviewYellow = { fg = yellow },
