@@ -1,4 +1,7 @@
--- The review tab: file list, two code windows, colors, and moving around. Knows nothing of GitLab.
+-- The review: file list, two code windows, colors, and moving around. Knows nothing of GitLab.
+--
+-- The buffer with the new half can be shown in any window and moved to others, like a file. The file list
+-- and the old half follow it: they are opened next to that window, and closed when it shows something else.
 local colors = require("review.colors")
 local diff = require("review.diff")
 local rows = require("review.rows")
@@ -17,6 +20,13 @@ local by_buf = {} ---@type table<integer, table> buffer -> view
 
 local function side_of(view, buf)
   return buf == view.buf.old and "old" or "new"
+end
+
+---False while it is shown nowhere, and for a moment after some of its windows were closed or moved
+function View:complete()
+  return self.win.old ~= nil and vim.iter({ "files", "old", "new" }):all(function(name)
+    return api.nvim_win_is_valid(self.win[name])
+  end)
 end
 
 -- Drawing ------------------------------------------------------------------
@@ -123,7 +133,7 @@ api.nvim_set_decoration_provider(ns, {
   -- Not on WinScrolled: that comes too late while scrolling is animated
   on_start = function()
     for buf, view in pairs(by_buf) do
-      if buf == view.buf.divider and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old) then
+      if buf == view.buf.divider and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old or -1) then
         local old = api.nvim_win_call(view.win.old, vim.fn.winsaveview)
         local shown = { old.topline, old.leftcol, view.rows }
         if not view.shown or shown[1] ~= view.shown[1] or shown[2] ~= view.shown[2] or shown[3] ~= view.shown[3] then
@@ -134,7 +144,8 @@ api.nvim_set_decoration_provider(ns, {
     end
   end,
   on_win = function(_, _, buf)
-    return by_buf[buf] ~= nil and buf ~= by_buf[buf].buf.files
+    local view = by_buf[buf]
+    return view ~= nil and view:complete() and buf ~= view.buf.files
   end,
   on_range = function(_, win, buf, first, _, last, last_col)
     local view = by_buf[buf]
@@ -152,6 +163,9 @@ api.nvim_set_decoration_provider(ns, {
 function M.numbers()
   local buf = api.nvim_win_get_buf(vim.g.statusline_winid)
   local view = by_buf[buf]
+  if view and not view:complete() then
+    return "" -- just moved here, the other windows come next
+  end
   local row = view and view.rows[vim.v.lnum]
   local side = view and side_of(view, buf)
   if row and row.kind == "header" then
@@ -167,17 +181,35 @@ function M.numbers()
   return ("%%#%s#%5s %s"):format(vim.v.relnum == 0 and "ReviewCursorNumber" or "ReviewNumber", number or "", bar)
 end
 
----'winbar': the frame's top line with the current file
+---winbuf.nvim's row of files, over the file list and the old half: as many as fit in the first, then the rest
+local function files_row(view, win)
+  local width, parts = api.nvim_win_get_width(view.win.files), { {}, {} }
+  local target = 1
+  for _, tab in ipairs(package.loaded["winbuf.render"].tabs(view.win.new)) do
+    local text = tab:gsub("%%#.-#", ""):gsub("%%@.-@", ""):gsub("%%X", ""):gsub("%%%%", "%%")
+    width = width - vim.fn.strdisplaywidth(text)
+    if width < 0 and #parts[1] > 0 then
+      target = 2
+    end
+    table.insert(parts[target], tab)
+  end
+  return table.concat(parts[win == view.win.files and 1 or 2]) .. "%#WinBufFill#%<"
+end
+
+---'winbar': the frame's top line with the current file, and the row of files if winbuf.nvim is there
 function M.title()
   local win = vim.g.statusline_winid
   local view = by_buf[api.nvim_win_get_buf(win)]
-  if not view then
+  if not view or not view:complete() then
     return ""
   end
   local function escape(text)
     return (text:gsub("%%", "%%%%"))
   end
-  if win == view.win.files then
+  local tabs = package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs -- only our fork has it
+  if tabs and win ~= view.win.new then
+    return files_row(view, win)
+  elseif win == view.win.files then
     return ("%%#ReviewBorder#─ %%#ReviewMuted#Files · %d %%#ReviewBorder#"):format(#view.files)
   end
   local file = view.current
@@ -186,6 +218,9 @@ function M.title()
   end
   local path = "%#ReviewBorder#─ %#ReviewPath#%<" .. escape(file.path) .. " %#ReviewBorder#"
   local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%#ReviewBorder#─"):format(file.added, file.removed)
+  if tabs then
+    return path .. counts
+  end
   return win == view.win.old and path or "%#ReviewBorder#" .. counts
 end
 
@@ -231,10 +266,11 @@ end
 local function set_lines(buf, lines)
   vim.bo[buf].modifiable = true
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
+  vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
 end
 
 function View:render_files()
+  vim.b[self.buf.new].winbuf_name = self.title
   local buf, lines, marks = self.buf.files, {}, {}
   self.items = {}
   for _, info in ipairs(self.info) do
@@ -274,7 +310,7 @@ function View:show_current()
   for lnum, item in pairs(self.items) do
     if self.current and item.file == self.current then
       self.current_mark = api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { line_hl_group = "ReviewCurrent" })
-      if api.nvim_get_current_win() ~= self.win.files then
+      if self.win.files and api.nvim_get_current_win() ~= self.win.files then
         api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
       end
     end
@@ -284,6 +320,9 @@ end
 ---Neovim draws the line between the halves in every row, so it would cut the line above a file in two.
 ---This puts a window of one column on top of it.
 function View:place_divider()
+  if not self:on_screen() then
+    return
+  end
   local info = vim.fn.getwininfo(self.win.old)[1]
   local config = {
     relative = "editor", row = info.winrow - 1 + info.winbar, col = info.wincol - 1 + info.width,
@@ -303,9 +342,25 @@ end
 
 -- Rendering and moving ---------------------------------------------------------
 
+---Whether the review is in a window of the current tab page
+function View:on_screen()
+  return self:complete() and api.nvim_win_get_tabpage(self.win.new) == api.nvim_get_current_tabpage()
+end
+
+---Remembers the position, for when the review is shown again
+function View:save_position()
+  if self.win.old and api.nvim_win_is_valid(self.win.new) and api.nvim_win_get_buf(self.win.new) == self.buf.new then
+    self.saved = api.nvim_win_call(self.win.new, vim.fn.winsaveview)
+  end
+end
+
 ---Puts both halves on a row. `top` is the first visible row, but 'scrolloff' keeps its distance.
 function View:go(lnum, top, col)
   lnum = math.max(1, math.min(lnum, #self.rows))
+  if not self.win.old then
+    self.saved = { lnum = lnum, topline = top, col = col or 0, force = true }
+    return
+  end
   local before = vim.fn.getwininfo(self.win.new)[1]
   local current, other = self.win.new, self.win.old
   if api.nvim_get_current_win() == other then
@@ -327,6 +382,7 @@ function View:go(lnum, top, col)
   end
   self:track(lnum)
   self.went = { lnum = lnum, at = vim.uv.now() }
+  self:save_position()
 end
 
 ---Turns LazyVim's animated scrolling (snacks.nvim) on or off in the code.
@@ -359,7 +415,8 @@ function View:show(files, message)
 end
 
 function View:render()
-  local view = api.nvim_win_call(self.win.new, vim.fn.winsaveview)
+  self:save_position()
+  local view = self.saved or { lnum = 1, topline = 1, col = 0 }
   local before = self.rows[view.lnum]
   self.rows = rows.build(self.files, self.unfolded)
   if self.message then
@@ -550,15 +607,240 @@ function View:switch_window()
   end
 end
 
----Runs `show` in a new tab. Its jump list starts in the review, so Ctrl-o leads back (see BufEnter below).
+---Runs `show` in the review's window. The jump list has the review in it, so Ctrl-o leads back.
 function View:open_code(show)
-  self.leaving = true
-  vim.cmd("tab split")
+  api.nvim_set_current_win(self.win.new)
   local ok, err = pcall(show)
-  self.leaving = false
   if not ok then
     vim.notify(tostring(err), vim.log.levels.ERROR)
   end
+end
+
+---Windows that show a buffer, in all tab pages
+local function windows_with(buf)
+  return vim.tbl_filter(function(win)
+    return api.nvim_win_get_config(win).relative == ""
+  end, vim.fn.win_findbuf(buf))
+end
+
+---A file to show in a window instead of the review: the one that was there before, or any
+local function other_file(win)
+  local bufs = api.nvim_list_bufs()
+  if win and api.nvim_win_is_valid(win) then
+    table.insert(bufs, 1, api.nvim_win_call(win, function()
+      return vim.fn.bufnr("#")
+    end))
+  end
+  for _, buf in ipairs(bufs) do
+    if api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted and vim.bo[buf].buftype == "" then
+      return buf
+    end
+  end
+  return api.nvim_create_buf(true, false)
+end
+
+---Opening and closing windows changes the size of the others: this puts it back
+function View:keep_sizes(change)
+  local sizes = {}
+  for _, win in ipairs(api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(self.win.new))) do
+    if api.nvim_win_get_config(win).relative == "" and not vim.tbl_contains(vim.tbl_values(self.win), win) then
+      sizes[win] = { api.nvim_win_get_width(win), api.nvim_win_get_height(win) }
+    end
+  end
+  change()
+  for _ = 1, 2 do -- the first round can move a window that was already right
+    for win, size in pairs(sizes) do
+      if api.nvim_win_is_valid(win) then
+        api.nvim_win_set_width(win, size[1])
+        api.nvim_win_set_height(win, size[2])
+      end
+    end
+  end
+end
+
+---Opens the file list and the old half next to a window, which shows the new half.
+function View:attach(win)
+  self.win = { new = win }
+  local width = api.nvim_win_get_width(win)
+  local files_width = math.min(FILES_WIDTH, math.floor(width / 4)) -- a small split needs its room for code
+  self:keep_sizes(function()
+    options(win, self.buf.new, code_options)
+    self.win.files = api.nvim_open_win(self.buf.files, false, { split = "left", win = win, width = files_width })
+    options(self.win.files, self.buf.files, { winfixwidth = true })
+    self.win.old = api.nvim_open_win(self.buf.old, false, { split = "left", win = win })
+    options(self.win.old, self.buf.old, code_options)
+  end)
+  api.nvim_win_set_width(self.win.files, files_width)
+  api.nvim_win_set_width(self.win.old, math.floor((width - files_width - 2) / 2))
+  for _, name in ipairs({ "files", "old" }) do
+    vim.b[self.buf[name]].winbuf_host = win
+  end
+  self:place_divider()
+  local shown, saved = api.nvim_win_call(win, vim.fn.winsaveview), self.saved
+  if saved and (saved.force or saved.lnum == shown.lnum) then
+    shown = saved
+  end
+  self:go(shown.lnum, shown.topline, shown.col)
+  self:show_current()
+end
+
+---Closes the windows next to the review's window. That one stays.
+function View:detach()
+  local win = self.win
+  if not win.old then
+    return
+  end
+  local function close()
+    for _, name in ipairs({ "divider", "old", "files" }) do
+      if win[name] and api.nvim_win_is_valid(win[name]) and not pcall(api.nvim_win_close, win[name], true) then
+        api.nvim_win_set_buf(win[name], other_file()) -- the last window of nvim
+      end
+    end
+  end
+  if api.nvim_win_is_valid(win.new) then
+    local current = api.nvim_get_current_win()
+    if current == win.old or current == win.files then
+      api.nvim_set_current_win(win.new)
+    end
+    self:keep_sizes(close)
+  else
+    close()
+  end
+  self.win = {}
+end
+
+---First half of an update: leaves a window that shows something else now.
+function View:leave()
+  if not api.nvim_buf_is_loaded(self.buf.new) then
+    return self:close()
+  elseif not self.win.old then
+    return
+  end
+  local host = self.win.new
+  local host_open = api.nvim_win_is_valid(host)
+  for _, name in ipairs({ "files", "old" }) do
+    local win = self.win[name]
+    if not api.nvim_win_is_valid(win) then
+      return self:close()
+    end
+    local buf = api.nvim_win_get_buf(win)
+    if buf ~= self.buf[name] then
+      if by_buf[buf] ~= self and host_open then -- a file was opened in here: it gets the whole place
+        local shown = api.nvim_win_call(win, vim.fn.winsaveview)
+        api.nvim_win_set_buf(host, buf)
+        api.nvim_win_call(host, function()
+          vim.fn.winrestview(shown)
+        end)
+        return self:detach()
+      end
+      api.nvim_win_set_buf(win, self.buf[name])
+    end
+    vim.bo[self.buf[name]].buflisted = false -- Ctrl-o turns it on
+  end
+  if host_open and api.nvim_win_get_buf(host) == self.buf.new then
+    return
+  end
+  local moved_to = windows_with(self.buf.new)[1]
+  if not moved_to and not host_open then
+    return self:close()
+  end
+  local newest = self.win.old
+  self:detach()
+  if moved_to then
+    self.saved = self.saved and vim.tbl_extend("force", self.saved, { force = true })
+    if moved_to > newest and vim.o.equalalways then -- a split made for it, while there were more windows
+      vim.cmd("wincmd =")
+    end
+  end
+end
+
+---Second half: goes where its buffer is.
+function View:arrive()
+  if self.closed then
+    return
+  elseif not self.win.old then
+    local win = windows_with(self.buf.new)[1]
+    return win and self:attach(win)
+  end
+  -- A split of one of our windows shows the same again. Put it next to the whole review, with a file in it.
+  for _, name in ipairs({ "new", "old", "files" }) do
+    for _, win in ipairs(windows_with(self.buf[name])) do
+      if win ~= self.win[name] then
+        local same_row = api.nvim_win_get_position(win)[1] == api.nvim_win_get_position(self.win[name])[1]
+        local host = self.win.new
+        self:save_position()
+        self.saved.force = true
+        api.nvim_win_close(win, true)
+        self:detach()
+        local split = api.nvim_open_win(other_file(host), true, { split = same_row and "right" or "below", win = host })
+        if package.loaded["winbuf.tracker"] then
+          package.loaded["winbuf.tracker"].remove_buf_from_win(split, self.buf.new) -- it saw the review for a moment
+        end
+        return self:attach(host)
+      end
+    end
+  end
+  self:place_divider()
+end
+
+local function update()
+  local views = {}
+  for buf, view in pairs(by_buf) do
+    if buf == view.buf.new then
+      views[#views + 1] = view
+    end
+  end
+  for _, step in ipairs({ "leave", "arrive" }) do -- one review may take the place of another
+    for _, view in ipairs(views) do
+      view[step](view)
+    end
+  end
+end
+
+local pending = false
+local function update_soon()
+  if not pending then
+    pending = true
+    vim.schedule(function()
+      pending = false
+      update()
+    end)
+  end
+end
+
+---A window for the review: this one, unless it is a sidebar or the like
+local function find_window()
+  local wins = api.nvim_tabpage_list_wins(0)
+  table.insert(wins, 1, api.nvim_get_current_win())
+  for _, win in ipairs(wins) do
+    local buf = api.nvim_win_get_buf(win)
+    local view = by_buf[buf]
+    if api.nvim_win_get_config(win).relative == "" and not vim.wo[win].winfixbuf then
+      if view and view.win.old then
+        return view.win.new
+      elseif vim.bo[buf].buftype == "" or vim.bo[buf].filetype:find("dashboard", 1, true) then
+        return win
+      end
+    end
+  end
+  return api.nvim_open_win(api.nvim_create_buf(true, false), true, { split = "right", win = -1 })
+end
+
+---Shows the review and puts the cursor in it.
+function View:focus()
+  update()
+  if not self.win.old then
+    local host
+    for _, win in ipairs(api.nvim_list_wins()) do
+      if vim.tbl_contains(vim.w[win].winbuf_bufs or {}, self.buf.new) then
+        host = win -- the split that has it in its row of files
+      end
+    end
+    host = host or find_window()
+    api.nvim_win_set_buf(host, self.buf.new)
+    update()
+  end
+  api.nvim_set_current_win(self.win.new)
 end
 
 function View:close()
@@ -570,11 +852,13 @@ function View:close()
     self.on_close()
   end
   api.nvim_del_augroup_by_id(self.group)
-  if api.nvim_tabpage_is_valid(self.tab) then
-    if #api.nvim_list_tabpages() == 1 then
-      vim.cmd("tabnew")
+  self:detach()
+  for _, win in ipairs(api.nvim_buf_is_loaded(self.buf.new) and windows_with(self.buf.new) or {}) do
+    if package.loaded["winbuf.actions"] then
+      package.loaded["winbuf.actions"].close_buf(self.buf.new, true, win)
+    else
+      api.nvim_win_set_buf(win, other_file(win))
     end
-    vim.cmd("tabclose! " .. api.nvim_tabpage_get_number(self.tab))
   end
   for _, buf in pairs(self.buf) do
     by_buf[buf] = nil
@@ -582,7 +866,7 @@ function View:close()
   end
 end
 
----Opens the tab with nothing in it yet.
+---Opens a review with nothing in it yet, in the current window.
 ---@param title string
 ---@param keys { [1]: string|string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
 function M.open(title, keys)
@@ -590,13 +874,10 @@ function M.open(title, keys)
   local self = setmetatable({
     title = title, files = {}, rows = {}, items = {}, info = {}, unfolded = {}, closed_dirs = {}, win = {}, buf = {},
   }, View)
-  vim.cmd("tabnew")
-  self.tab = api.nvim_get_current_tabpage()
-  self.win.new = api.nvim_get_current_win()
-  local empty = api.nvim_get_current_buf()
   for _, name in ipairs({ "files", "old", "new" }) do
-    local buf = api.nvim_create_buf(false, true)
+    local buf = api.nvim_create_buf(name == "new", true)
     self.buf[name], by_buf[buf] = buf, self
+    vim.bo[buf].buftype, vim.bo[buf].swapfile = "nofile", false
     vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
     vim.bo[buf].filetype = name == "files" and "review-files" or "review"
     vim.bo[buf].modifiable = false
@@ -620,18 +901,12 @@ function M.open(title, keys)
       self:click()
     end, { buffer = self.buf.files })
   end
-  options(self.win.new, self.buf.new, code_options)
-  api.nvim_buf_delete(empty, { force = true })
-  self.win.files = api.nvim_open_win(self.buf.files, false, { split = "left", win = self.win.new, width = FILES_WIDTH })
-  options(self.win.files, self.buf.files, { winfixwidth = true })
-  self.win.old = api.nvim_open_win(self.buf.old, false, { split = "left", win = self.win.new })
-  options(self.win.old, self.buf.old, code_options)
+  vim.b[self.buf.new].winbuf_include, vim.b[self.buf.new].winbuf_name = true, title
   self.buf.divider = api.nvim_create_buf(false, true)
   by_buf[self.buf.divider] = self
   vim.bo[self.buf.divider].bufhidden = "hide"
-  self:place_divider()
 
-  self.group = api.nvim_create_augroup("review." .. self.tab, {})
+  self.group = api.nvim_create_augroup("review." .. self.buf.new, {})
   local function on(events, opts, fn)
     opts.group, opts.callback = self.group, fn
     api.nvim_create_autocmd(events, opts)
@@ -639,50 +914,27 @@ function M.open(title, keys)
   for _, name in ipairs({ "old", "new" }) do
     on("CursorMoved", { buffer = self.buf[name] }, function()
       -- 'cursorbind' has not moved the other window yet
-      local lnum = api.nvim_win_get_cursor(0)[1]
-      local file = self.rows[lnum] and self.rows[lnum].file
-      if api.nvim_get_current_tabpage() == self.tab and file ~= self.current then
-        self.current = file
-        self:show_current()
-        api.nvim__redraw({ winbar = true })
-      end
-    end)
-    -- Ctrl-o out of a followed definition ends here, in the other tab: go back to the review itself
-    on("BufEnter", { buffer = self.buf[name] }, function()
-      vim.bo[self.buf[name]].buflisted = false -- Ctrl-o turns it on
-      local tab, win = api.nvim_get_current_tabpage(), api.nvim_get_current_win()
-      if tab ~= self.tab and not self.leaving then
-        vim.schedule(function()
-          if not self.closed and api.nvim_win_is_valid(win) and by_buf[api.nvim_win_get_buf(win)] == self then
-            api.nvim_set_current_tabpage(self.tab)
-            api.nvim_win_close(win, true)
-          end
-        end)
+      if self:on_screen() and api.nvim_get_current_win() == self.win[name] then
+        self:track(api.nvim_win_get_cursor(0)[1])
       end
     end)
   end
+  on({ "BufLeave", "BufWinLeave" }, { buffer = self.buf.new }, function()
+    if api.nvim_get_current_win() == self.win.new then
+      self:save_position()
+    end
+  end)
   on("WinScrolled", {}, function()
-    if not self.closed and api.nvim_get_current_tabpage() == self.tab then
+    if self:on_screen() then
       self:follow_sideways(vim.v.event)
       if self.no_animation and vim.g.review_adaptive_scrolling ~= false then
         self:animate(true)
       end
     end
   end)
-  on({ "WinResized", "TabEnter" }, {}, function()
-    if not self.closed and api.nvim_get_current_tabpage() == self.tab then
-      self:place_divider()
-    end
-  end)
-  on("WinClosed", {}, function(event)
-    local win = tonumber(event.match)
-    if win == self.win.new or win == self.win.old or win == self.win.files then
-      vim.schedule(function()
-        self:close()
-      end)
-    end
-  end)
+  on({ "BufWinEnter", "BufEnter", "WinNew", "WinClosed", "WinResized", "TabEnter", "BufDelete", "BufWipeout" }, {}, update_soon)
   on("ColorScheme", {}, colors.setup)
+  self:focus()
   return self
 end
 

@@ -66,7 +66,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `}` `{` | next, previous file |
 | `)` `(` or `]c` `[c` | next, previous change |
 | `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder (a mouse click does the same) |
-| `gd` | go to definition, in a new tab; `Ctrl-o` comes back |
+| `gd` | go to definition, in the same window; `Ctrl-o` comes back |
 | `Tab` | file list, old half, new half |
 | `q` | close |
 | `?` | help |
@@ -81,6 +81,10 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. |
 
 Colors can be set too, see [Colors](#colors).
+
+The review behaves like a file: it opens in the current window, `:buffer` or `Ctrl-o` leave it and come back to the same place, and a split puts a file next to it. The file list and the old half follow the window with the new half.
+
+With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is also in the row of files of its split, and its keys to switch, move and close files work on the review.
 
 `:restart` brings a review back if `'sessionoptions'` contains `globals` (LazyVim sets that), but at its first line and folded again.
 

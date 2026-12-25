@@ -508,6 +508,93 @@ test("the line above a file has no gap, also with a long path and after scrollin
   -- The path goes on in the new half
   eq(screen(top + 3), rule(long))
   view:close()
+  open("5") -- it was behind this one
+end)
+
+---Windows of the current tab page from left to right, by what they show
+local function layout()
+  local wins = vim.tbl_filter(function(win)
+    return vim.api.nvim_win_get_config(win).relative == ""
+  end, vim.api.nvim_tabpage_list_wins(0))
+  table.sort(wins, function(a, b)
+    local pa, pb = vim.api.nvim_win_get_position(a), vim.api.nvim_win_get_position(b)
+    return pa[1] == pb[1] and pa[2] < pb[2] or pa[1] < pb[1]
+  end)
+  return table.concat(vim.tbl_map(function(win)
+    local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+    return name:match("^review://(%a+)") or vim.fs.basename(name)
+  end, wins), " ")
+end
+local function becomes(want)
+  vim.wait(1000, function()
+    return layout() == want
+  end, 5)
+  vim.wait(30) -- and stays like that
+  eq(layout(), want)
+end
+
+test("the review is shown, left and moved like a file", function()
+  vim.cmd("edit " .. temp .. "/code.txt")
+  becomes("code.txt")
+  open("5")
+  becomes("files old new")
+  keys("gg/line ten<CR>")
+  local review, position = vim.api.nvim_get_current_buf(), vim.fn.winsaveview()
+  local function same_place()
+    local now = vim.fn.winsaveview()
+    eq({ now.lnum, now.topline }, { position.lnum, position.topline })
+  end
+
+  vim.cmd("buffer code.txt")
+  becomes("code.txt")
+  eq({ vim.wo.scrollbind, vim.wo.winbar }, { false, "" })
+  open("5") -- comes back to it
+  becomes("files old new")
+  same_place()
+
+  -- A file opened from the file list gets the whole place
+  keys("<Tab>")
+  vim.cmd("buffer code.txt")
+  becomes("code.txt")
+  vim.cmd("buffer " .. review)
+  becomes("files old new")
+
+  -- A split of any part is a split of the review
+  for _, to_part in ipairs({ "", "<Tab>", "<Tab><Tab>" }) do
+    keys(to_part)
+    vim.cmd("rightbelow vsplit")
+    becomes("files old new code.txt")
+    eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "code.txt")
+    vim.cmd("close")
+    becomes("files old new")
+    vim.cmd("rightbelow split")
+    becomes("files old new code.txt")
+    eq(vim.api.nvim_win_get_width(0), vim.o.columns)
+    vim.cmd("close")
+    becomes("files old new")
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(review))
+  end
+  keys("gg/line ten<CR>") -- nvim scrolls when a split makes a window less high
+  position = vim.fn.winsaveview()
+
+  -- Into another window; the widths of the others stay
+  vim.cmd("rightbelow vsplit")
+  becomes("files old new code.txt")
+  local right = vim.api.nvim_get_current_win()
+  vim.cmd("vertical resize 100")
+  local left = vim.fn.bufwinid(review)
+  vim.api.nvim_win_set_buf(right, review)
+  vim.api.nvim_win_set_buf(left, vim.fn.bufnr("code.txt"))
+  becomes("code.txt files old new")
+  eq(vim.api.nvim_win_get_width(left), vim.o.columns - 101)
+  vim.api.nvim_set_current_win(right)
+  same_place()
+  vim.cmd("buffer code.txt")
+  becomes("code.txt code.txt")
+  eq(vim.api.nvim_win_get_width(left), vim.o.columns - 101)
+  vim.cmd("buffer " .. review .. " | wincmd h | close")
+  becomes("files old new")
+  vim.api.nvim_set_current_win(right)
 end)
 
 test("Enter shows the whole file, and only its changes again", function()
@@ -563,7 +650,7 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   -- Someone edited the folder: the line moved down by one
   write(worktree .. "/src/cart.lua", "-- note\n" .. table.concat(by_path["src/cart.lua"].new_lines, "\n") .. "\n")
   keys("gg/added after 50<CR>3l")
-  local spot, tab = vim.api.nvim_win_get_cursor(0), vim.api.nvim_get_current_tabpage()
+  local spot, win = vim.api.nvim_win_get_cursor(0), vim.api.nvim_get_current_win()
   keys("gd")
   wait("definition", function()
     return vim.api.nvim_buf_get_name(0):find("src/added.lua", 1, true) ~= nil
@@ -573,10 +660,12 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   eq(vim.api.nvim_win_get_cursor(0), { 2, 0 })
   eq(vim.wo.scrollbind, false)
   eq(vim.wo.winbar, "")
+  becomes("added.lua")
   keys("<C-o>")
   wait("back in the review", function()
-    return vim.api.nvim_get_current_tabpage() == tab and #vim.api.nvim_list_tabpages() == 2
+    return #vim.api.nvim_tabpage_list_wins(0) == 4 -- one is the line between the halves
   end)
+  eq(vim.api.nvim_get_current_win(), win)
   eq(vim.api.nvim_win_get_cursor(0), spot)
   eq(line(), "added after 50")
 

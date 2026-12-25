@@ -216,7 +216,7 @@ local function open(repo, iid)
   local id = ("%s/%s!%d"):format(repo.host, repo.path, iid)
   local review = reviews[id]
   if review and not review.view.closed then
-    vim.api.nvim_set_current_tabpage(review.view.tab)
+    review.view:focus()
     return review:fetch()
   end
   local mr = gitlab.cached(repo, iid)
