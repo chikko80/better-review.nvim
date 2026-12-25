@@ -7,7 +7,7 @@ Source: the docs of tuicr 0.31.0 (https://github.com/agavra/tuicr), written down
 It should answer one question: does reading a merge request in nvim feel good?
 
 - 1: Open a merge request by number or link
-- 2: Pick from the list of open merge requests (only those waiting for my review: later)
+- 2: Pick from the list of open merge requests
 - 7: All files in one long scroll
 - 8: Side by side
 - 9: Code colors, with changed words marked stronger
@@ -36,15 +36,16 @@ It should answer one question: does reading a merge request in nvim feel good?
    - 4: Pick which commits to see
    - 11: Fold files; generated files start folded
    - 8, second half: Switch to one column
+3. After that, order not decided
+   - 3: Review local changes or any commits, without a merge request
+   - 5: Preselect only commits that are new since my last review
+   - 6: Continue a saved review
+   - 12: Show only one file at a time
+   - 13: Description on top
+   - 14: Ignore whitespace changes (tuicr: local changes only)
 
 ## Not planned
 
-- 3: Review local changes or any commits, without a merge request
-- 5: Preselect only commits that are new since my last review
-- 6: Continue a saved review
-- 12: Show only one file at a time
-- 13: Description on top
-- 14: Ignore whitespace changes (tuicr: local changes only)
 - 15: Line wrap, relative line numbers, minimal look
 - 19: Popup to jump to a file
 - 20: Show or hide files by pattern
