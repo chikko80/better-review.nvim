@@ -693,8 +693,13 @@ box_keys = {
     local review = view.review
     review:pick(commits.toggle(review.picked, vim.fn.line("."), #review.commits))
   end, "add or remove a commit; always a row without gaps" },
+  { "x", "<Space>", function(view)
+    local from, to = vim.fn.line("v"), vim.fn.line(".")
+    vim.cmd("normal! \27") -- ends the selection
+    view.review:pick(commits.only(from, to, #view.review.commits))
+  end, "only the selected commits" },
   { "n", "<CR>", function(view)
-    view.review:pick(commits.only(vim.fn.line("."), #view.review.commits))
+    view.review:pick(commits.only(vim.fn.line("."), vim.fn.line("."), #view.review.commits))
   end, "only this commit" },
   { "n", "a", function(view)
     view.review:pick(nil)

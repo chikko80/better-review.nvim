@@ -9,9 +9,9 @@ local function normal(first, last, count)
   end
 end
 
----Enter on a commit
-function M.only(i, count)
-  return normal(i, i, count)
+---Enter on a commit, or Space on selected ones (from either end)
+function M.only(from, to, count)
+  return normal(math.min(from, to), math.max(from, to), count)
 end
 
 ---Space on a commit
