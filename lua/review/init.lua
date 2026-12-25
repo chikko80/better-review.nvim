@@ -47,6 +47,12 @@ function Review:show_info()
   self.view:render_files()
 end
 
+---Takes effect with the next render()
+function Review:set_description(mr)
+  local uploads = ("](https://%s/%s/uploads/"):format(self.repo.host, self.repo.path):gsub("%%", "%%%%")
+  self.view.description = mr.description and mr.description:gsub("%]%(/uploads/", uploads)
+end
+
 function Review:set_folder(folder)
   self.folder = folder
   self:show_info()
@@ -510,6 +516,7 @@ function Review:fetch()
     local before = self.mr
     self.mr = mr
     self.view.title = ("!%d %s"):format(self.iid, mr.title)
+    self:set_description(mr)
     if not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0 then
       self:load()
     else
@@ -716,7 +723,7 @@ keys = {
   { { "n", "x" }, "[n", view_key("jump", "comment", -1), "previous comment" },
   { { "n", "x" }, "]c", view_key("jump", "change", 1), "next change" },
   { { "n", "x" }, "[c", view_key("jump", "change", -1), "previous change" },
-  { "n", "<CR>", view_key("toggle"), "whole file / only changes; opens hidden lines, comments" },
+  { "n", "<CR>", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description" },
   { "n", "r", function(view)
     view.review:toggle_reviewed()
   end, "file is reviewed / not reviewed" },
@@ -814,6 +821,7 @@ local function open(repo, iid)
   review:set_folder({ text = "waiting for GitLab" })
   review:fetch()
   if mr then
+    review:set_description(mr)
     review:load()
   end
 end

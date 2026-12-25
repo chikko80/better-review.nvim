@@ -8,6 +8,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 
 - Pick from the open merge requests, or open one by number or link
 - All files in one long scroll, side by side (both halves always move together) or in one column
+- The description of the merge request on top: headings, lists, code and links are readable, a long one starts short
 - Syntax colors from treesitter, changed words stand out
 - One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
 - File list with folders; click a file to go to it
@@ -75,7 +76,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `]g` `[g` | only the next (newer), previous commit; after the last one all are shown again |
 | `gc` | go to the box with the commits (`Tab` gets there too) |
 | `zc` | show or hide that box; remembered |
-| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
+| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
 | `]n` `[n` | next, previous comment, also in a closed file: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
@@ -84,7 +85,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `Y` | copy your unsent comments as text, for an AI agent |
 | `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |
-| `zf` | close the file to one line, or open it; also in the file list |
+| `zf` | close the file to one line, or open it; also in the file list and on the description |
 | `zg` | unfolded code: grey, or normal syntax colors; remembered |
 | `zs` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
@@ -131,6 +132,7 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 - With only some commits shown, comments on lines that are not in them are left out, the file list says how many. A comment written there is sent for these commits, and GitLab moves it to its place in the whole merge request. If a later commit changed that line, it is shown at the top of the file, "on an older version".
 - A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
 - What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
+- The description is shown in the right half, tables in it as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
 - Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.

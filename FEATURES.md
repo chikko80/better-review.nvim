@@ -22,6 +22,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 
 - 4: Pick which commits to see, always some in a row
 - 11: Fold files; generated files start folded
+- 13: Description on top
 - 22: Mark a file as reviewed
 - 24: Marks are saved, and stay on unchanged files after new commits
 - 26: Comment on a line or several lines
@@ -39,7 +40,6 @@ It should answer one question: does reading a merge request in nvim feel good?
    - 5: Preselect only commits that are new since my last review
    - 6: Continue a saved review
    - 12: Show only one file at a time
-   - 13: Description on top
    - 14: Ignore whitespace changes (tuicr: local changes only)
 
 ## Not planned

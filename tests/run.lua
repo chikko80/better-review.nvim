@@ -762,6 +762,92 @@ test("zf closes files, and nothing in them is lost", function()
   open("5") -- it was behind this one
 end)
 
+test("the description: a little markdown, wrapped", function()
+  local description = require("review.description")
+  local function brief(text, width, open)
+    return vim.tbl_map(function(row)
+      return row.text:sub(2)
+    end, vim.list_slice(description.rows(text, width or 80, open), 2))
+  end
+  eq({ description.rows(nil, 80), description.rows(" \r\n<!-- fill\nthis in -->\n", 80) }, { {}, {} })
+  eq(brief("# Why\nIt was slow,\nnow it is not.\n\n\n- one\n  more\n  * [x] done\n  * [ ] open\n2. two\n> said\n---\n| a | b |\n```lua\nlocal  x = 1\n```"), {
+    "Why", "It was slow, now it is not.", "", "• one more", "  ☑ done", "  ☐ open", "2. two", "▏ said", ("─"):rep(20), "| a | b |", "  local  x = 1",
+  })
+  eq(brief("- aaaa bbbb cccc", 12), { "• aaaa bbbb", "  cccc" })
+
+  local function marked(text, width)
+    local out = {}
+    for _, row in ipairs(vim.list_slice(description.rows(text, width or 80), 2)) do
+      for _, mark in ipairs(row.marks) do
+        table.insert(out, { row.text:sub(mark.from + 1, mark.to), mark.group:sub(7), mark.url })
+      end
+    end
+    return out
+  end
+  eq(marked("a **b `c*d` e** [f `g`](http://x) ![h](/i.png) see http://y/z."), {
+    { "c*d", "Code" }, { "b c*d e", "Header" }, { "g", "Code" }, { "f g", "Link", "http://x" },
+    { "picture: h", "Link", "/i.png" }, { "http://y/z", "Link", "http://y/z" },
+  })
+  eq(marked("aaaa **bbbb cccccccccccc** d", 10), { { "bbbb", "Header" }, { "cccccccccc", "Header" }, { "cc", "Header" } }) -- over several rows
+  eq(marked("2 * 3 ** 4, `open [x] _y_"), {})
+
+  local long = table.concat(vim.split(("x"):rep(20), ""), "\n\n")
+  eq({ #description.rows(long, 80), description.rows(long, 80)[13].text }, { 13, " ⋯ 28 more lines" })
+  eq(description.rows(long, 80, true)[41].text, " ▲ show less")
+end)
+
+test("the description is above everything, and nothing jumps when it comes", function()
+  keys("q")
+  open("5")
+  vim.fn.search("line ten")
+  local before = vim.fn.winline()
+  local text = "About **carts**, see [the plan](/uploads/plan.md)\n\n" .. ("- point\n"):rep(20)
+  local json = vim.json.decode(mr_json(head))
+  json.description = text
+  write(temp .. "/mr.json", vim.json.encode(json))
+  vim.cmd("Review 5")
+  wait("description", function()
+    return vim.fn.search("About carts, see the plan", "nw") > 0
+  end)
+  eq({ line(), vim.fn.winline() }, { "line ten", before })
+
+  keys("gg")
+  eq(line(), " Description")
+  local link = vim.iter(vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, { details = true })):find(function(mark)
+    return mark[4].url
+  end)
+  eq(link[4].url, "https://gitlab.example.com/acme/web/shop/uploads/plan.md")
+  local posts = vim.uv.fs_stat(temp .. "/posts.log")
+  for key, says in pairs({ c = "Go to a line of code or a comment first", d = "Go to a comment of yours", r = "There is no file here", gd = "There is no code here" }) do
+    messages = {}
+    keys(key)
+    assert(said(says), key)
+  end
+  eq(vim.uv.fs_stat(temp .. "/posts.log"), posts)
+  eq(vim.fn.search("more lines"), 13)
+  keys("<CR>")
+  eq({ vim.fn.line("."), vim.fn.search("show less", "n") }, { 13, 24 })
+  keys("23Gzs") -- the other layout keeps it open, and the place
+  eq({ vim.fn.line("."), line() }, { 23, " • point" })
+  keys("zszf")
+  eq(vim.fn.line("."), 13)
+  keys("}")
+  assert(line():find("[M]", 1, true) or line():find("[A]", 1, true), line())
+
+  vim.o.columns = 100
+  vim.cmd("doautocmd WinResized")
+  wait("wrapped again", function()
+    return vim.fn.search("About carts, see the$", "nw") > 0 or vim.fn.search("About carts, see$", "nw") > 0
+  end)
+  vim.o.columns = 160
+  vim.cmd("doautocmd WinResized")
+  write(temp .. "/mr.json", mr_json(head))
+  vim.cmd("Review 5")
+  wait("no description", function()
+    return vim.fn.search("^ Description", "nw") == 0
+  end)
+end)
+
 test("generated files start closed, one opened by hand stays open", function()
   local is_generated = diff.is_generated
   diff.is_generated = function(file)

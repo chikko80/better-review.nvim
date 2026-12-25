@@ -54,6 +54,8 @@ function M.setup()
     ReviewNumber = { fg = mix(muted, base, 0.8) },
     ReviewCursorNumber = { fg = text, bold = true },
     ReviewBorder = { fg = mix(muted, base, 0.6) },
+    ReviewLink = { fg = accent, underline = true },
+    ReviewCode = { bg = mix(text, base, 0.14) },
     ReviewPath = { fg = accent, bold = true },
     ReviewHeader = { fg = mix(dark and 0xffffff or 0, text, 0.35), bold = true },
     ReviewHeaderLine = { fg = mix(text, base, 0.85) },

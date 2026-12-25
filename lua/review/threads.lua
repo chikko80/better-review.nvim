@@ -35,7 +35,7 @@ function M.age(at)
 end
 
 ---Breaks a line at spaces, or inside of a word that is longer than a whole line
-local function wrap(text, width)
+function M.wrap(text, width)
   local out, line = {}, text:match("^%s*")
   local empty = true
   for word in text:gmatch("%S+") do
@@ -101,7 +101,7 @@ function M.rows(thread, width, closed, style)
     table.insert(lines, { note = this, first = i == 1, heading = heading })
     inner = math.max(inner, vim.fn.strdisplaywidth(heading) + 2)
     for _, line in ipairs(vim.split(vim.trim(this.body):gsub("\r", ""):gsub("\t", "  "), "\n", { plain = true })) do
-      for _, part in ipairs(wrap(line, width - (boxed and 4 or 3))) do
+      for _, part in ipairs(M.wrap(line, width - (boxed and 4 or 3))) do
         table.insert(lines, { note = this, text = part })
         inner = math.max(inner, vim.fn.strdisplaywidth(part))
       end

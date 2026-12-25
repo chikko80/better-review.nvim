@@ -55,7 +55,7 @@ end
 
 ---Colors a whole row, also right of the text (`line_hl_group` does nothing in ephemeral marks).
 local function mark_row(win, buf, lnum, group)
-  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete") then
+  if api.nvim_win_get_cursor(win)[1] == lnum + 1 and (group == "ReviewAdd" or group == "ReviewDelete" or group == "ReviewComment") then
     group = group .. "Cursor" -- the mark hides 'cursorline'
   end
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
@@ -135,6 +135,9 @@ local function draw_row(view, win, buf, lnum)
   local side = side_of(view, buf, row)
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
+  end
+  if row.kind == "about" then -- its colors are in the buffer, see render()
+    return row.side == side and mark_row(win, buf, lnum, "ReviewComment")
   end
   if row.kind == "comment" then
     if row.side == side then
@@ -728,7 +731,6 @@ function View:is_closed(thread)
 end
 
 function View:comment_width()
-  -- shortcut: the width when they are drawn, a later resize does not wrap them again
   local numbers = self.one_column and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH
   return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - numbers - 2)
 end
@@ -739,11 +741,13 @@ function View:render(before)
   local view = self.saved or { lnum = 1, topline = 1, col = 0 }
   before = before or self.rows[view.lnum]
   local at, width = threads.index(self.threads, self.files), self:comment_width()
+  self.wrapped = width
+  local about = require("review.description").rows(self.description, width, self.description_open)
   self.rows = rows.build(self.files, self.unfolded, self.folded, function(...)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
-  end, self.one_column)
+  end, self.one_column, about)
   if self.message then
     self.rows = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   end
@@ -762,9 +766,20 @@ function View:render(before)
       return rows.text(row, side_of(self, self.buf[side], row))
     end, self.rows))
   end
+  api.nvim_buf_clear_namespace(self.buf.new, ns, 0, -1)
+  for i, row in ipairs(self.rows) do
+    for _, mark in ipairs(row.marks or {}) do
+      api.nvim_buf_set_extmark(self.buf.new, ns, i - 1, mark.from, {
+        end_row = mark.to and i - 1 or i, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url,
+      })
+    end
+  end
   self.current = nil
   local at_top = view.lnum == 1 and view.topline == 1 -- stays there, also if comments come above the first file
   local lnum = not at_top and before and (before.file or before.thread) and rows.find(self.rows, before) or 1
+  if before and before.kind == "about" then
+    lnum = math.max(1, math.min(view.lnum, #about))
+  end
   self:go(lnum, math.max(1, lnum - (view.lnum - view.topline)), view.col)
 end
 
@@ -886,10 +901,18 @@ function View:commented_rows(first, last)
   return place
 end
 
+---Shows all of a long description, or only its start
+function View:toggle_description()
+  self.description_open = not self.description_open
+  self:render()
+end
+
 ---Closes the file under the cursor to its first line, or opens it
 function View:toggle_fold()
-  local file = self:file()
-  if file then
+  local row, file = self:row(), self:file()
+  if row and row.kind == "about" then
+    self:toggle_description()
+  elseif file then
     self.folded[file.path] = not self.folded[file.path]
     self:render()
   end
@@ -934,7 +957,9 @@ end
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
   local row = self:row()
-  if row and row.thread then
+  if row and row.kind == "about" then
+    return self:toggle_description()
+  elseif row and row.thread then
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
   end
@@ -1350,6 +1375,9 @@ function View:arrive()
     end
   end
   self:place_divider()
+  if #self.files > 0 and self:comment_width() ~= self.wrapped then
+    self:render() -- wraps the text again
+  end
 end
 
 local function update()

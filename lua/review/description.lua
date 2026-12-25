@@ -1,0 +1,179 @@
+-- Pure functions: the description of a merge request -> the rows above the first file.
+-- Only the markdown that people use there is understood; tables and the rest are shown as written.
+local wrap = require("review.threads").wrap
+local M = {}
+local SHORT = 12 -- rows that a long one starts with
+local WIDEST = 100 -- longer lines are hard to read
+
+---Bold, code and links of one paragraph
+---@return string text without the markdown
+---@return { from: integer, to: integer, group: string, url: string? }[] marks
+local function inline(source)
+  local out, size, marks = {}, 0, {}
+  local function put(text)
+    out[#out + 1], size = text, size + #text
+  end
+  local parse
+  local function styled(text, group, url, plain)
+    local from = size
+    if plain then
+      put(text)
+    else
+      parse(text)
+    end
+    table.insert(marks, { from = from, to = size, group = group, url = url })
+  end
+  local kinds = {
+    { "()(`+)(.-)%2()", function(_, code) styled(vim.trim(code), "ReviewCode", nil, true) end },
+    { "()%*%*(%S.-)%*%*()", function(text) styled(text, "ReviewHeader") end },
+    { "()!%[([^%]]*)%]%((%S-)%)()", function(alt, url) styled("picture" .. (alt ~= "" and ": " .. alt or ""), "ReviewLink", url, true) end },
+    { "()%[([^%]]+)%]%((%S-)%)()", function(text, url) styled(text, "ReviewLink", url) end },
+    { "()(https?://[^%s<>%)%]]*[^%s<>%)%].,;:!?])()", function(url) styled(url, "ReviewLink", url, true) end },
+  }
+  function parse(text)
+    local at = 1
+    while at <= #text do
+      local first, use
+      for _, kind in ipairs(kinds) do
+        local found = { text:match(kind[1], at) }
+        if found[1] and (not first or found[1] < first[1]) then
+          first, use = found, kind[2]
+        end
+      end
+      if not first then
+        break
+      end
+      put(text:sub(at, first[1] - 1))
+      at = table.remove(first)
+      use(unpack(first, 2))
+    end
+    put(text:sub(at))
+  end
+  parse(source)
+  return table.concat(out), marks
+end
+
+---What a line starts: { first, rest, text, group }, `first` and `rest` are what comes before its rows
+local function start_of(line)
+  local heading = line:match("^#+%s+(.-)%s*#*$")
+  if heading then
+    return { "", "", heading, "ReviewPath" }
+  end
+  local quote = line:match("^>%s?(.*)")
+  if quote then
+    return { "▏ ", "▏ ", quote, "ReviewMuted" }
+  end
+  local indent, item = line:match("^(%s*)[-*+]%s+(.*)")
+  local sign = "• "
+  if not item then
+    indent, sign, item = line:match("^(%s*)(%d+[.)]%s)%s*(.*)")
+  end
+  if item then
+    local box, task = item:match("^%[([ xX])%]%s+(.*)")
+    if box then
+      sign, item = box == " " and "☐ " or "☑ ", task
+    end
+    return { indent .. sign, indent .. (" "):rep(vim.fn.strdisplaywidth(sign)), item }
+  end
+end
+
+---@param text string? markdown
+---@param width integer room for the text
+---@param open boolean? all of a long one
+---@return table[] rows none if it is empty; a mark without `to` goes on to the edge of the window
+function M.rows(text, width, open)
+  text = vim.trim((text or ""):gsub("\r", ""):gsub("\t", "    "):gsub("<!%-%-.-%-%->", ""))
+  if text == "" then
+    return {}
+  end
+  width = math.min(width, WIDEST)
+  local rows = {}
+  local function push(line, marks)
+    rows[#rows + 1] = { kind = "about", side = "new", text = " " .. line, marks = marks or {} }
+  end
+  local function whole(line, group)
+    push(line, { { from = 1, to = #line + 1, group = group } })
+  end
+
+  local block ---@type table? of start_of, more lines are added to its text
+  local function finish()
+    if not block then
+      return
+    end
+    local first, rest, source, group = unpack(block, 1, 4)
+    block = nil
+    local plain, marks = inline(vim.trim((source:gsub("%s+", " "))))
+    local at = 0 -- where the row starts in `plain`
+    for i, part in ipairs(wrap(plain, math.max(10, width - vim.fn.strdisplaywidth(first)))) do
+      if i > 1 and plain:sub(at + 1, at + 1) == " " then
+        at = at + 1
+      end
+      local head = i == 1 and first or rest
+      local shift, own = 1 + #head - at, {}
+      if group then
+        table.insert(own, { from = 1, to = 1 + #head + #part, group = group })
+      end
+      for _, mark in ipairs(marks) do
+        local from, to = math.max(mark.from, at), math.min(mark.to, at + #part)
+        if from < to then
+          table.insert(own, { from = from + shift, to = to + shift, group = mark.group, url = mark.url })
+        end
+      end
+      push(head .. part, own)
+      at = at + #part
+    end
+  end
+
+  whole("Description", "ReviewMuted")
+  local fence
+  for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
+    local mark = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+    if fence then
+      if mark and vim.startswith(mark, fence) then
+        fence = nil
+      else
+        push("  " .. line, { { from = 1, group = "ReviewCode" } }) -- not wrapped, like the code below
+      end
+    elseif mark then
+      finish()
+      fence = mark
+    elseif line:find("^%s*$") then
+      finish()
+      if rows[#rows].text ~= " " then
+        push("")
+      end
+    elseif line:find("^%s*|") then
+      finish()
+      push(line)
+    elseif line:find("^%s*%-%-%-+%s*$") or line:find("^%s*%*%*%*+%s*$") then
+      finish()
+      whole(("─"):rep(math.min(width - 1, 20)), "ReviewMuted")
+    else
+      local start = start_of(line)
+      if start or not block or block[4] == "ReviewPath" then
+        finish()
+        block = start or { "", "", line }
+      else
+        block[3] = block[3] .. " " .. line
+      end
+      if line:find("  $") or line:find("\\$") then -- a line break
+        block[3] = block[3]:gsub("\\$", "")
+        finish()
+      end
+    end
+  end
+  finish()
+
+  if #rows > SHORT + 2 then -- fewer are not worth hiding
+    if open then
+      whole("▲ show less", "ReviewMuted")
+    else
+      local more = #rows - SHORT
+      rows = vim.list_slice(rows, 1, SHORT)
+      whole(("⋯ %d more lines"):format(more), "ReviewMuted")
+    end
+  end
+  return rows
+end
+
+return M

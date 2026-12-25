@@ -7,7 +7,7 @@ local function cache_file(repo, iid)
   return vim.fs.joinpath(vim.fn.stdpath("cache"), "review.nvim", name .. ".json")
 end
 
----@alias review.Mr { title: string, base: string, start: string?, head: string }
+---@alias review.Mr { title: string, description: string?, base: string, start: string?, head: string }
 
 ---The merge request as it was last time, if it was opened before.
 ---@return review.Mr?
@@ -201,7 +201,7 @@ function M.mr(repo, iid, cb)
     if not (refs and refs.base_sha and refs.head_sha) then
       return cb("GitLab has no diff for this merge request")
     end
-    local mr = { title = data.title, base = refs.base_sha, start = refs.start_sha, head = refs.head_sha }
+    local mr = { title = data.title, description = data.description, base = refs.base_sha, start = refs.start_sha, head = refs.head_sha }
     local path = cache_file(repo, iid)
     vim.fn.mkdir(vim.fs.dirname(path), "p")
     vim.fn.writefile({ vim.json.encode(mr) }, path)

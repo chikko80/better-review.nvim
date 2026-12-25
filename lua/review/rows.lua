@@ -8,15 +8,17 @@ local M = {}
 ---@param folded table<string, boolean>? paths of which only the header is shown
 ---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
-function M.build(files, unfolded, folded, comments, one_column)
+---@param about table[]? rows that come first, see description.lua
+function M.build(files, unfolded, folded, comments, one_column, about)
   comments = comments or function()
     return {}
   end
   local rows = {}
-  local top = comments("")
-  if #top > 0 then
-    vim.list_extend(rows, top)
-    rows[#rows + 1] = { kind = "blank" }
+  for _, top in ipairs({ about or {}, comments("") }) do
+    if #top > 0 then
+      vim.list_extend(rows, top)
+      rows[#rows + 1] = { kind = "blank" }
+    end
   end
   for _, file in ipairs(files) do
     local shown = unfolded[file.path] or {}
@@ -129,7 +131,7 @@ function M.text(row, side)
       .. (row.comments and count(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
-  elseif row.kind == "comment" then
+  elseif row.kind == "comment" or row.kind == "about" then
     return side == row.side and row.text or ""
   elseif row.kind == "gap" then
     return ("  ⋯ %d lines hidden"):format(row.to - row.from + 1)
