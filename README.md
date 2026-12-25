@@ -117,7 +117,15 @@ Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.
 
 ## Colors
 
-Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded` (all in `lua/review/colors.lua`).
+Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor` (all in `lua/review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
+
+```lua
+vim.api.nvim_create_autocmd("ColorScheme", {
+  callback = function()
+    vim.api.nvim_set_hl(0, "ReviewComment", { bg = "#22252c" })
+  end,
+})
+```
 
 ## Tests
 
