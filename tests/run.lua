@@ -1,0 +1,416 @@
+-- nvim --clean --headless -l tests/run.lua
+local root = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))))
+vim.opt.rtp:prepend(root)
+vim.cmd("runtime plugin/review.lua")
+vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
+
+local temp = vim.fn.tempname()
+vim.fn.mkdir(temp .. "/bin", "p")
+vim.env.XDG_CACHE_HOME = temp .. "/cache"
+vim.env.PATH = temp .. "/bin:" .. vim.env.PATH
+vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_SYSTEM = "/dev/null", "/dev/null"
+
+local diff, git, rows = require("review.diff"), require("review.git"), require("review.rows")
+local function eq(got, want)
+  if not vim.deep_equal(got, want) then
+    error(("got %s, want %s"):format(vim.inspect(got), vim.inspect(want)), 2)
+  end
+end
+
+local messages = {}
+vim.notify = function(message)
+  table.insert(messages, message)
+end
+local function said(text)
+  return vim.iter(messages):any(function(m)
+    return m:find(text, 1, true) ~= nil
+  end)
+end
+local function wait(what, fn)
+  assert(vim.wait(5000, fn, 5), "timed out: " .. what .. "\nmessages: " .. vim.inspect(messages))
+end
+
+local function write(path, text, executable)
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  local handle = assert(io.open(path, "wb"))
+  handle:write(text)
+  handle:close()
+  if executable then
+    vim.uv.fs_chmod(path, tonumber("755", 8))
+  end
+end
+
+local function sh(dir, ...)
+  local result = vim.system({ ... }, { cwd = dir }):wait()
+  assert(result.code == 0, table.concat({ ... }, " ") .. ": " .. result.stderr)
+  return vim.trim(result.stdout)
+end
+
+local function commit(repo, message)
+  sh(repo, "git", "add", "-A")
+  sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message)
+  return sh(repo, "git", "rev-parse", "HEAD")
+end
+
+local function numbered(count, change)
+  local lines = {}
+  for i = 1, count do
+    lines[i] = change and change[i] or "line " .. i
+  end
+  return table.concat(vim.iter(lines):flatten():totable(), "\n") .. "\n"
+end
+
+-- A project with every kind of change ------------------------------------------------
+
+local repo = temp .. "/shop"
+vim.fn.mkdir(repo)
+sh(repo, "git", "init", "-qb", "main")
+write(repo .. "/src/cart.lua", numbered(100))
+write(repo .. "/src/gone.lua", "a\nb\n")
+write(repo .. "/src/old name.lua", numbered(20))
+write(repo .. "/logo.png", "\0\1\2")
+write(repo .. "/no_newline.txt", "one\ntwo")
+write(repo .. "/link", "was a file\n")
+write(repo .. "/zz_after.txt", "diff --git a/x b/x\n--- old\n")
+local base = commit(repo, "base")
+sh(repo, "git", "checkout", "-qb", "feature")
+write(repo .. "/src/cart.lua", numbered(100, {
+  [10] = "line ten",
+  [50] = { "line 50 changed", "added after 50", "added too" },
+  [90] = {},
+}))
+os.remove(repo .. "/src/gone.lua")
+os.rename(repo .. "/src/old name.lua", repo .. "/src/neü.lua")
+write(repo .. "/src/neü.lua", numbered(20, { [5] = "line five" }))
+write(repo .. "/logo.png", "\0\1\3")
+write(repo .. "/no_newline.txt", "one\ntwo!")
+os.remove(repo .. "/link")
+vim.uv.fs_symlink("target", repo .. "/link")
+write(repo .. "/zz_after.txt", "diff --git a/x b/x\n+++ new\n")
+write(repo .. "/src/added.lua", "x\ny\n")
+write(repo .. "/empty.txt", "")
+local head = commit(repo, "change")
+sh(repo, "git", "checkout", "-q", "main")
+sh(repo, "git", "remote", "add", "origin", "git@gitlab.example.com:acme/web/shop.git")
+
+local files, by_path
+do
+  local done
+  git.diff(repo, base, head, function(err, result)
+    assert(not err, err)
+    files, by_path, done = result, {}, true
+    for _, file in ipairs(result) do
+      by_path[file.path] = file
+    end
+  end)
+  wait("diff", function()
+    return done
+  end)
+end
+
+local tests = {}
+local function test(name, fn)
+  table.insert(tests, { name, fn })
+end
+
+test("reads every kind of change", function()
+  local function brief(path)
+    local f = assert(by_path[path], path)
+    return { f.status, f.added, f.removed, #f.hunks }
+  end
+  eq(#files, 9)
+  eq(brief("src/cart.lua"), { "M", 4, 3, 3 })
+  eq(brief("src/gone.lua"), { "D", 0, 2, 1 })
+  eq(brief("src/added.lua"), { "A", 2, 0, 1 })
+  eq(brief("empty.txt"), { "A", 0, 0, 0 })
+  eq(brief("src/neü.lua"), { "R", 1, 1, 1 })
+  eq(by_path["src/neü.lua"].old_path, "src/old name.lua")
+  eq(by_path["logo.png"].binary, true)
+  eq(brief("no_newline.txt"), { "M", 1, 1, 1 })
+  eq(brief("link"), { "T", 1, 1, 2 })
+  eq(brief("zz_after.txt"), { "M", 1, 1, 1 }) -- after a type change, and with text that looks like a diff
+  eq(by_path["src/cart.lua"].changes[2], { old = 50, old_n = 1, new = 50, new_n = 3 })
+end)
+
+test("whole files: both halves hold every line once, in order, aligned", function()
+  local all = {}
+  for path in pairs(by_path) do
+    all[path] = true
+  end
+  local seen = {}
+  for _, row in ipairs(rows.build(files, all)) do
+    if row.kind == "line" then
+      local s = seen[row.file.path] or { old = {}, new = {} }
+      seen[row.file.path] = s
+      for _, side in ipairs({ "old", "new" }) do
+        if row[side] then
+          table.insert(s[side], rows.text(row, side))
+        end
+      end
+      if not row.change then
+        eq(rows.text(row, "old"), rows.text(row, "new"))
+      end
+    end
+  end
+  for path, s in pairs(seen) do
+    eq(s.old, by_path[path].old_lines)
+    eq(s.new, by_path[path].new_lines)
+  end
+end)
+
+test("hidden lines, and unfolding a part", function()
+  local cart = by_path["src/cart.lua"]
+  local function gaps(unfolded)
+    local out = {}
+    for _, row in ipairs(rows.build({ cart }, { ["src/cart.lua"] = unfolded })) do
+      if row.kind == "gap" then
+        table.insert(out, { row.from, row.to })
+      end
+    end
+    return out
+  end
+  eq(gaps(nil), { { 1, 6 }, { 14, 46 }, { 56, 88 }, { 95, 101 } })
+  eq(gaps({ [20] = true, [21] = true }), { { 1, 6 }, { 14, 19 }, { 22, 46 }, { 56, 88 }, { 95, 101 } })
+  eq(gaps(true), {})
+end)
+
+test("pairs the similar lines of a block", function()
+  local file = { old_lines = { "call(alpha)" }, new_lines = { "-- why", "call(alpha, beta)" } }
+  eq(diff.pair(file, { old = 1, old_n = 1, new = 1, new_n = 2 }), { { nil, 1 }, { 1, 2 } })
+end)
+
+test("changed words", function()
+  local old, new = diff.words("let total = price;", "let total = price + tax;")
+  eq({ old, new }, { {}, { { 17, 23 } } })
+  eq({ diff.words("aaa bbb ccc", "xxx yyy zzz") }, { {}, {} }) -- nothing in common: no marks
+end)
+
+test("nearest identical line", function()
+  local find = require("review.lsp").find_line
+  eq(find({ "a", "x", "b", "x" }, 4, "x"), 4)
+  eq(find({ "x", "b", "c", "d", "x" }, 2, "x"), 1)
+  eq(find({ "a" }, 9, "a"), 1)
+  eq(find({ "a" }, 1, "zzz"), nil)
+end)
+
+-- The real thing, with stand-ins for glab, wt and the language server --------------------
+
+local function mr_json(head_sha)
+  return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
+end
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncat %s/mr.json\n"):format(temp, temp), true)
+write(temp .. "/mr.json", mr_json(head))
+local function fake_wt(script)
+  write(temp .. "/bin/wt", "#!/bin/sh\necho \"$@\" >> " .. temp .. "/wt.log\n" .. script, true)
+end
+local worktree = temp .. "/reviews/feature"
+
+local function keys(text)
+  vim.api.nvim_feedkeys(vim.keycode(text), "x", false)
+end
+local function line()
+  return vim.api.nvim_get_current_line()
+end
+local function list_text()
+  return table.concat(vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://files/"), 0, -1, false), "\n")
+end
+local function open(arg)
+  messages = {}
+  vim.cmd("Review " .. arg)
+  wait("diff on screen", function()
+    return vim.fn.search("line ten", "nw") > 0
+  end)
+end
+
+test("says how to use it", function()
+  vim.cmd.cd(repo)
+  vim.cmd("Review")
+  assert(said("Use :Review 90"))
+end)
+
+test("a failing wt only costs gd", function()
+  fake_wt("echo 'hook needs approval' >&2; exit 1\n")
+  open("5")
+  wait("failure shown", function()
+    return list_text():find("folder: failed") ~= nil
+  end)
+  assert(said("hook needs approval"))
+  vim.fn.search("line ten")
+  messages = {}
+  keys("gd")
+  assert(said("hook needs approval"))
+  keys("q")
+  eq(#vim.api.nvim_list_tabpages(), 1)
+end)
+
+test("makes the folder with wt, without approving anything for the user", function()
+  fake_wt(('git -C "$2" worktree add -q "%s" feature >&2\necho \'{"action":"created","path":"%s"}\'\n'):format(worktree, worktree))
+  open("https://gitlab.example.com/acme/web/shop/-/merge_requests/5")
+  wait("folder", function()
+    return list_text():find("folder: ready") ~= nil
+  end)
+  local calls = vim.fn.readfile(temp .. "/wt.log")
+  eq(calls[#calls], ("-C %s switch mr:5 --no-cd --format json"):format(vim.uv.fs_realpath(repo)))
+  keys("q")
+  open("5") -- finds the folder by its commit now
+  wait("folder", function()
+    return list_text():find("folder: ready") ~= nil
+  end)
+  eq(#vim.fn.readfile(temp .. "/wt.log"), #calls)
+end)
+
+test("both halves stay together, and moving works", function()
+  keys("gg}")
+  eq(line(), "link")
+  keys("3}")
+  eq(line(), "src/added.lua")
+  keys("{")
+  eq(line(), "no_newline.txt")
+  keys("/line ten<CR>")
+  eq(line(), "line ten")
+  local lnum = vim.fn.line(".")
+  keys("<Tab><Tab>") -- list, then the old half
+  eq({ line(), vim.fn.line(".") }, { "line 10", lnum })
+  keys(")")
+  eq(line(), "line 50")
+  keys("<Tab>(")
+  eq(line(), "line ten")
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if not vim.api.nvim_buf_get_name(buf):find("files") then
+      eq(vim.api.nvim_buf_line_count(buf), vim.fn.line("$"))
+    end
+  end
+end)
+
+test("Enter shows the whole file, and only its changes again", function()
+  keys("gg/line ten<CR>")
+  local folded = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  keys("<CR>")
+  eq(line(), "line ten")
+  assert(vim.fn.search("^line 30$", "nw") > 0)
+  assert(vim.fn.search("^line 62$", "nw") > 0)
+  eq(vim.fn.search("  ⋯ 7 lines hidden", "nw"), 0)
+  keys("/line 57$<CR><CR>") -- hidden after folding: the closest visible line is 53
+  eq(line(), "line 53")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), folded)
+  keys("gg/⋯ 33 lines<CR><CR>")
+  assert(vim.fn.search("^line 14$", "nw") > 0, "the part is shown")
+  eq(vim.fn.search("^line 62$", "nw"), 0)
+  keys("/line ten<CR><CR>") -- the rest too
+  assert(vim.fn.search("^line 62$", "nw") > 0)
+  keys("<CR>")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), folded)
+end)
+
+test("gd asks about the right place, Ctrl-o comes back", function()
+  local asked
+  local empty_answers = 2 -- like a server that is still loading
+  vim.lsp.config("fake", {
+    filetypes = { "lua" },
+    cmd = function()
+      return {
+        request = function(method, params, callback)
+          if method == "initialize" then
+            callback(nil, { capabilities = { definitionProvider = true, positionEncoding = "utf-16" } })
+          elseif method == "textDocument/definition" then
+            asked = params
+            empty_answers = empty_answers - 1
+            callback(nil, empty_answers < 0 and {
+              uri = vim.uri_from_fname(worktree .. "/src/added.lua"),
+              range = { start = { line = 1, character = 0 }, ["end"] = { line = 1, character = 1 } },
+            } or {})
+          end
+          return true, 1
+        end,
+        notify = function() return true end,
+        is_closing = function() return false end,
+        terminate = function() end,
+      }
+    end,
+  })
+  vim.cmd("filetype on")
+  eq(#vim.lsp.get_clients(), 0)
+  vim.lsp.enable("fake")
+
+  -- Someone edited the folder: the line moved down by one
+  write(worktree .. "/src/cart.lua", "-- note\n" .. table.concat(by_path["src/cart.lua"].new_lines, "\n") .. "\n")
+  keys("gg/added after 50<CR>3l")
+  local spot, tab = vim.api.nvim_win_get_cursor(0), vim.api.nvim_get_current_tabpage()
+  keys("gd")
+  wait("definition", function()
+    return vim.api.nvim_buf_get_name(0):find("src/added.lua", 1, true) ~= nil
+  end)
+  eq(asked.position, { line = 51, character = 3 })
+  assert(asked.textDocument.uri:find("src/cart.lua", 1, true))
+  eq(vim.api.nvim_win_get_cursor(0), { 2, 0 })
+  eq(vim.wo.scrollbind, false)
+  eq(vim.wo.winbar, "")
+  keys("<C-o>")
+  wait("back in the review", function()
+    return vim.api.nvim_get_current_tabpage() == tab and #vim.api.nvim_list_tabpages() == 2
+  end)
+  eq(vim.api.nvim_win_get_cursor(0), spot)
+  eq(line(), "added after 50")
+
+  messages = {}
+  keys("k<Tab><Tab>")
+  eq(line(), "line 50")
+  keys("gd")
+  assert(said("This line was removed"))
+end)
+
+test("an existing folder on another commit is reported and left alone", function()
+  keys("q")
+  sh(worktree, "git", "checkout", "-q", "--", ".")
+  sh(repo, "git", "checkout", "-q", "--detach", head)
+  write(repo .. "/src/cart.lua", numbered(100, { [10] = "line ten", [70] = "newer" }))
+  local newer = commit(repo, "newer")
+  sh(repo, "git", "checkout", "-q", "main")
+  write(temp .. "/mr.json", mr_json(newer))
+  fake_wt(('echo \'{"action":"existing","path":"%s"}\'\n'):format(worktree))
+  open("5") -- first shows the known commits, then the new ones
+  wait("new commits", function()
+    return vim.fn.search("^newer$", "nw") > 0
+  end)
+  wait("warning", function()
+    return said("Update that folder yourself")
+  end)
+  eq(sh(worktree, "git", "rev-parse", "HEAD"), head)
+  keys("q")
+end)
+
+test("downloads missing commits without touching refs", function()
+  local server, clone = temp .. "/server.git", temp .. "/clone"
+  sh(temp, "git", "clone", "-q", "--bare", repo, server)
+  sh(server, "git", "update-ref", "refs/merge-requests/5/head", head)
+  sh(server, "git", "branch", "-qD", "feature")
+  sh(temp, "git", "clone", "-q", "--no-local", server, clone)
+  local refs = sh(clone, "git", "for-each-ref")
+  local done, err
+  git.ensure(clone, 5, { base, head }, function(e)
+    done, err = true, e
+  end)
+  wait("fetch", function()
+    return done
+  end)
+  eq(err, nil)
+  sh(clone, "git", "cat-file", "-e", head)
+  eq(sh(clone, "git", "for-each-ref"), refs)
+end)
+
+test("only ever reads from GitLab", function()
+  for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
+    eq(call, "api projects/acme%2fweb%2fshop/merge_requests/5")
+  end
+end)
+
+local failed = 0
+for _, t in ipairs(tests) do
+  local ok, err = xpcall(t[2], debug.traceback)
+  failed = failed + (ok and 0 or 1)
+  io.write("\n", ok and "ok    " or "FAIL  ", t[1], ok and "" or "\n" .. err)
+end
+vim.fn.delete(temp, "rf")
+io.write(("\n%d tests, %d failed\n"):format(#tests, failed))
+os.exit(failed == 0 and 0 or 1)

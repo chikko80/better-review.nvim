@@ -1,5 +1,63 @@
 # review.nvim
 
-A Neovim plugin to review GitLab merge requests: all changes in one long scroll, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
+Read a GitLab merge request in Neovim: all changes in one long scroll, side by side, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
 
-Status: planning, no code yet. See [FEATURES.md](FEATURES.md).
+This first version only reads. It sends nothing to GitLab. What comes later is in [FEATURES.md](FEATURES.md).
+
+## Try it without installing
+
+Go to a checkout of the project, start nvim with your own config plus this folder, and open a merge request:
+
+```sh
+nvim -c 'set rtp+=~/vsCodeProjects/review.nvim | runtime plugin/review.lua'
+```
+
+```vim
+:Review 90
+:Review https://gitlab.com/group/project/-/merge_requests/90
+```
+
+A link also works from another project, if the linked one is checked out next to it.
+
+(`--cmd 'set rtp^=...'` does not work with LazyVim: it resets the runtime path.)
+
+## What happens on open
+
+- The diff comes from local git. The first time, `glab` is asked for the commits, which takes about a second. After that they are remembered, so the diff is there at once and GitLab is only asked whether something changed.
+- Missing commits are downloaded without changing any branch.
+- In the background, the folder for `gd` is prepared: a worktree that is at the merge request's commit, or else a new one from `wt switch mr:<number>`. The file list shows how that goes. An existing folder is never updated by the plugin; if it is on another commit, you get a warning.
+- The language server starts at the first `gd`, not on open.
+
+## Keys
+
+They only exist inside the review. Everything else is normal vim: moving, `/`, visual mode, yank.
+
+| Key | |
+|---|---|
+| `}` `{` | next, previous file |
+| `)` `(` or `]c` `[c` | next, previous change |
+| `Enter` | whole file, or only its changes; on a "lines hidden" row: show that part; in the file list: go to the file, open or close the folder |
+| `gd` | go to definition, in a new tab; `Ctrl-o` comes back |
+| `Tab` | file list, old half, new half |
+| `q` | close |
+| `?` | help |
+
+## Known limits
+
+- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), and removed text is in the left half (`Tab`).
+- `?` is help, so search backwards with `/` and `N`. `Tab` is taken too, so `Ctrl-i` does not work inside the review.
+- Yanking over several rows also takes the empty rows that keep both halves aligned.
+- `gd` works on unchanged and added lines, not on removed ones.
+- One look only: side by side.
+
+Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.dev) (`wt`) for `gd` when no matching worktree exists. Colors need the treesitter parser of the language.
+
+## Colors
+
+Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (all in `lua/review/colors.lua`).
+
+## Tests
+
+```sh
+nvim --clean --headless -l tests/run.lua
+```
