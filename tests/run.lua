@@ -903,6 +903,34 @@ test("lines in both halves, and GitLab's names for them", function()
   eq(sha1(("a"):rep(119)), "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56")
 end)
 
+test("both styles of comments", function()
+  local threads = require("review.threads")
+  local thread = { id = "1", path = "a", line = 3, side = "new", notes = {
+    { author = "Ann", at = "", body = "short, but wrapped" }, { author = "Bö", at = "", body = "ok" },
+  } }
+  local function text(...)
+    return vim.tbl_map(function(row)
+      return row.text
+    end, threads.rows(thread, ...))
+  end
+  eq(text(16, false, "box"), {
+    "╭─[Ann]──────╮",
+    "│ short, but │",
+    "│ wrapped    │",
+    "├─[↳ Bö]─────┤",
+    "│ ok         │",
+    "╰────────────╯",
+  })
+  eq(text(16, false, nil), {
+    "├── Ann ────────",
+    "│  short, but",
+    "│  wrapped",
+    "├── ↳ Bö ───────",
+    "│  ok",
+    "╰───────────────",
+  })
+end)
+
 test("marks are saved, for one version of a file", function()
   local marks = require("review.marks")
   local a, b = { path = "a", old_sha = "1", new_sha = "2" }, { path = "b", old_sha = "1", new_sha = "2" }

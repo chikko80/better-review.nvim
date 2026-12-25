@@ -90,6 +90,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. |
+| `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, like in [georgeguimaraes/review.nvim](https://github.com/georgeguimaraes/review.nvim). `:Review <number>` again shows a change of it. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
 Colors can be set too, see [Colors](#colors).

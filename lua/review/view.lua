@@ -586,7 +586,7 @@ function View:render()
   local at, width = threads.index(self.threads, self.files), self:comment_width()
   self.rows = rows.build(self.files, self.unfolded, self.folded, function(...)
     return vim.iter(at(...)):map(function(thread)
-      return threads.rows(thread, width, self:is_closed(thread))
+      return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
   end)
   if self.message then

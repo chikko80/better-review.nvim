@@ -48,10 +48,11 @@ local function wrap(text, width)
   return out
 end
 
----The rows of one thread: a box, open to the right, that hangs on its line of code
+---The rows of one thread
 ---@param width integer room for the text
 ---@param closed boolean? only one row
-function M.rows(thread, width, closed)
+---@param style "tuicr"|"box"|nil open to the right and hanging on its line of code, or closed all around
+function M.rows(thread, width, closed, style)
   local rows = {}
   local note
   ---@param border string group of the box
@@ -72,10 +73,11 @@ function M.rows(thread, width, closed)
     push(text, "ReviewMuted", 0, 0)
     return rows
   end
+  local boxed = style == "box"
   local on_line = thread.path and thread.line and not thread.outdated
+  local lines, inner = {}, 0 -- inner: the longest text, a closed box is as wide as that
   for i, this in ipairs(thread.notes) do
-    note = this
-    local about = { note.author, note.at ~= "" and M.age(note.at) or nil }
+    local about = { (i > 1 and "↳ " or "") .. this.author, this.at ~= "" and M.age(this.at) or nil }
     if i == 1 then
       if thread.from and thread.from ~= thread.line then
         table.insert(about, ("lines %d-%d"):format(thread.from, thread.line))
@@ -83,17 +85,35 @@ function M.rows(thread, width, closed)
       table.insert(about, thread.outdated and "on an older version" or nil)
       table.insert(about, thread.resolved and "resolved" or nil)
     end
-    local border = note.private and "ReviewYellow" or "ReviewCommentBorder"
-    local corner = (i > 1 or on_line) and "├── " or "╭── "
-    local heading = corner .. (i > 1 and "↳ " or "") .. table.concat(about, " · ") .. " "
-    push(heading .. ("─"):rep(width - vim.fn.strdisplaywidth(heading)), border, #corner, #heading)
-    for _, line in ipairs(vim.split(vim.trim(note.body):gsub("\r", ""):gsub("\t", "  "), "\n", { plain = true })) do
-      for _, part in ipairs(wrap(line, width - 3)) do
-        push("│  " .. part, border, #"│")
+    local heading = table.concat(about, " · ")
+    table.insert(lines, { note = this, first = i == 1, heading = heading })
+    inner = math.max(inner, vim.fn.strdisplaywidth(heading) + 2)
+    for _, line in ipairs(vim.split(vim.trim(this.body):gsub("\r", ""):gsub("\t", "  "), "\n", { plain = true })) do
+      for _, part in ipairs(wrap(line, width - (boxed and 4 or 3))) do
+        table.insert(lines, { note = this, text = part })
+        inner = math.max(inner, vim.fn.strdisplaywidth(part))
       end
     end
   end
-  push("╰" .. ("─"):rep(width - 1), rows[#rows].border, 0, 0)
+  local border
+  for _, line in ipairs(lines) do
+    note = line.note
+    border = note.private and "ReviewYellow" or "ReviewCommentBorder"
+    local size = vim.fn.strdisplaywidth(line.heading or line.text)
+    if boxed and line.heading then
+      local text = (line.first and "╭─[" or "├─[") .. line.heading .. "]" .. ("─"):rep(inner - size - 1) .. (line.first and "╮" or "┤")
+      push(text, border, #text)
+    elseif boxed then
+      local text = "│ " .. line.text .. (" "):rep(inner - size) .. " │"
+      push(text, border, #text)
+    elseif line.heading then
+      local corner = (not line.first or on_line) and "├── " or "╭── "
+      push(corner .. line.heading .. " " .. ("─"):rep(width - size - 5), border, #corner, #corner + #line.heading)
+    else
+      push("│  " .. line.text, border, #"│")
+    end
+  end
+  push(boxed and "╰" .. ("─"):rep(inner + 2) .. "╯" or "╰" .. ("─"):rep(width - 1), border, 0, 0)
   return rows
 end
 
