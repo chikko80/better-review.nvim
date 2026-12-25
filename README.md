@@ -147,7 +147,7 @@ One marked file or one comment is enough: it counts for all commits up to the ne
 - With only some commits shown, comments on lines that are not in them are left out, the file list says how many. A comment written there is sent for these commits, and GitLab moves it to its place in the whole merge request. If a later commit changed that line, it is shown at the top of the file, "on an older version".
 - A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
 - What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
-- The description is shown in the right half, tables in it as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
+- Side by side the description goes over both halves, so `/` and copying see only the half they are in; `zs` (one column) helps. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
 - Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.

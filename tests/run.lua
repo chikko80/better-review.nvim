@@ -792,6 +792,13 @@ test("the description: a little markdown, wrapped", function()
   eq(marked("aaaa **bbbb cccccccccccc** d", 10), { { "bbbb", "Header" }, { "cccccccccc", "Header" }, { "cc", "Header" } }) -- over several rows
   eq(marked("2 * 3 ** 4, `open [x] _y_"), {})
 
+  local row = description.rows("aä日本 [link](http://x) end", 80)[2]
+  description.split({ row }, { { "old", 4 }, { "divider", 1 }, { "numbers", 7 } })
+  eq({ row.parts.old.text, row.parts.divider.text, row.parts.numbers.text, row.parts.new.text }, { " aä ", " ", "日本 li", "nk end" })
+  eq({ row.parts.numbers.marks[1].from, row.parts.numbers.marks[1].to, row.parts.new.marks[1].from, row.parts.new.marks[1].to, row.parts.new.marks[1].url },
+    { 7, 9, 0, 2, "http://x" })
+  eq(description.chunks(row.parts.new, "B")[2], { "k", { "B", "ReviewLink" } })
+
   local long = table.concat(vim.split(("x"):rep(20), ""), "\n\n")
   eq({ #description.rows(long, 80), description.rows(long, 80)[13].text }, { 13, " ⋯ 28 more lines" })
   eq(description.rows(long, 80, true)[41].text, " ▲ show less")
@@ -807,14 +814,20 @@ test("the description is above everything, and nothing jumps when it comes", fun
   json.description = text
   write(temp .. "/mr.json", vim.json.encode(json))
   vim.cmd("Review 5")
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  local function has(whole) -- a row over both halves
+    return vim.iter(view.rows):any(function(row)
+      return row.kind == "about" and row.text == whole
+    end)
+  end
   wait("description", function()
-    return vim.fn.search("About carts, see the plan", "nw") > 0
+    return has(" About carts, see the plan")
   end)
   eq({ line(), vim.fn.winline() }, { "line ten", before })
 
   keys("gg")
-  eq(line(), " Description")
-  local link = vim.iter(vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, { details = true })):find(function(mark)
+  eq({ line(), vim.fn.getbufline(view.buf.old, 1)[1]:sub(1, 13) }, { "", " Description " })
+  local link = vim.iter(vim.api.nvim_buf_get_extmarks(view.buf.old, -1, 0, -1, { details = true })):find(function(mark)
     return mark[4].url
   end)
   eq(link[4].url, "https://gitlab.example.com/acme/web/shop/uploads/plan.md")
@@ -825,27 +838,41 @@ test("the description is above everything, and nothing jumps when it comes", fun
     assert(said(says), key)
   end
   eq(vim.uv.fs_stat(temp .. "/posts.log"), posts)
-  eq(vim.fn.search("more lines"), 13)
+  eq(vim.fn.getbufline(view.buf.old, 13)[1]:match("more lines"), "more lines")
+  keys("13G")
   keys("<CR>")
-  eq({ vim.fn.line("."), vim.fn.search("show less", "n") }, { 13, 24 })
+  eq({ vim.fn.line("."), vim.fn.getbufline(view.buf.old, 24)[1]:match("show less") }, { 13, "show less" })
   keys("23Gzs") -- the other layout keeps it open, and the place
   eq({ vim.fn.line("."), line() }, { 23, " • point" })
   keys("zszf")
   eq(vim.fn.line("."), 13)
+  eq(line(), "")
   keys("}")
   assert(line():find("[M]", 1, true) or line():find("[A]", 1, true), line())
 
+  local long = "About " .. ("carts "):rep(30)
+  json.description = long
+  write(temp .. "/mr.json", vim.json.encode(json))
+  vim.cmd("Review 5")
+  local function longest()
+    return vim.iter(view.rows):fold(0, function(most, row)
+      return row.kind == "about" and math.max(most, #row.text) or most
+    end)
+  end
+  wait("a long line over both halves", function()
+    return longest() > 100
+  end)
   vim.o.columns = 100
   vim.cmd("doautocmd WinResized")
   wait("wrapped again", function()
-    return vim.fn.search("About carts, see the$", "nw") > 0 or vim.fn.search("About carts, see$", "nw") > 0
+    return longest() > 0 and longest() < 100
   end)
   vim.o.columns = 160
   vim.cmd("doautocmd WinResized")
   write(temp .. "/mr.json", mr_json(head))
   vim.cmd("Review 5")
   wait("no description", function()
-    return vim.fn.search("^ Description", "nw") == 0
+    return longest() == 0
   end)
 end)
 

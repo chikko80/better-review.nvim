@@ -136,6 +136,8 @@ function M.text(row, side)
       .. (row.comments and count(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
+  elseif row.parts then
+    return row.parts[side].text
   elseif row.kind == "comment" or row.kind == "about" then
     return side == row.side and row.text or ""
   elseif row.kind == "gap" then

@@ -3,7 +3,6 @@
 local wrap = require("review.threads").wrap
 local M = {}
 local SHORT = 12 -- rows that a long one starts with
-local WIDEST = 100 -- longer lines are hard to read
 
 ---Bold, code and links of one paragraph
 ---@return string text without the markdown
@@ -86,7 +85,6 @@ function M.rows(text, width, open)
   if text == "" then
     return {}
   end
-  width = math.min(width, WIDEST)
   local rows = {}
   local function push(line, marks)
     rows[#rows + 1] = { kind = "about", side = "new", text = " " .. line, marks = marks or {} }
@@ -174,6 +172,55 @@ function M.rows(text, width, open)
     end
   end
   return rows
+end
+
+---Cuts the rows where the halves meet, so that they look like one line over both. A row gets `parts`: "old" and "new"
+---go into the buffers, "divider" and "numbers" are drawn between them.
+---@param widths { [1]: string, [2]: integer }[] each part but the last one, "new"
+function M.split(rows, widths)
+  for _, row in ipairs(rows) do
+    row.parts = {}
+    local at = 0
+    local function cut(name, width)
+      local size, used = 0, 0
+      for _, char in ipairs(vim.fn.split(row.text:sub(at + 1), "\\zs")) do
+        local cells = vim.fn.strdisplaywidth(char)
+        if width and used + cells > width then
+          break
+        end
+        size, used = size + #char, used + cells
+      end
+      local part = { text = row.text:sub(at + 1, at + size) .. (" "):rep((width or 0) - used), marks = {} }
+      for _, mark in ipairs(row.marks) do
+        local from, to = math.max(mark.from - at, 0), mark.to and math.min(mark.to - at, size)
+        if from < (to or #part.text + 1) then
+          table.insert(part.marks, { from = math.min(from, #part.text), to = to, group = mark.group, url = mark.url })
+        end
+      end
+      row.parts[name], at = part, at + size
+    end
+    for _, part in ipairs(widths) do
+      cut(part[1], part[2])
+    end
+    cut("new")
+  end
+end
+
+---A part as pieces of text with their highlight groups
+---@return { [1]: string, [2]: string[] }[]
+function M.chunks(part, background)
+  local out, at = {}, 0
+  for _, char in ipairs(vim.fn.split(part.text, "\\zs")) do
+    local groups = { background }
+    for _, mark in ipairs(part.marks) do
+      if mark.from <= at and at < (mark.to or math.huge) then
+        table.insert(groups, mark.group)
+      end
+    end
+    table.insert(out, { char, groups })
+    at = at + #char
+  end
+  return out
 end
 
 return M

@@ -7,6 +7,7 @@ local diff = require("review.diff")
 local rows = require("review.rows")
 local syntax = require("review.syntax")
 local threads = require("review.threads")
+local description = require("review.description")
 
 local api = vim.api
 local ns = api.nvim_create_namespace("review")
@@ -137,7 +138,7 @@ local function draw_row(view, win, buf, lnum)
     return row[side] and draw_code(win, buf, lnum, row, side)
   end
   if row.kind == "about" then -- its colors are in the buffer, see render()
-    return row.side == side and mark_row(win, buf, lnum, "ReviewComment")
+    return (row.parts or row.side == side) and mark_row(win, buf, lnum, "ReviewComment")
   end
   if row.kind == "comment" then
     if row.side == side then
@@ -168,8 +169,19 @@ local function draw_row(view, win, buf, lnum)
   end
 end
 
+---The background of a row of the description, between the halves
+local function about_group(view, lnum)
+  return api.nvim_win_get_cursor(view.win.new)[1] == lnum and "ReviewCommentCursor" or "ReviewComment"
+end
+
 local function draw_divider_row(view, buf, lnum)
-  local row = view.rows[vim.fn.getwininfo(view.win.old)[1].topline + lnum]
+  local at = vim.fn.getwininfo(view.win.old)[1].topline + lnum
+  local row = view.rows[at]
+  if row and row.parts then
+    return api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
+      ephemeral = true, virt_text_win_col = 0, virt_text = description.chunks(row.parts.divider, about_group(view, at)),
+    })
+  end
   local text = row and row.kind == "header" and header_rule(view, row)
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
     ephemeral = true, virt_text_win_col = 0,
@@ -183,8 +195,10 @@ api.nvim_set_decoration_provider(ns, {
     for buf, view in pairs(by_buf) do
       if buf == view.buf.divider and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old or -1) then
         local old = api.nvim_win_call(view.win.old, vim.fn.winsaveview)
-        local shown = { old.topline, old.leftcol, view.rows }
-        if not view.shown or shown[1] ~= view.shown[1] or shown[2] ~= view.shown[2] or shown[3] ~= view.shown[3] then
+        local lnum = api.nvim_win_get_cursor(view.win.new)[1]
+        local cursor = view.rows[lnum] and view.rows[lnum].parts and lnum -- its background goes over both halves
+        local shown = { old.topline, old.leftcol, view.rows, cursor or 0 }
+        if not view.shown or shown[1] ~= view.shown[1] or shown[2] ~= view.shown[2] or shown[3] ~= view.shown[3] or shown[4] ~= view.shown[4] then
           view.shown = shown -- only then: every redraw asked for here causes another one
           api.nvim__redraw({ win = view.win.divider, valid = false })
         end
@@ -221,6 +235,15 @@ function M.numbers()
     local text = side == "new" and vim.fn.strcharpart(right, 0, NUMBERS_WIDTH)
       or "  " .. ("═"):rep((view.one_column and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH) - 3) .. " "
     return "%#" .. (side == "new" and header_group(text) or "ReviewHeaderLine") .. "#" .. text:gsub("%%", "%%%%")
+  end
+  if row and row.parts and side == "new" then
+    return vim.iter(description.chunks(row.parts.numbers, about_group(view, vim.v.lnum))):map(function(chunk)
+      local groups = "%#" .. chunk[2][1] .. "#"
+      for i = 2, #chunk[2] do
+        groups = groups .. "%$" .. chunk[2][i] .. "$" -- on top of the one before
+      end
+      return groups .. (chunk[1] == "%" and "%%" or chunk[1])
+    end):join("")
   end
   local number = row and row[side]
   local bar = " "
@@ -749,6 +772,24 @@ function View:comment_width()
   return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - numbers - 2)
 end
 
+---The rows of the description. Side by side it goes over both halves.
+function View:about_rows(width)
+  local old = not self.one_column and self.win.old
+  if not (old and api.nvim_win_is_valid(old)) then
+    return description.rows(self.description, width, self.description_open)
+  end
+  local left = math.max(1, api.nvim_win_get_width(old) - NUMBERS_WIDTH)
+  local about = description.rows(self.description, left + 1 + NUMBERS_WIDTH + width, self.description_open)
+  description.split(about, { { "old", left }, { "divider", 1 }, { "numbers", NUMBERS_WIDTH } })
+  return about
+end
+
+---What the text was wrapped for
+function View:widths()
+  local old = self.win.old
+  return self:comment_width() .. " " .. (old and api.nvim_win_is_valid(old) and api.nvim_win_get_width(old) or 0)
+end
+
 ---@param before table? the row to stay on, if not the one under the cursor
 function View:render(before)
   self:save_position()
@@ -756,8 +797,8 @@ function View:render(before)
   local at_top = not before and view.lnum == 1 and view.topline == 1 -- stays there, also if comments come above the first file
   before = before or self.rows[view.lnum]
   local at, width = threads.index(self.threads, self.files), self:comment_width()
-  self.wrapped = width
-  local about = require("review.description").rows(self.description, width, self.description_open)
+  self.wrapped = self:widths()
+  local about = self:about_rows(width)
   self.all = rows.build(self.files, self.unfolded, self.folded, function(...)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
@@ -817,12 +858,14 @@ function View:fill()
       return rows.text(row, side_of(self, self.buf[side], row))
     end, self.rows))
   end
-  api.nvim_buf_clear_namespace(self.buf.new, ns, 0, -1)
-  for i, row in ipairs(self.rows) do
-    for _, mark in ipairs(row.marks or {}) do
-      api.nvim_buf_set_extmark(self.buf.new, ns, i - 1, mark.from, {
-        end_row = mark.to and i - 1 or i, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url,
-      })
+  for _, side in ipairs({ "old", "new" }) do
+    api.nvim_buf_clear_namespace(self.buf[side], ns, 0, -1)
+    for i, row in ipairs(self.rows) do
+      for _, mark in ipairs(row.parts and row.parts[side].marks or side == "new" and row.marks or {}) do
+        api.nvim_buf_set_extmark(self.buf[side], ns, i - 1, mark.from, {
+          end_row = mark.to and i - 1 or i, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url,
+        })
+      end
     end
   end
   self.current = nil
@@ -1536,7 +1579,7 @@ function View:arrive()
     end
   end
   self:place_divider()
-  if #self.files > 0 and self:comment_width() ~= self.wrapped then
+  if #self.files > 0 and self:widths() ~= self.wrapped then
     self:render() -- wraps the text again
   end
 end
