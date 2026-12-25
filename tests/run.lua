@@ -724,7 +724,7 @@ test("generated files are known by name or by what they say at the top", functio
   eq(generated("a.rs", late), false)
 end)
 
-test("za, zM and zR close files, and nothing in them is lost", function()
+test("za closes files, and nothing in them is lost", function()
   local view = require("review.view").open("test", {})
   local function file(path)
     return { path = path, old_path = path, status = "A", added = 3, removed = 0, old_lines = {}, new_lines = { "a", "b", "c" },
@@ -749,8 +749,8 @@ test("za, zM and zR close files, and nothing in them is lost", function()
   end
   view:jump("comment", 1) -- opens it, also from its own line
   eq(thread_at_cursor(), "t1")
-  view:fold_all(true)
-  eq({ line(), #vim.tbl_filter(function(row) return row.closed end, view.rows) }, { closed, 3 })
+  view:toggle_fold()
+  eq({ line(), #vim.tbl_filter(function(row) return row.closed end, view.rows) }, { closed, 2 })
   view:jump("file", 1)
   view:jump("comment", -1)
   eq(thread_at_cursor(), "t2")
@@ -758,8 +758,6 @@ test("za, zM and zR close files, and nothing in them is lost", function()
   eq(line(), closed)
   view:toggle() -- Enter opens too
   eq(line(), "2.lua [A]")
-  view:fold_all(false)
-  eq(view.folded, { ["1.lua"] = false, ["2.lua"] = false, ["3.lua"] = false })
   view:close()
   open("5") -- it was behind this one
 end)

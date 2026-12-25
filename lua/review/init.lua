@@ -739,8 +739,6 @@ keys = {
     view.review:finish()
   end, "submit the review, approve" },
   { "n", "za", view_key("toggle_fold"), "close the file to one line / open it" },
-  { "n", "zM", view_key("fold_all", true), "close all files" },
-  { "n", "zR", view_key("fold_all", false), "open all files" },
   { "n", "zg", function()
     set("grey_unfolded", vim.g.review_grey_unfolded == false)
     vim.cmd("redraw!")

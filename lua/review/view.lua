@@ -895,14 +895,6 @@ function View:toggle_fold()
   end
 end
 
----@param closed boolean
-function View:fold_all(closed)
-  for _, file in ipairs(self.files) do
-    self.folded[file.path] = closed
-  end
-  self:render()
-end
-
 ---What a new comment is about: the selected lines, or the one under the cursor.
 ---@return { thread: table?, note: table?, file: table?, side: string?, line: integer?, from: integer?, first: table? }? first: see threads.lua
 function View:commented()

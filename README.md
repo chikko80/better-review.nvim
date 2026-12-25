@@ -85,7 +85,6 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |
 | `za` | close the file to one line, or open it; also in the file list |
-| `zM` `zR` | close, open all files |
 | `zg` | unfolded code: grey, or normal syntax colors; remembered |
 | `zs` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
@@ -124,7 +123,7 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 
 ## Known limits
 
-- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), closed files neither (`zR` opens all), and removed text is in the left half (`Tab`), or in one column (`zs`) in the same window.
+- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), closed files neither (`za` opens them), and removed text is in the left half (`Tab`), or in one column (`zs`) in the same window.
 - `?` is help, so search backwards with `/` and `N`. `Tab` is taken too, so `Ctrl-i` does not work inside the review.
 - Yanking over several rows also takes the empty rows that keep both halves aligned.
 - Reviewed marks are kept on this computer only (in `stdpath("state")`), GitLab does not know them.
