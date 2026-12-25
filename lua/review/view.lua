@@ -333,7 +333,7 @@ function View:render_files()
     local lnum = #lines
     self.items[lnum + 1] = item
     if item.file then
-      local status, box = item.file.status, item.file.reviewed and "☑" or "☐"
+      local status, box = item.file.status, item.file.reviewed and "✓" or "▢"
       local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
       lines[lnum + 1] = ("%s%s %s %s"):format(indent, box, status, item.name)
       local from = #indent + #box
