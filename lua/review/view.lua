@@ -362,6 +362,61 @@ local code_options = {
   statuscolumn = "%!v:lua.require'review.view'.numbers()", scrollbind = true, cursorbind = true,
 }
 
+---What a tick of the mouse wheel does. Without this it scrolls only the half under the mouse: 'scrollbind'
+---follows the window with the cursor.
+---@param key string <ScrollWheelDown> or <ScrollWheelUp>
+function View:wheel(key)
+  local win, current = vim.fn.getmousepos().winid, api.nvim_get_current_win()
+  if win ~= self.win.old and win ~= self.win.new then
+    return key
+  end
+  if current == self.win.old or current == self.win.new then
+    win = current
+  end
+  local lines = tonumber(vim.o.mousescroll:match("ver:(%d+)")) or 3
+  if lines == 0 then
+    return ""
+  end
+  return ("<Cmd>call win_execute(%d, 'normal! %d' .. \"\\%s\")<CR>"):format(win, lines,
+    key == "<ScrollWheelDown>" and "<C-e>" or "<C-y>")
+end
+
+---Sideways: both halves show the same columns. Up and down is done by 'scrollbind'.
+---@param scrolled table<string, table> |v:event| of WinScrolled
+function View:follow_sideways(scrolled)
+  local from, to = self.win.old, self.win.new
+  local function moved(win)
+    return scrolled[tostring(win)] and scrolled[tostring(win)].leftcol ~= 0
+  end
+  if not moved(from) or (moved(to) and api.nvim_get_current_win() == to) then
+    from, to = to, from
+  end
+  if not moved(from) then
+    return
+  end
+  local leftcol = api.nvim_win_call(from, vim.fn.winsaveview).leftcol
+  api.nvim_win_call(to, function()
+    local view = vim.fn.winsaveview()
+    if view.leftcol == leftcol then
+      return
+    end
+    -- The cursor has to be in the shown part too, or nvim scrolls back to it
+    local function width(lnum)
+      return vim.fn.strdisplaywidth(vim.fn.getline(lnum))
+    end
+    local lnum = view.lnum
+    if width(lnum) <= leftcol then -- too short to be seen: take the longest line, like nvim does
+      for l = vim.fn.line("w0"), vim.fn.line("w$") do
+        lnum = width(l) > width(lnum) and l or lnum
+      end
+    end
+    local last = leftcol + api.nvim_win_get_width(0) - vim.fn.getwininfo(to)[1].textoff
+    local shown = math.min(math.max(vim.fn.virtcol({ lnum, view.col + 1 }), leftcol + 1), last)
+    local col = math.max(0, vim.fn.virtcol2col(0, lnum, shown) - 1)
+    vim.fn.winrestview({ topline = view.topline, leftcol = leftcol, lnum = lnum, col = col, curswant = col })
+  end)
+end
+
 function View:switch_window()
   local order = { self.win.files, self.win.old, self.win.new }
   for i, win in ipairs(order) do
@@ -424,6 +479,11 @@ function M.open(title, keys)
         key[3](self)
       end, { buffer = buf, nowait = true, desc = key[4] })
     end
+    for _, key in ipairs({ "<ScrollWheelDown>", "<ScrollWheelUp>" }) do
+      vim.keymap.set({ "n", "x" }, key, function()
+        return self:wheel(key)
+      end, { buffer = buf, expr = true })
+    end
   end
   options(self.win.new, self.buf.new, code_options)
   api.nvim_buf_delete(empty, { force = true })
@@ -462,6 +522,11 @@ function M.open(title, keys)
       end
     end)
   end
+  on("WinScrolled", {}, function()
+    if not self.closed and api.nvim_get_current_tabpage() == self.tab then
+      self:follow_sideways(vim.v.event)
+    end
+  end)
   on("WinClosed", {}, function(event)
     local win = tonumber(event.match)
     if win == self.win.new or win == self.win.old or win == self.win.files then

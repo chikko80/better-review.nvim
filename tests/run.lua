@@ -317,6 +317,53 @@ test("both halves stay together, and moving works", function()
   end
 end)
 
+test("scrolling the side without the cursor moves both", function()
+  -- Mouse and WinScrolled need a real screen, so this one runs in a second nvim
+  local socket = temp .. "/nvim.sock"
+  local job = vim.fn.jobstart({ vim.v.progpath, "--clean", "--listen", socket }, {
+    pty = true, width = 160, height = 40, env = { TERM = "xterm-256color" },
+  })
+  wait("second nvim", function()
+    return vim.uv.fs_stat(socket) ~= nil
+  end)
+  local child = vim.fn.sockconnect("pipe", socket, { rpc = true })
+  local function lua(code, ...)
+    return vim.rpcrequest(child, "nvim_exec_lua", code, { ... })
+  end
+  lua([=[
+    vim.opt.rtp:prepend(...)
+    vim.o.scrolloff = 4
+    view = require("review.view").open("test", {})
+    for _, name in ipairs({ "old", "new" }) do
+      local lines = {}
+      for i = 1, 300 do
+        lines[i] = i % 3 == 0 and ("x"):rep(200) or "short"
+      end
+      vim.bo[view.buf[name]].modifiable = true
+      vim.api.nvim_buf_set_lines(view.buf[name], 0, -1, false, lines)
+    end
+  ]=], root)
+  for i, side in ipairs({ "old", "new" }) do
+    local column = lua([=[
+      local side = ...
+      vim.o.mouse = "a"
+      vim.api.nvim_set_current_win(view.win[side == "old" and "new" or "old"])
+      return vim.api.nvim_win_get_position(view.win[side])[2] + 10
+    ]=], side)
+    for _ = 1, 20 do
+      vim.rpcrequest(child, "nvim_input_mouse", "wheel", "down", "", 0, 20, column)
+    end
+    local topline = 20 * 3 * i + 1
+    wait("both sides together after scrolling " .. side, function()
+      return vim.deep_equal({ topline, topline }, lua([=[
+        return { vim.fn.getwininfo(view.win.old)[1].topline, vim.fn.getwininfo(view.win.new)[1].topline }
+      ]=]))
+    end)
+  end
+  vim.fn.chanclose(child)
+  vim.fn.jobstop(job)
+end)
+
 test("Enter shows the whole file, and only its changes again", function()
   keys("gg/line ten<CR>")
   local folded = vim.api.nvim_buf_get_lines(0, 0, -1, false)
