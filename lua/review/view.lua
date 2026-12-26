@@ -408,7 +408,11 @@ local function title_of(view, win, on_top)
   mode = mode ~= "" and " " .. mode .. "%*" or ""
   local file = view.current
   if not file then
-    return "%*" .. line .. " %#ReviewPath#" .. escape(view.title) .. mode .. " %*"
+    local title, room = view.title, vim.fn.winwidth(win) - #winbar_cells(mode) - 4
+    if vim.fn.strdisplaywidth(title) > room then -- nvim would cut its start
+      title = room > 10 and vim.fn.strcharpart(title, 0, room - 1) .. "…" or ""
+    end
+    return "%*" .. line .. " %#ReviewPath#" .. escape(title) .. mode .. " %*"
   end
   if view.one_file then -- the line above the file says it already
     return "%*" .. line .. mode
@@ -587,6 +591,9 @@ function View:show_current()
   if self.current_mark then
     api.nvim_buf_del_extmark(buf, ns, self.current_mark)
     self.current_mark = nil
+  end
+  if not self.current and self.win.files and api.nvim_get_current_win() ~= self.win.files then
+    api.nvim_win_set_cursor(self.win.files, { 1, 0 }) -- its line looks marked too
   end
   for lnum, item in pairs(self.items) do
     if self.current and item.file == self.current then

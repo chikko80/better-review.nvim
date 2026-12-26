@@ -1409,6 +1409,37 @@ test("comments on a whole file and on the whole merge request", function()
   type_comment("gg/^line ten<CR>C", "all of it, at once")
   wait("post", function() return #posts() == before + 1 end)
   eq(posts()[before + 1], { body = "all of it, at once" })
+
+  -- On a comment on everything, no file is marked in the list
+  local list_win = vim.fn.bufwinid("review://files/")
+  local function marked()
+    return #vim.tbl_filter(function(mark)
+      return mark[4].line_hl_group == "ReviewCurrent"
+    end, vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(list_win), -1, 0, -1, { details = true }))
+  end
+  keys("gg/^line ten<CR>")
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+  eq({ marked(), vim.api.nvim_win_get_cursor(list_win)[1] > 1 }, { 1, true })
+  keys("gg")
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+  eq({ line():find("src/", 1, true), marked(), vim.api.nvim_win_get_cursor(list_win)[1] }, { nil, 0, 1 })
+
+  -- There the top line has the title: a long one is cut at its end, and the badges stay
+  local old_json = table.concat(vim.fn.readfile(temp .. "/mr.json"), "\n")
+  local json = vim.json.decode(old_json)
+  json.title = "Start " .. ("of a long title "):rep(10)
+  write(temp .. "/mr.json", vim.json.encode(json))
+  open("5")
+  local function bar()
+    return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str
+  end
+  wait("title", function() return bar():find("Start", 1, true) or bar():find("long title", 1, true) end)
+  keys("ggR")
+  assert(bar():find("Start of a", 1, true) and bar():find("…  REVIEW · 0 not sent", 1, true), bar())
+  keys("R")
+  write(temp .. "/mr.json", old_json)
+  open("5")
+  wait("old title", function() return not bar():find("long title", 1, true) end)
   keys("R")
   type_comment("gg/^src.cart.lua<CR>c", "the file")
   type_comment("gg/^line ten<CR>C", "all of it")
