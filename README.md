@@ -2,7 +2,7 @@
 
 Review GitLab merge requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
-![The list of merge requests with what is ready to merge and what is reviewed, then one of them: next change, file reviewed, next file, one column](assets/open.gif)
+![The list of merge requests with what is ready to merge and what is reviewed, then one of them: next change, file reviewed, next file, one column](https://github.com/user-attachments/assets/a657b8e4-c902-4a88-99cb-e86134e27131)
 
 The list says what is ready to merge, and what you have reviewed. The project in these recordings is made up, waiting is cut short, and the yellow captions are only there.
 
@@ -10,7 +10,7 @@ What comes later is in [FEATURES.md](FEATURES.md). Only GitLab is supported for 
 
 ## LSP support
 
-![Go to definition on a function from the merge request jumps to it in the review; on one from another file it opens a floating window](assets/lsp.gif)
+![Go to definition on a function from the merge request jumps to it in the review; on one from another file it opens a floating window](https://github.com/user-attachments/assets/58ada0c7-2d2c-4104-a25b-492af1412db5)
 
 `gd` on a name goes to its definition, `Ctrl-o` comes back:
 
@@ -21,7 +21,7 @@ There is nothing to set up here: it asks the language servers of your own config
 
 ## Comments
 
-![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](assets/comment.gif)
+![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](https://github.com/user-attachments/assets/3f1c64e5-5041-47fe-b317-4613642bd73a)
 
 A comment is posted on GitLab right away, or, in a review (`R`), kept here until you send them all together (`S`).
 
@@ -97,7 +97,7 @@ A link also works from another project, if the linked one is checked out next to
 
 ## Local changes
 
-![Local changes with a comment on all of them, one on a file, and the list of both](assets/local.gif)
+![Local changes with a comment on all of them, one on a file, and the list of both](https://github.com/user-attachments/assets/f10de05b-207d-4aec-9f6c-bf095bc7b9a1)
 
 `C` comments on everything, `c` on the name of a file comments on that file, `A` lists the comments.
 
@@ -114,7 +114,7 @@ A link also works from another project, if the linked one is checked out next to
 
 ## Agents
 
-![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](assets/agent.gif)
+![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](https://github.com/user-attachments/assets/e6fb83a6-8346-421d-9c71-e0333597e89c)
 
 `S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. In a merge request there are three ways:
 
@@ -131,7 +131,7 @@ Then you pick the session. Those in the folder of the review come first, then th
 - Comments that are only here work like those on GitLab: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
 
-![A question about four selected lines, and Claude's answer in a floating window](assets/ask.gif)
+![A question about four selected lines, and Claude's answer in a floating window](https://github.com/user-attachments/assets/5d4cea25-d3e2-481e-8cbc-e48370350aaa)
 
 `V`, then `a` asks Claude something about the selected lines. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it.
 
@@ -217,7 +217,7 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Since your last review
 
-![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](assets/new.gif)
+![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](https://github.com/user-attachments/assets/64d94aef-6c25-477c-b49c-eb6aae676295)
 
 Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
 
