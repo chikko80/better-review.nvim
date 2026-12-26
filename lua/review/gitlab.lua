@@ -21,11 +21,11 @@ function M.cached(repo, iid)
 end
 
 local OPEN_MRS = "query($path: ID!) { project(fullPath: $path) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
-  .. "iid title draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
+  .. "iid title targetBranch draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
   .. "headPipeline { status } author { name } } } } }"
 
 ---The open merge requests, last changed first.
----@param cb fun(err: string?, mrs: { iid: integer, title: string, author: string, head: string?, merge: table, open: integer }[]?)
+---@param cb fun(err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, merge: table, open: integer }[]?)
 function M.open_mrs(repo, cb)
   -- shortcut: the newest 100 only, read more pages once a project has more open ones
   run({ "glab", "api", "graphql", "-f", "query=" .. OPEN_MRS, "-f", "path=" .. repo.path }, { cwd = repo.root }, function(err, out)
@@ -39,7 +39,7 @@ function M.open_mrs(repo, cb)
     end
     cb(nil, vim.tbl_map(function(mr)
       return {
-        iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha,
+        iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha, target = mr.targetBranch,
         open = (mr.resolvableDiscussionsCount or 0) - (mr.resolvedDiscussionsCount or 0),
         merge = { -- see merge.lua
           state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
@@ -173,7 +173,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?)
 function M.send(repo, iid, comment, cb)
@@ -218,6 +218,13 @@ function M.set_draft(repo, iid, draft, cb)
       end
       cb(errors[1])
     end)
+end
+
+---Merges it the way the merge request and the project are set up (squash, delete the branch)
+---@param head string GitLab refuses if there are newer commits than this one
+---@param cb fun(err: string?)
+function M.merge(repo, iid, head, cb)
+  post(repo, endpoint_of(repo, iid, "/merge"), { sha = head }, cb, "PUT")
 end
 
 ---@param head string GitLab refuses if there are newer commits than this one

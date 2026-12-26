@@ -309,8 +309,53 @@ test("picks from the open merge requests", function()
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE", draft = false } })
   toggle({ data = { mergeRequestSetDraft = { errors = {} } } })
   wait("changed", function() return refreshed == 3 end)
+  eq(#items, 1) -- the others are not open any more
+  eq(vim.trim(opts.format_item(items[1])), "!5  ○ to review  ✓ ready  Better cart  (Bo)")
+
+  -- Merging
+  local asked
+  vim.fn.confirm = function(question) asked = question return yes end
+  local function mr(extra)
+    return vim.tbl_extend("force", { iid = "5", title = "Better cart", targetBranch = "main", diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }, extra or {})
+  end
+  local function merges()
+    return #vim.tbl_filter(function(l) return l:find("/merge -X PUT", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  ---@param before table in the list
+  ---@param after table what GitLab says then
+  local function merge(before, after, message)
+    messages, opts, asked = {}, nil, nil
+    answer({ before })
+    vim.cmd("Review")
+    wait("list", function() return opts end)
+    answer({ after })
+    opts.snacks.actions.review_merge(picker, { item = items[1] })
+    wait(message, function() return said(message) end)
+  end
+  merge(mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true }), mr(), "not ready: ◌ draft")
+  merge(mr({ resolvableDiscussionsCount = 1 }), mr(), "not ready: ◆ 1 thread")
+  merge(mr({ detailedMergeStatus = vim.NIL }), mr(), "not ready")
+  eq(asked, nil)
+  merge(mr(), mr({ headPipeline = { status = "FAILED" } }), "not ready: ✗ pipeline failed")
+  merge(mr(), mr({ diffHeadSha = "newer" }), "has just changed")
+  assert(asked:find("into main", 1, true) and asked:find("not reviewed all", 1, true), asked)
+  store.write(id .. "5", "reviewed", { head = "abc" })
+  yes = 2
+  opts.snacks.actions.review_merge(picker, { item = vim.tbl_extend("force", items[1], { head = "abc" }) })
+  assert(not asked:find("not reviewed", 1, true), asked)
+  vim.wait(100)
+  eq(merges(), 0)
+  yes = 1
+  merge(mr(), mr(), "Merged !5 into main")
+  eq(merges(), 1)
+  local bodies = vim.fn.readfile(temp .. "/posts.log")
+  eq(vim.json.decode(bodies[#bodies]), { sha = "abc" })
+  store.write(id .. "5", "reviewed", vim.empty_dict())
+  vim.fn.delete(temp .. "/posts.log")
+  answer({ -- as before, for the next picks
+    { iid = "7", title = "Other", author = { name = "Ann" } }, { iid = "5", title = "Better cart", author = { name = "Bo" } },
+  })
   vim.fn.confirm = confirm
-  eq(vim.trim(opts.format_item(items[2])), "!5   ○ to review    ✓ ready  Better cart  (Bo)")
   local calls = vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   assert(vim.endswith(calls[#calls], "-f path=acme/web/shop -f iid=5 -F draft=false"), calls[#calls])
   vim.ui.select = function(list, o, on_choice)
@@ -2478,12 +2523,12 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
-test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, and approving", function()
+test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")
       or vim.startswith(call, "api graphql -f query=mutation(") and call:find("mergeRequestSetDraft", 1, true), call)
   end

@@ -57,4 +57,11 @@ function M.lines(state, open)
   return #out > 0 and out or { { "✓ ready", "ReviewGreen" } }
 end
 
+---@return boolean
+---@return { [1]: string, [2]: string }[] lines why not
+function M.is_ready(state, open)
+  local lines = M.lines(state, open)
+  return state.status == "mergeable" and #lines == 1 and lines[1][2] == "ReviewGreen", lines
+end
+
 return M

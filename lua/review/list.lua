@@ -33,12 +33,36 @@ end
 
 local function title()
   local hidden = vim.g.review_hide_drafts == true
-  return ("Open merge requests%s · Ctrl-d %s drafts · Ctrl-Shift-d draft/ready"):format(hidden and ", no drafts" or "", hidden and "show" or "hide")
+  return ("Open merge requests%s · Ctrl-d %s drafts · Ctrl-Shift-d draft/ready · Ctrl-Shift-m merge"):format(hidden and ", no drafts" or "", hidden and "show" or "hide")
+end
+
+---Asks GitLab for the list again
+---@param mrs table[] is changed in place, the ones that are not open any more are gone
+---@param done fun()
+local function update(repo, mrs, done)
+  gitlab.open_mrs(repo, function(err, new)
+    if err then
+      return vim.notify("The list is not up to date: " .. err, vim.log.levels.WARN)
+    end
+    local by_iid, count = {}, 0
+    for _, mr in ipairs(new) do
+      by_iid[mr.iid] = mr
+    end
+    for i = 1, #mrs do -- the order stays, the cursor is on one of them
+      local mr = by_iid[mrs[i].iid]
+      mrs[i] = nil
+      if mr then
+        count = count + 1
+        mrs[count] = mr
+      end
+    end
+    done()
+  end)
 end
 
 ---Switches one between draft and ready on GitLab, after asking
----@param done fun() all of `mrs` are what GitLab has now
-local function toggle_draft(repo, mr, mrs, done)
+---@param done fun() it is changed
+local function toggle_draft(repo, mr, done)
   local draft = not mr.merge.draft
   local question = draft and "Make this a draft on GitLab?" or "Mark this as ready on GitLab, for everyone?"
   if vim.fn.confirm(("%s\n!%d %s"):format(question, mr.iid, mr.title), "&Yes\n&No", 1) ~= 1 then
@@ -48,18 +72,50 @@ local function toggle_draft(repo, mr, mrs, done)
     if err then
       return vim.notify(("GitLab did not change !%d: %s"):format(mr.iid, err), vim.log.levels.ERROR)
     end
-    gitlab.open_mrs(repo, function(list_err, new)
-      if list_err then
-        return vim.notify("Changed, but the list is not up to date: " .. list_err, vim.log.levels.WARN)
+    done()
+  end)
+end
+
+---Merges one that is ready, after asking
+---@param mrs table[] see update
+---@param reviewed boolean the user has reviewed all of it
+---@param done fun() the list has changed
+local function merge(repo, mr, mrs, reviewed, done)
+  local iid, head = mr.iid, mr.head
+  local function is_ready(now)
+    local ready, lines = require("review.merge").is_ready(now.merge, now.open)
+    if not ready then
+      vim.notify(("Not merged, !%d is not ready: %s"):format(iid, text_of(lines)), vim.log.levels.WARN)
+    end
+    return ready
+  end
+  if not is_ready(mr) then
+    return
+  end
+  local question = ("Merge this into %s? This cannot be undone.%s\n!%d %s"):format(
+    mr.target, reviewed and "" or " You have not reviewed all of it.", iid, mr.title)
+  if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
+    return
+  end
+  update(repo, mrs, function() -- the list may be old
+    done()
+    local now = vim.iter(mrs):find(function(other)
+      return other.iid == iid
+    end)
+    if not now then
+      return vim.notify(("Not merged, !%d is not open any more"):format(iid), vim.log.levels.WARN)
+    elseif now.head ~= head or now.target ~= mr.target then
+      return vim.notify(("Not merged, !%d has just changed: look at it again"):format(iid), vim.log.levels.WARN)
+    elseif not is_ready(now) then
+      return
+    end
+    vim.notify(("Merging !%d…"):format(iid))
+    gitlab.merge(repo, iid, head, function(err)
+      if err then
+        return vim.notify(("GitLab did not merge !%d: %s"):format(iid, err), vim.log.levels.ERROR)
       end
-      local by_iid = {}
-      for _, other in ipairs(new) do
-        by_iid[other.iid] = other
-      end
-      for i, old in ipairs(mrs) do -- the same places, the cursor is on one of them
-        mrs[i] = by_iid[old.iid] or old
-      end
-      done()
+      vim.notify(("Merged !%d into %s"):format(iid, mr.target))
+      update(repo, mrs, done)
     end)
   end)
 end
@@ -75,7 +131,15 @@ function M.show(repo, mrs, on)
       picker:refresh()
     end
   end
-  local keys = { ["<c-d>"] = { "review_hide_drafts", mode = { "n", "i" } }, ["<c-s-d>"] = { "review_toggle_draft", mode = { "n", "i" } } }
+  local function changed(picker)
+    wide = set_columns(mrs, on.last)
+    refresh(picker)
+  end
+  local keys = {
+    ["<c-d>"] = { "review_hide_drafts", mode = { "n", "i" } },
+    ["<c-s-d>"] = { "review_toggle_draft", mode = { "n", "i" } },
+    ["<c-s-m>"] = { "review_merge", mode = { "n", "i" } },
+  }
   local has_keys = package.loaded.snacks ~= nil
   vim.ui.select(mrs, {
     prompt = has_keys and title() or "Open merge requests",
@@ -93,9 +157,17 @@ function M.show(repo, mrs, on)
         end,
         review_toggle_draft = function(picker, item)
           if item then
-            toggle_draft(repo, item.item, mrs, function()
-              wide = set_columns(mrs, on.last)
-              refresh(picker)
+            toggle_draft(repo, item.item, function()
+              update(repo, mrs, function()
+                changed(picker)
+              end)
+            end)
+          end
+        end,
+        review_merge = function(picker, item)
+          if item then
+            merge(repo, item.item, mrs, on.last(item.item) == item.item.head, function()
+              changed(picker)
             end)
           end
         end,
