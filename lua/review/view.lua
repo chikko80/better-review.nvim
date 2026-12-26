@@ -1119,6 +1119,7 @@ function View:commented()
 end
 
 ---Enter. In the code: shows all of the file or only its changes; on hidden lines, shows just those.
+---On the name of a file that starts closed (reviewed, generated): opens and closes it.
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
   local row = self:row()
@@ -1132,6 +1133,8 @@ function View:toggle()
     local path = row.file.path
     if self.folded[path] then
       self.folded[path] = false
+    elseif row.kind == "header" and (row.file.reviewed or diff.is_generated(row.file)) then
+      self.folded[path] = true -- as it was before Enter
     elseif row.kind == "gap" then
       self:unfold(row)
     else
