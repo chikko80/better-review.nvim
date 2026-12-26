@@ -4,6 +4,8 @@ Read a GitLab merge request in Neovim: all changes in one long scroll, side by s
 
 A comment is posted on GitLab right away, or, in a review (`R`), kept here until you submit them all together (`S`). What comes later is in [FEATURES.md](FEATURES.md).
 
+Only GitLab is supported for now. GitHub support can be added if there is a need for it, pull requests are welcome.
+
 ## Features
 
 - Pick from the open merge requests, or open one by number or link
