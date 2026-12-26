@@ -194,7 +194,7 @@ api.nvim_set_decoration_provider(ns, {
   -- Not on WinScrolled: that comes too late while scrolling is animated
   on_start = function()
     for buf, view in pairs(by_buf) do
-      if buf == view.buf.divider and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old or -1) then
+      if buf == view.buf.divider and api.nvim_win_is_valid(view.win.new or -1) and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old or -1) then
         local old = api.nvim_win_call(view.win.old, vim.fn.winsaveview)
         local lnum = api.nvim_win_get_cursor(view.win.new)[1]
         local cursor = view.rows[lnum] and view.rows[lnum].parts and lnum -- its background goes over both halves
@@ -1393,8 +1393,11 @@ local function windows_with(buf)
 end
 
 ---A file to show in a window instead of the review: the one that was there before, or any
-local function other_file(win)
+---@param win integer?
+---@param before integer? the buffer that was there before, if the window is closed already
+local function other_file(win, before)
   local bufs = api.nvim_list_bufs()
+  table.insert(bufs, 1, before)
   if win and api.nvim_win_is_valid(win) then
     table.insert(bufs, 1, api.nvim_win_call(win, function()
       return vim.fn.bufnr("#")
@@ -1554,7 +1557,7 @@ function View:detach()
   local function close()
     for _, name in ipairs({ "seam1", "seam2", "divider", "old", "files", "commits" }) do
       if win[name] and api.nvim_win_is_valid(win[name]) and not pcall(api.nvim_win_close, win[name], true) then
-        api.nvim_win_set_buf(win[name], other_file()) -- the last window of nvim
+        api.nvim_win_set_buf(win[name], other_file(nil, self.before and self.before.buf)) -- the last window of nvim
       end
     end
   end
@@ -1568,6 +1571,23 @@ function View:detach()
     close()
   end
   self.win, self.seams = {}, nil
+end
+
+---The review's window was closed (ZZ, :q). If no other file is on the screen, the one from before comes back.
+function View:replace_host()
+  if self.own_tab then
+    return
+  end
+  for _, win in ipairs(api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(self.win.files))) do
+    if api.nvim_win_get_config(win).relative == "" and vim.bo[api.nvim_win_get_buf(win)].buftype == "" then
+      return
+    end
+  end
+  local before = self.before or {}
+  local win = api.nvim_open_win(other_file(nil, before.buf), true, { split = "right", win = self.win.files })
+  if before.files and package.loaded["winbuf.tracker"] then
+    package.loaded["winbuf.tracker"].set_win_bufs(win, before.files)
+  end
 end
 
 ---First half of an update: leaves a window that shows something else now.
@@ -1603,6 +1623,7 @@ function View:leave()
   end
   local moved_to = windows_with(self.buf.new)[1]
   if not moved_to and not host_open then
+    self:replace_host()
     return self:close()
   end
   local newest = self.win.old or self.win.files
@@ -1800,6 +1821,19 @@ function M.open(title, keys, box_keys)
   on({ "BufLeave", "BufWinLeave" }, { buffer = self.buf.new }, function()
     if api.nvim_get_current_win() == self.win.new then
       self:save_position()
+    end
+  end)
+  on("WinClosed", {}, function(args)
+    local win = tonumber(args.match)
+    if win == self.win.new then -- the last moment to ask it
+      self.before = {
+        buf = api.nvim_win_call(win, function()
+          return vim.fn.bufnr("#")
+        end),
+        files = vim.tbl_filter(function(buf)
+          return buf ~= self.buf.new
+        end, vim.w[win].winbuf_bufs or {}),
+      }
     end
   end)
   on("WinScrolled", {}, function()

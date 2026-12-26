@@ -1428,18 +1428,37 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   keys("gg")
 end)
 
+test("closing the window of the review brings the file from before back", function()
+  for _, part in ipairs({ "new", "old" }) do
+    vim.cmd("edit " .. temp .. "/first.txt")
+    vim.cmd("edit " .. temp .. "/code.txt")
+    vim.cmd("silent! only")
+    becomes("code.txt")
+    open("5")
+    becomes("files old new")
+    if part == "old" then
+      keys("<C-w>h")
+    end
+    vim.cmd("quit")
+    vim.cmd("redraw")
+    becomes("code.txt")
+    eq({ vim.wo.winfixwidth, vim.wo.winbar, vim.wo.scrollbind, vim.wo.statuscolumn }, { false, "", false, "" })
+    eq(vim.fn.bufnr("review://") , -1)
+  end
+end)
+
 test("tells how a change on GitLab goes, unless that is off", function()
   local start, info, bad = require("review.status").start, vim.log.levels.INFO, vim.log.levels.ERROR
   local boxes = {}
   _G.Snacks = { config = { notifier = { enabled = true } }, notifier = { notify = function(message, level, o)
-    table.insert(boxes, { message, level, o.timeout, o.id })
+    table.insert(boxes, { message, level, o.timeout, o.id, o.hl and o.hl.border })
   end } }
   messages = {}
   start("doing")("done")
   local id = boxes[1][4]
-  eq(boxes, { { "doing", info, false, id }, { "done", info, nil, id } }) -- one box, that goes away when it is done
+  eq(boxes, { { "doing", info, false, id, "ReviewBlue" }, { "done", info, nil, id, "ReviewGreen" } }) -- one box, that goes away when it is done
   start("doing")("failed", bad)
-  eq({ boxes[4][1], boxes[4][2], boxes[4][4] == id }, { "failed", bad, false })
+  eq({ boxes[4][1], boxes[4][2], boxes[4][4] == id, boxes[4][5] }, { "failed", bad, false })
   eq(messages, {})
   vim.g.review_notify = false
   start("doing")("done")
