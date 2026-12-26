@@ -119,7 +119,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | `vim.g.review_one_file` | `false` | `true`: reviews show one file at a time. `zo` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_column` | `false` | `true`: reviews open in one column. `zs` switches it, and from then on its last choice counts. |
 | `vim.g.review_description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
-| `vim.g.review_ignore_space` | `false` | `true`: lines that differ only in spaces and tabs look unchanged. `zw` switches it, and from then on its last choice counts. |
+| `vim.g.review_ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `zw` switches it, and from then on its last choice counts. |
 | `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 

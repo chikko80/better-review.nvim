@@ -1681,7 +1681,7 @@ function M.open(title, keys, box_keys)
   local self = setmetatable({
     title = title, files = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
-    ignore_space = vim.g.review_ignore_space == true,
+    ignore_space = vim.g.review_ignore_space ~= false,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do
     local buf = api.nvim_create_buf(name == "new" and not self.own_tab, true)

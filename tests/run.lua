@@ -4,6 +4,7 @@ vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/review.lua")
 vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
 vim.g.review_only_new = false -- its own test turns it on
+vim.g.review_ignore_space = false -- same
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
@@ -1487,6 +1488,16 @@ test("zs switches to one column and back, on the same line", function()
   becomes("files old new")
   eq(vim.g.review_one_column, false)
   keys("gg")
+end)
+
+test("spaces are ignored unless the setting says no", function()
+  for _, case in ipairs({ { nil, true }, { true, true }, { false, false } }) do
+    vim.g.review_ignore_space = case[1]
+    local view = require("review.view").open("test", {})
+    eq(view.ignore_space, case[2])
+    view:close()
+  end
+  vim.g.review_ignore_space = false
 end)
 
 test("ignoring spaces: shown like git diff -w, sent like the real diff", function()
