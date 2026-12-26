@@ -33,6 +33,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 29: See the team's comments
 - 32: Send comments at once or together as a review, approve
 - 35: Copy all comments as text for an AI agent
+- Resolve comments, and open them again (`x`), not in tuicr's list
 - 30, one half: Jump to the next comment
 
 ## Later, in this order

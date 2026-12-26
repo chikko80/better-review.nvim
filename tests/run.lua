@@ -1252,6 +1252,55 @@ test("own comments on GitLab are changed there", function()
   keys("gg")
 end)
 
+test("x resolves a comment on GitLab and folds it, again opens it", function()
+  local function discussion(resolved, resolvable)
+    write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
+      author = { id = 8, name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "why?", system = false, resolved = resolved, resolvable = resolvable,
+      position = { new_path = "src/cart.lua", old_path = "src/cart.lua", new_line = 10, head_sha = head },
+    } } } }))
+  end
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  local glab = io.open(temp .. "/bin/glab"):read("*a")
+  discussion(false, true)
+  open("5")
+  wait("comment", function() return has("│  why?") end)
+  local before = #posts()
+  discussion(true, true)
+  keys("gg/why<CR>x")
+  eq(line(), "✓ Ann: why?") -- at once, and the cursor stays on it
+  keys("x")
+  assert(said("Still telling GitLab"))
+  wait("told", function() return #posts() == before + 1 end)
+  eq(posts()[before + 1], { resolved = true })
+  keys("q")
+  open("5")
+  wait("folded on open", function() return has("✓ Ann: why?") end)
+
+  write(temp .. "/bin/glab", (glab:gsub("%*refused%*", "*false*")), true)
+  keys("gg/why<CR>x")
+  assert(has("│  why?"))
+  wait("folded again", function() return said("GitLab did not open the comment") and has("✓ Ann: why?") end)
+  write(temp .. "/bin/glab", glab, true)
+  discussion(false, true)
+  keys("gg/why<CR>x")
+  wait("open", function() return #posts() == before + 3 and has("│  why?") end)
+  eq(posts()[before + 3], { resolved = false })
+
+  discussion(false, false)
+  keys("q")
+  open("5")
+  wait("comment", function() return has("│  why?") end)
+  keys("gg/why<CR>x")
+  assert(said("cannot resolve"))
+  eq(#posts(), before + 3)
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function() return not has("why?") end)
+  keys("gg")
+end)
+
 test("without a review, a comment is posted at once; R starts and ends one", function()
   open("5")
   local view = vim.api.nvim_get_current_win()
@@ -2193,7 +2242,7 @@ test("shows only the commits since the last review, and goes back to the line", 
   store.write(id, "reviewed", { head = log[2] })
   review("added.lua")
   eq({ shown(), said("1 new commit since") }, { "x--", true })
-  keys("}r") -- a mark is one
+  keys("}r") -- it is the only file here
   eq(last(), log[1])
   keys("rq")
 
@@ -2203,7 +2252,7 @@ test("shows only the commits since the last review, and goes back to the line", 
   keys("q")
   review("added too")
   eq({ shown(), said("are gone (a rebase?)") }, { "xxx", true })
-  -- A comment is one too, with some commits shown only if none before them are skipped
+  -- A single comment is none, all files marked is one; with some commits shown only if none before them are skipped
   local function post()
     keys("c")
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "hello" })
@@ -2218,13 +2267,27 @@ test("shows only the commits since the last review, and goes back to the line", 
   keys("[g")
   wait("the newest", function() return shown() == "x--" and not has("added too") end)
   vim.fn.search("^z$")
-  post()
+  keys("r")
   eq(last(), nil)
-  keys("]g")
+  keys("r]g")
   wait("all", function() return shown() == "xxx" and has("added too") end)
   vim.fn.search("^added too$")
   post()
+  eq(last(), nil)
+  local marked = store.read(id)
+  store.write(id, nil, vim.empty_dict())
+  keys("q")
+  review("added too")
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  keys("gg")
+  for _ = 1, #view.files do
+    eq(last(), nil)
+    keys("r") -- goes on to the next one
+  end
   eq(last(), log[1])
+  store.write(id, nil, marked)
+  keys("q")
+  review("added too")
 
   -- The place: an added line, a hidden one that was unfolded, a removed one in the left half
   local function back(where, prepare)
@@ -2291,12 +2354,12 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
-test("only reads from GitLab, but for sending, changing and deleting comments, and approving", function()
+test("only reads from GitLab, but for sending, changing, deleting and resolving comments, and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
   end
 end)

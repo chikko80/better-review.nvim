@@ -63,12 +63,15 @@ local function find(draft, files)
 end
 
 ---The threads to show: those of GitLab, with the drafts in them
----@param changes table[]? what GitLab's threads do not have yet: { draft, author } is new, { edit, body } changed, { edit } deleted
+---@param changes table[]? what GitLab's threads do not have yet: { draft, author } is new, { edit, body } changed, { edit } deleted,
+---{ resolve, resolved } resolved or opened again
 function M.merge(threads, drafts, files, changes)
-  local changed, new = {}, {}
+  local changed, resolved, new = {}, {}, {}
   for _, change in ipairs(changes or {}) do
     if change.draft then
       new[#new + 1] = { draft = change.draft, author = change.author, at = change.draft.at, body = change.draft.body, sending = true }
+    elseif change.resolve then
+      resolved[change.resolve] = change.resolved
     else
       changed[change.edit] = change
     end
@@ -86,6 +89,9 @@ function M.merge(threads, drafts, files, changes)
     end
     if #notes > 0 then
       local copy = vim.tbl_extend("force", thread, { notes = notes })
+      if resolved[thread.id] ~= nil then
+        copy.resolved = resolved[thread.id]
+      end
       out[#out + 1], by_id[thread.id] = copy, copy
     end
   end

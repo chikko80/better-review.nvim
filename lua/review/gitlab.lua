@@ -76,7 +76,7 @@ local function thread_of(discussion, mr, me)
     return
   end
   local first = discussion.notes[1]
-  local thread = { id = discussion.id, notes = notes, resolved = first.resolved == true }
+  local thread = { id = discussion.id, notes = notes, resolved = first.resolved == true, resolvable = first.resolvable == true }
   place(thread, first.position, mr)
   return thread
 end
@@ -162,7 +162,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit, M.delete, M.resolve and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?)
 function M.send(repo, iid, comment, cb)
@@ -182,6 +182,12 @@ end
 ---@param cb fun(err: string?)
 function M.delete(repo, iid, note, cb)
   post(repo, endpoint_of(repo, iid, note.edit), vim.empty_dict(), cb, "DELETE")
+end
+
+---Marks a thread as resolved, or opens it again
+---@param cb fun(err: string?)
+function M.resolve(repo, iid, id, resolved, cb)
+  post(repo, endpoint_of(repo, iid, "/discussions/" .. id), { resolved = resolved }, cb, "PUT")
 end
 
 ---@param head string GitLab refuses if there are newer commits than this one

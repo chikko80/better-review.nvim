@@ -64,7 +64,9 @@ function Review:toggle_reviewed()
     return warn("There is no file here")
   end
   marks.set(self.id, file, not file.reviewed)
-  if file.reviewed then
+  if vim.iter(self.view.files):all(function(other)
+    return other.reviewed
+  end) then
     self:note_reviewed(self.shown)
   end
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
@@ -82,7 +84,7 @@ function Review:fail(err)
   vim.notify(err, vim.log.levels.ERROR)
 end
 
----Notes up to which commit the user has reviewed. Called for a mark, a comment on GitLab and an approval.
+---Notes up to which commit the user has reviewed. Called when all files are marked, a review is sent, and for an approval.
 ---@param shown table? what was on screen then, see commits.version
 function Review:note_reviewed(shown)
   local sha = shown and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
@@ -403,17 +405,11 @@ function Review:write(draft, title, text)
           self:show_threads()
         end
       elseif new ~= "" then
-        local shown = self.shown
         local comment = vim.tbl_extend("force", draft, {
           id = ("sending-%d"):format(vim.uv.hrtime()), body = new, at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         })
         self:change({ draft = comment, author = gitlab.my_name(self.repo) }, function(cb)
-          self:send(comment, self.full, self.mr, function(err)
-            if not err then
-              self:note_reviewed(shown)
-            end
-            cb(err)
-          end)
+          self:send(comment, self.full, self.mr, cb)
         end, function(err)
           if leaving then -- no window any more to try again in
             return drafts.save(self.id, comment)
@@ -455,6 +451,28 @@ function Review:delete_comment()
   end)
 end
 
+---Marks the thread under the cursor as resolved, or opens it again
+function Review:toggle_resolved()
+  local row = self.view:row()
+  local thread = row and row.thread
+  if not thread then
+    return warn("Go to a comment first")
+  elseif not thread.resolvable then
+    return warn("GitLab cannot resolve this comment")
+  elseif vim.iter(self.changes):any(function(change)
+    return change.resolve == thread.id and not change.done
+  end) then
+    return warn("Still telling GitLab, try again in a second")
+  end
+  local resolved = not thread.resolved
+  self.view.closed_threads[thread.id] = nil -- resolved: folds, open again: unfolds
+  self:change({ resolve = thread.id, resolved = resolved }, function(cb)
+    gitlab.resolve(self.repo, self.iid, thread.id, resolved, cb)
+  end, function(err)
+    vim.notify(("GitLab did not %s the comment: %s"):format(resolved and "resolve" or "open", err), vim.log.levels.ERROR)
+  end)
+end
+
 function Review:copy_comments()
   if #drafts.all(self.id) == 0 then
     return warn("You have no comments that are not sent. Start a review with R, then write some with c")
@@ -478,6 +496,7 @@ function Review:send_comments()
         vim.notify(("Sent %d of %d comments, the others are still here. Try again with S. GitLab: %s"):format(sent, #list, err),
           vim.log.levels.ERROR)
       else
+        self:note_reviewed(shown)
         vim.notify(("Sent %d comments"):format(sent))
         self:set_reviewing(false)
       end
@@ -494,7 +513,6 @@ function Review:send_comments()
         return done(err)
       end
       drafts.delete(self.id, draft)
-      self:note_reviewed(shown)
       table.insert(self.changes, { draft = draft, author = gitlab.my_name(self.repo), done = true })
       if not self.view.closed then
         self:show_threads()
@@ -794,6 +812,9 @@ keys = {
   { "n", "d", function(view)
     view.review:delete_comment()
   end, "delete your comment" },
+  { "n", "x", function(view)
+    view.review:toggle_resolved()
+  end, "comment is resolved (folds it) / open again" },
   { "n", "Y", function(view)
     view.review:copy_comments()
   end, "copy your comments as text, for an AI agent" },

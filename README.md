@@ -84,6 +84,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
 | `a` | answer a comment, also your own |
 | `d` | delete your comment, also if it is on GitLab; asks first, `Enter` is yes |
+| `x` | the comment is resolved, on GitLab too: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `Y` | copy your unsent comments as text, for an AI agent |
 | `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
 | `S` | menu: send the comments of your review, copy or delete them, approve |
@@ -135,9 +136,9 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Since your last review
 
-Your last review is the last time you marked a file (`r`), a comment of yours got to GitLab, or you approved. Only looking does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
+Your last review is the last time you were done: all files were marked (`r`), you sent a review (`R`, then `S`), or you approved. Looking, marking only some files, or a single comment does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
 
-One marked file or one comment is enough: it counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
+It counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
 
 ## Known limits
 
@@ -150,7 +151,7 @@ One marked file or one comment is enough: it counts for all commits up to the ne
 - A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
 - What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
 - With the description on top, side by side it goes over both halves, so `/` and copying see only the half they are in; in the floating window (`D`) they see all of it. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
-- Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
+- Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.
 - With `zw`, added or removed empty lines still show, and `+` and `-` count what is shown. Comments are still sent for the real change.
