@@ -2,13 +2,11 @@
 
 Review GitLab merge requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
-![Picking a merge request from the list, going through its changes, marking a file as reviewed, then one column](assets/open.gif)
+![The list of merge requests with what is ready to merge and what is reviewed, then one of them: next change, file reviewed, next file, one column](assets/open.gif)
 
-`:Review` lists the merge requests, `)` next change, `r` reviewed, `}` next file, `zs` one column.
+The list says what is ready to merge, and what you have reviewed. The project in these recordings is made up, waiting is cut short, and the yellow captions are only there.
 
-A comment is posted on GitLab right away, or, in a review (`R`), kept here until you submit them all together (`S`). What comes later is in [FEATURES.md](FEATURES.md).
-
-Only GitLab is supported for now. GitHub support can be added if there is a need for it, pull requests are welcome.
+What comes later is in [FEATURES.md](FEATURES.md). Only GitLab is supported for now. GitHub support can be added if there is a need for it, pull requests are welcome.
 
 ## LSP support
 
@@ -20,6 +18,12 @@ Only GitLab is supported for now. GitHub support can be added if there is a need
 - **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
 
 There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
+
+## Comments
+
+![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](assets/comment.gif)
+
+A comment is posted on GitLab right away, or, in a review (`R`), kept here until you send them all together (`S`).
 
 ## Features
 
@@ -111,8 +115,6 @@ A link also works from another project, if the linked one is checked out next to
 ## Agents
 
 ![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](assets/agent.gif)
-
-`c` comment, `S` give it to an agent, `x` resolve. The waiting is cut short in these recordings.
 
 `S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. In a merge request there are three ways:
 
@@ -214,6 +216,8 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 Opening a review again goes back to the line where you closed it, but what you opened or closed by hand is as at first. If that line is gone, it goes to the closest one.
 
 ### Since your last review
+
+![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](assets/new.gif)
 
 Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
 
