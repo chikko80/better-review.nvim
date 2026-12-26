@@ -1,5 +1,6 @@
 -- Pure functions: the description of a merge request -> the rows above the first file.
 -- Only the markdown that people use there is understood; tables and the rest are shown as written.
+local keys = require("review.keys")
 local wrap = require("review.threads").wrap
 local M = {}
 local SHORT = 12 -- rows that a long one starts with
@@ -184,10 +185,10 @@ function M.color(buf, ns, lnum, marks)
 end
 
 ---Shows all of a markdown text in a floating window, as one text to search and copy
----@param footer string?
+---@param action string whose key closes it, for the footer
 ---@return integer? win
 ---@return fun(text: string)? set shows another text in it
-function M.float(text, title, footer)
+function M.float(text, title, action)
   local width = math.min(100, vim.o.columns - 4)
   local buf, win = vim.api.nvim_create_buf(false, true), nil
   local function set(new)
@@ -209,7 +210,7 @@ function M.float(text, title, footer)
       return vim.api.nvim_win_set_config(win, place)
     end
     win = vim.api.nvim_open_win(buf, true, vim.tbl_extend("error", place, {
-      style = "minimal", border = "rounded", title = " " .. title .. " ", footer = footer or " D close ", footer_pos = "right",
+      style = "minimal", border = "rounded", title = " " .. title .. " ", footer = (" %s close "):format(keys.show(action)), footer_pos = "right",
     }))
   end
   if #M.rows(text, width - 1, "all") == 0 then
@@ -218,9 +219,7 @@ function M.float(text, title, footer)
   set(text)
   vim.bo[buf].bufhidden = "wipe"
   vim.wo[win][0].wrap, vim.wo[win][0].cursorline = false, true
-  for _, lhs in ipairs({ "D", "q", "<Esc>" }) do
-    vim.keymap.set("n", lhs, "<cmd>close<cr>", { buffer = buf, nowait = true })
-  end
+  keys.closes(buf, { "close", "description" })
   vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(function()
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)

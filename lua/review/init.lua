@@ -4,6 +4,7 @@ local commits = require("review.commits")
 local drafts = require("review.drafts")
 local git = require("review.git")
 local gitlab = require("review.gitlab")
+local keymap = require("review.keys")
 local marks = require("review.marks")
 local status = require("review.status")
 local store = require("review.store")
@@ -11,7 +12,7 @@ local view_module = require("review.view")
 
 local M = {}
 
-for name, value in pairs(store.read("settings")) do -- the last `zg`, `zs`, `zw` and `zc`, also of an earlier nvim
+for name, value in pairs(store.read("settings")) do -- what was toggled last, also in an earlier nvim
   vim.g["review_" .. name] = value
 end
 
@@ -23,6 +24,11 @@ end
 local reviews = {} ---@type table<string, table> by merge request
 
 local USAGE = "Use :Review, :Review 90, :Review <link to a merge request>, :Review local or, inside a review, :Review files"
+
+---How to see all commits again
+local function all_commits()
+  return ("%s, then %s"):format(keymap.show("commits"), keymap.show("commit_all"))
+end
 
 local function warn(message)
   vim.notify(message, vim.log.levels.WARN)
@@ -169,12 +175,12 @@ function Review:load(opening)
         end
         if self.new and not all then
           if not before then
-            vim.notify("Only what changed since you told an agent is shown. All: gc, then a")
+            vim.notify("Only what changed since you told an agent is shown. All: " .. all_commits())
           end
           self.start = opening and {} or self.start
           return self:pick(self.new)
         elseif not self.against and seen and seen > 1 then
-          vim.notify(("%d new commit%s since your last review, the rest is hidden. All: gc, then a"):format(seen - 1, seen == 2 and "" or "s"))
+          vim.notify(("%d new commit%s since your last review, the rest is hidden. All: %s"):format(seen - 1, seen == 2 and "" or "s", all_commits()))
           self.start = {}
           return self:pick({ 1, seen - 1 })
         end
@@ -386,7 +392,7 @@ end
 ---Starts a review, or ends it
 function Review:toggle_reviewing()
   if self.against then
-    return warn("Without a merge request your comments always stay here. S gives them to an agent")
+    return warn("Without a merge request your comments always stay here. " .. keymap.show("send") .. " gives them to an agent")
   end
   if #drafts.open(self.id) > 0 then
     return self:finish()
@@ -637,7 +643,7 @@ function Review:send_comments(tell)
     local function done(err)
       self.sending = false
       if err then
-        finish(("Sent %d of %d comments, the others are still here. Try again with S. GitLab: %s"):format(sent, #list, err),
+        finish(("Sent %d of %d comments, the others are still here. Try again with %s. GitLab: %s"):format(sent, #list, keymap.show("send"), err),
           vim.log.levels.ERROR)
       else
         finish(("Sent %d comments"):format(sent), nil, true)
@@ -726,7 +732,7 @@ function Review:finish()
     end)
   end
   if #choices == 0 then
-    return warn("You have no comments here. Write some with c")
+    return warn("You have no comments here. Write some with " .. keymap.show("comment"))
   end
   vim.ui.select(choices, {
     prompt = open == 0 and "No unsent comments" or ("Your %d %s comment%s"):format(open, self.against and "open" or "unsent", open == 1 and "" or "s"),
@@ -946,29 +952,24 @@ function Review:go_to(spot)
   self.peek:show(spot)
 end
 
-local keys, box_keys -- modes, key, action, description
+local keys, box_keys -- modes, action (its key is in keys.lua), what it does, description
 
 local function help()
-  local lines = {}
-  for _, list in ipairs({ keys, box_keys }) do
-    if list == box_keys then
-      vim.list_extend(lines, { "", "  In the box with the commits:" })
-    end
-    for _, key in ipairs(list) do
-      lines[#lines + 1] = ("  %-7s %s"):format(key[2], key[4])
-    end
+  local lines = vim.list_extend(keymap.help(keys), { "", "  In the box with the commits:" })
+  vim.list_extend(lines, keymap.help(box_keys))
+  local width = 0
+  for _, line in ipairs(lines) do
+    width = math.max(width, vim.api.nvim_strwidth(line) + 2)
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
   vim.api.nvim_open_win(buf, true, {
     relative = "editor", style = "minimal", border = "rounded", title = " Review keys ",
-    width = 66, height = #lines,
-    row = math.max(0, math.floor((vim.o.lines - #lines) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - 66) / 2)),
+    width = width, height = #lines,
+    row = math.max(0, math.floor((vim.o.lines - #lines) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - width) / 2)),
   })
-  for _, lhs in ipairs({ "q", "<Esc>", "?" }) do
-    vim.keymap.set("n", lhs, "<cmd>close<cr>", { buffer = buf, nowait = true })
-  end
+  keymap.closes(buf, { "close", "help" })
 end
 
 local function view_key(method, ...)
@@ -995,24 +996,24 @@ local function show_box(view, on)
   end
 end
 
-local close_key = { "n", "q", view_key("close"), "close the review" }
-local window_key = { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half (or one column) / commits" }
-local description_key = { "n", "D", function(view)
+local close_key = { "n", "close", view_key("close"), "close the review" }
+local window_key = { "n", "switch_window", view_key("switch_window"), "file list / old half / new half (or one column) / commits" }
+local description_key = { "n", "description", function(view)
   if view.review.against then
     return warn("Local changes have no description")
   end
-  require("review.description").float(view.description, view.title)
+  require("review.description").float(view.description, view.title, "description")
 end, "description in a floating window / close it" }
-local help_key = { "n", "?", help, "this help" }
+local help_key = { "n", "help", help, "this help" }
 local step_keys = {
-  { "n", "]g", step_commit(1), "only the next commit; after the newest: all" },
-  { "n", "[g", step_commit(-1), "only the commit before; before the oldest: all" },
-  { "n", "zc", function(view)
+  { "n", "next_commit", step_commit(1), "only the next commit; after the newest: all" },
+  { "n", "prev_commit", step_commit(-1), "only the commit before; before the oldest: all" },
+  { "n", "toggle_commits", function(view)
     if view.review:has_commits() then
       show_box(view, not view.box)
     end
   end, "show / hide the box with the commits" },
-  { { "n", "x" }, "gc", function(view)
+  { { "n", "x" }, "commits", function(view)
     if view.review:has_commits() then
       show_box(view, true)
       vim.api.nvim_set_current_win(view.win.commits)
@@ -1021,92 +1022,89 @@ local step_keys = {
 }
 
 box_keys = {
-  { "n", "<Space>", function(view)
+  { "n", "commit_toggle", function(view)
     local review = view.review
     review:pick(commits.toggle(review.picked, vim.fn.line("."), #review.commits))
   end, "add or remove a commit; always a row without gaps" },
-  { "x", "<Space>", function(view)
+  { "x", "commit_toggle", function(view)
     local from, to = vim.fn.line("v"), vim.fn.line(".")
     vim.cmd("normal! \27") -- ends the selection
     view.review:pick(commits.only(from, to, #view.review.commits))
   end, "only the selected commits" },
-  { "n", "<CR>", function(view)
+  { "n", "commit_only", function(view)
     view.review:pick(commits.only(vim.fn.line("."), vim.fn.line("."), #view.review.commits))
   end, "only this commit" },
-  { "n", "a", function(view)
+  { "n", "commit_all", function(view)
     view.review:pick(nil)
   end, "all commits" },
-  { "n", "<Esc>", view_key("enter_code"), "back to the code" },
-  { "n", "<C-o>", view_key("enter_code"), "back to the code" },
+  { "n", "commit_leave", view_key("enter_code"), "back to the code" },
 }
 
 keys = {
-  { { "n", "x" }, "}", view_key("jump", "file", 1), "next file" },
-  { { "n", "x" }, "{", view_key("jump", "file", -1), "previous file" },
-  { { "n", "x" }, "]r", view_key("jump", "to_review", 1), "next file that is not reviewed" },
-  { { "n", "x" }, "[r", view_key("jump", "to_review", -1), "previous file that is not reviewed" },
-  { { "n", "x" }, ")", view_key("jump", "change", 1), "next change" },
-  { { "n", "x" }, "(", view_key("jump", "change", -1), "previous change" },
-  { { "n", "x" }, "]n", view_key("jump", "comment", 1), "next comment" },
-  { { "n", "x" }, "[n", view_key("jump", "comment", -1), "previous comment" },
-  { { "n", "x" }, "]c", view_key("jump", "change", 1), "next change" },
-  { { "n", "x" }, "[c", view_key("jump", "change", -1), "previous change" },
-  { "n", "<CR>", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description" },
-  { "n", "r", function(view)
+  { { "n", "x" }, "next_file", view_key("jump", "file", 1), "next file" },
+  { { "n", "x" }, "prev_file", view_key("jump", "file", -1), "previous file" },
+  { { "n", "x" }, "next_unreviewed", view_key("jump", "to_review", 1), "next file that is not reviewed" },
+  { { "n", "x" }, "prev_unreviewed", view_key("jump", "to_review", -1), "previous file that is not reviewed" },
+  { { "n", "x" }, "next_change", view_key("jump", "change", 1), "next change" },
+  { { "n", "x" }, "prev_change", view_key("jump", "change", -1), "previous change" },
+  { { "n", "x" }, "next_comment", view_key("jump", "comment", 1), "next comment" },
+  { { "n", "x" }, "prev_comment", view_key("jump", "comment", -1), "previous comment" },
+  { "n", "open", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description" },
+  { "n", "reviewed", function(view)
     view.review:toggle_reviewed()
   end, "file is reviewed / not reviewed" },
-  { { "n", "x" }, "c", function(view)
+  { { "n", "x" }, "comment", function(view)
     view.review:comment()
   end, "comment; on a comment: change yours; on a file's name: on the file" },
-  { "n", "C", function(view)
+  { "n", "comment_all", function(view)
     view.review:comment_all()
   end, "comment on the whole merge request, or all local changes" },
-  { "n", "A", function(view)
+  { "n", "list_comments", function(view)
     view.review:list_comments()
   end, "list of all comments, goes to the one you pick" },
-  { "n", "a", function(view)
+  { "n", "answer", function(view)
     view.review:comment(true)
   end, "answer a comment, also your own" },
-  { "n", "d", function(view)
+  { "n", "delete_comment", function(view)
     view.review:delete_comment()
   end, "delete your comment" },
-  { "n", "x", function(view)
+  { "n", "resolve", function(view)
     view.review:toggle_resolved()
   end, "comment is resolved (folds it) / open again" },
-  { "x", "a", function(view)
+  { "x", "ask", function(view)
     view.review:ask()
   end, "ask Claude about the selected lines" },
-  { "n", "R", function(view)
+  { "n", "start_review", function(view)
     view.review:toggle_reviewing()
-  end, "start a review: comments wait until S; again: end it" },
-  { "n", "S", function(view)
+  end, "start a review: comments wait until you send them; again: end it" },
+  { "n", "send", function(view)
     view.review:finish()
   end, "menu: tell an agent, post to GitLab, approve" },
-  { "n", "zf", view_key("toggle_fold"), "close the file to one line / open it" },
-  { "n", "zg", function()
+  { "n", "fold", view_key("toggle_fold"), "close the file to one line / open it" },
+  { "n", "toggle_grey", function()
     set("grey_unfolded", vim.g.review_grey_unfolded == false)
     vim.cmd("redraw!")
   end, "unfolded code: grey / normal colors" },
-  { "n", "zs", function(view)
+  { "n", "toggle_one_column", function(view)
     view:toggle_one_column()
     set("one_column", view.one_column)
   end, "side by side / one column" },
-  { "n", "zw", function(view)
+  { "n", "toggle_spaces", function(view)
     view:toggle_space()
     set("ignore_space", view.ignore_space)
   end, "ignore changes of spaces only / show them" },
-  { "n", "zo", function(view)
+  { "n", "toggle_one_file", function(view)
     view:toggle_one_file()
     set("one_file", view.one_file)
   end, "only this file / all files in one long scroll" },
-  { "n", "zr", function(view)
+  { "n", "toggle_reviewed_files", function(view)
     view:toggle_hide_reviewed()
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
-  { "n", "gd", function(view)
+  { "n", "definition", function(view)
     view.review:definition()
-  end, "go to definition, Ctrl-o comes back" },
-  { "n", "<C-o>", view_key("go_back"), "back, also to the file shown before (zo)" },
+  end, "go to definition" },
+  { "n", "back", view_key("go_back"), "back, also from a definition and to the file shown before" },
   step_keys[1],
   step_keys[2],
   step_keys[3],
@@ -1170,7 +1168,12 @@ end
 
 ---@param fields table of the review: id, repo, and what it is about
 local function create(title, fields)
-  local view = view_module.open(title, keys, vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
+  local unknown = keymap.unknown()
+  if #unknown > 0 then
+    warn("vim.g.review_keys: there is no " .. table.concat(unknown, ", "))
+  end
+  local in_box = vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys))
+  local view = view_module.open(title, keymap.resolve(keys), keymap.resolve(in_box))
   local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, elsewhere = 0, view = view }, fields), Review)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")

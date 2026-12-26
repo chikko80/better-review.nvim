@@ -1,5 +1,6 @@
 -- The list of open merge requests.
 local gitlab = require("review.gitlab")
+local keymap = require("review.keys")
 local status = require("review.status")
 local M = {}
 
@@ -34,7 +35,8 @@ end
 
 local function title()
   local hidden = vim.g.review_hide_drafts == true
-  return ("Open merge requests%s · Ctrl-d %s drafts · Ctrl-Shift-d draft/ready · Ctrl-Shift-m merge"):format(hidden and ", no drafts" or "", hidden and "show" or "hide")
+  return ("Open merge requests%s · %s %s drafts · %s draft/ready · %s merge"):format(
+    hidden and ", no drafts" or "", keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge"))
 end
 
 ---Asks GitLab for the list again
@@ -152,11 +154,12 @@ function M.show(repo, mrs, on)
     wide = set_columns(mrs, on.last)
     refresh(picker)
   end
-  local keys = {
-    ["<c-d>"] = { "review_hide_drafts", mode = { "n", "i" } },
-    ["<c-s-d>"] = { "review_toggle_draft", mode = { "n", "i" } },
-    ["<c-s-m>"] = { "review_merge", mode = { "n", "i" } },
-  }
+  local keys = {}
+  for action, does in pairs({ list_hide_drafts = "review_hide_drafts", list_draft = "review_toggle_draft", list_merge = "review_merge" }) do
+    for _, lhs in ipairs(keymap.of(action)) do
+      keys[lhs:gsub("^<.*>$", string.lower)] = { does, mode = { "n", "i" } }
+    end
+  end
   local has_keys = package.loaded.snacks ~= nil
   vim.ui.select(mrs, {
     prompt = has_keys and title() or "Open merge requests",

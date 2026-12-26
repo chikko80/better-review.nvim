@@ -1,6 +1,7 @@
 -- A floating window over the review, for code in files that the merge request does not change.
 -- It shows a copy of the file: that has its own keys, cannot be edited, and is in no list of files.
 local api = vim.api
+local keys = require("review.keys")
 local Peek = {}
 Peek.__index = Peek
 
@@ -22,17 +23,19 @@ function M.new(actions)
   self.win = api.nvim_open_win(self.buf, true, {
     relative = "editor", width = width, height = height, border = "rounded", style = "minimal",
     row = math.floor((vim.o.lines - height) / 2) - 1, col = math.floor((vim.o.columns - width) / 2),
-    footer = " gd definition · Ctrl-o back · Enter open as a file · q close ", footer_pos = "right",
+    footer = (" %s definition · %s back · Enter open as a file · %s close "):format(keys.show("definition"), keys.show("back"), keys.show("close")), footer_pos = "right",
   })
   vim.wo[self.win][0].number, vim.wo[self.win][0].cursorline, vim.wo[self.win][0].wrap = true, true, false
   local function key(lhs, action)
     vim.keymap.set("n", lhs, action, { buffer = self.buf, nowait = true })
   end
-  for _, lhs in ipairs({ "q", "<Esc>" }) do
-    key(lhs, function() self:close() end)
+  keys.closes(self.buf, { "close" })
+  for _, lhs in ipairs(keys.of("definition")) do
+    key(lhs, function() actions.definition(self) end)
   end
-  key("gd", function() actions.definition(self) end)
-  key("<C-o>", function() self:back() end)
+  for _, lhs in ipairs(keys.of("back")) do
+    key(lhs, function() self:back() end)
+  end
   key("<CR>", function()
     local spot = self:spot()
     self:close()

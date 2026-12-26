@@ -75,7 +75,7 @@ function M.definition(opts)
         col = vim.str_byteindex(text, client.offset_encoding, start.character, false),
       })
     elseif told then
-      vim.notify("Language server is ready, press gd again")
+      vim.notify("Language server is ready, press " .. require("review.keys").show("definition") .. " again")
     end
   end
 

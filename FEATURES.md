@@ -9,7 +9,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 1: Open a merge request by number or link
 - 2: Pick from the list of open merge requests
 - 7: All files in one long scroll
-- 8: Side by side, or one column (`zs`)
+- 8: Side by side, or one column (`\s`)
 - 9: Code colors, with changed words marked stronger
 - 10: Show the whole file or only its changes: one key per file, the cursor stays on the same line. On a "lines hidden" row it shows just that part
 - 16: File list on the side
@@ -26,10 +26,10 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 11: Fold files; generated files start folded
 - 12: Show only one file at a time
 - 13: Description in a floating window (`D`), or also on top (a setting)
-- 14: Ignore whitespace changes (`zw`)
+- 14: Ignore whitespace changes (`\w`)
 - 19: Popup to jump to a file (`:Review files`)
 - 22: Mark a file as reviewed
-- 25: Hide reviewed files (`zr`), or jump to the next open one (`]r`)
+- 25: Hide reviewed files (`\r`), or jump to the next open one (`]u`)
 - 24: Marks are saved, and stay on unchanged files after new commits
 - 26: Comment on a line or several lines
 - 27: Comment on a file (`c` on its name) or the whole merge request (`C`)
@@ -43,6 +43,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Ask about the selected lines (`V`, `a`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list
+- 38: Changeable keys (`vim.g.review_keys`)
 - 30: Jump to the next comment, list of all comments (`A`)
 
 ## Not planned
@@ -55,5 +56,5 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 31: Comment types, like "issue" or "nit"
 - 33: Request changes
 - 37: Open the file in the editor (nvim: already there)
-- 38: 24 themes, and changeable keys (nvim: already there)
+- 38: 24 themes (nvim: already there)
 - 39: GitHub, 4 more hosts, jj and Mercurial

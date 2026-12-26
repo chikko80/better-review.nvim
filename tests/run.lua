@@ -5,6 +5,13 @@ vim.cmd("runtime plugin/review.lua")
 vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
 vim.g.review_only_new = false -- its own test turns it on
 vim.g.review_ignore_space = false -- same
+-- Most tests press keys of a config, the last one the defaults
+local own_keys = {
+  next_file = "}", prev_file = "{", next_unreviewed = "]r", prev_unreviewed = "[r", next_change = { ")", "]c" }, prev_change = { "(", "[c" },
+  next_comment = "]n", prev_comment = "[n", delete_comment = "d", fold = "zf", help = "?", toggle_one_column = "zs", toggle_one_file = "zo",
+  toggle_reviewed_files = "zr", toggle_spaces = "zw", toggle_grey = "zg", toggle_commits = "zc",
+}
+vim.g.review_keys = own_keys
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
@@ -3256,6 +3263,46 @@ test("a asks Claude about the selected lines", function()
   wait("stopped", function() return vim.uv.kill(pid, 0) ~= 0 end)
   os.remove(temp .. "/bin/claude")
   keys("gg")
+end)
+
+test("keys: the defaults, own ones, turned off, and one that was a default of something else", function()
+  local function reopen(own)
+    vim.g.review_keys = own
+    keys("q")
+    open("5")
+    wait("open", function() return vim.fn.search("^line 50 changed", "nw") > 0 end)
+    keys("gg")
+  end
+  local function does(lhs, mode)
+    return vim.fn.maparg(lhs, mode or "n", false, true).desc
+  end
+  reopen(nil)
+  keys("]f")
+  assert(line():find("%[%u%]"), line()) -- the name of a file
+  keys("]c[c]u[u")
+  eq({ does("}"), does("zo"), does("zf"), does("?"), does("d") }, {})
+  eq({ does("za"), does("dd"), does("]t") }, { "close the file to one line / open it", "delete your comment", "next comment" })
+  local one_column = vim.g.review_one_column
+  keys("\\s")
+  eq(vim.g.review_one_column, not one_column)
+  keys("\\s")
+  keys("g?")
+  local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  for _, part in ipairs({ "\n  \\s ", "\n  Ctrl-o ", "\n  Esc Ctrl-o ", "\n  Enter " }) do
+    assert(text:find(part, 1, true), part .. text)
+  end
+  keys("g?")
+  eq(vim.api.nvim_win_get_config(0).relative, "")
+
+  messages = {}
+  reopen({ resolve = { "X", "<leader>x" }, list_comments = false, reviewed = "a", toggle_spaces = "\\s", nonsense = "k" })
+  assert(said("there is no nonsense"))
+  eq({ does("X"), does("\\x"), does("x"), does("A") }, { "comment is resolved (folds it) / open again", "comment is resolved (folds it) / open again" })
+  eq({ does("a"), does("a", "x") }, { "file is reviewed / not reviewed", "ask Claude about the selected lines" })
+  eq({ does("\\s"), does("\\w") }, { "ignore changes of spaces only / show them" })
+  local keymap = require("review.keys")
+  eq({ keymap.show("resolve"), keymap.show("list_comments"), keymap.show("list_merge"), keymap.show("toggle_spaces") }, { "X", "(no key)", "Ctrl-Shift-m", "\\s" })
+  reopen(own_keys)
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()

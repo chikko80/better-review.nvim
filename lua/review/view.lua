@@ -907,7 +907,7 @@ function View:render(before)
   if self.message then
     self.all = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   elseif #self.visible == 0 and #self.files > 0 then
-    table.insert(self.all, { kind = "note", text = "  All files are reviewed and hidden (zr shows them)" })
+    table.insert(self.all, { kind = "note", text = ("  All files are reviewed and hidden (%s shows them)"):format(require("review.keys").show("toggle_reviewed_files")) })
   end
   local count = {}
   for _, thread in ipairs(self.threads) do
@@ -1886,7 +1886,7 @@ end
 
 ---Opens a review with nothing in it yet, in the current window or (vim.g.review_own_tab) in a new tab page.
 ---@param title string
----@param keys { [1]: string|string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
+---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
 ---@param box_keys table[] the same, for the box with the commits
 function M.open(title, keys, box_keys)
   colors.setup()
