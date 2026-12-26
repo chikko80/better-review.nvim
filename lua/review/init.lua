@@ -22,7 +22,7 @@ end
 
 local reviews = {} ---@type table<string, table> by merge request
 
-local USAGE = "Use :Review, :Review 90, :Review <link to a merge request> or :Review local"
+local USAGE = "Use :Review, :Review 90, :Review <link to a merge request>, :Review local or, inside a review, :Review files"
 
 local function warn(message)
   vim.notify(message, vim.log.levels.WARN)
@@ -1260,11 +1260,41 @@ local function checkout_of(here, host, path)
   end
 end
 
----@param arg string number, link, "local", or empty to pick one
+---Picks a file of the review the cursor is in, and goes to it
+---@return boolean false outside of a review, so that a key can do something else there
+function M.files()
+  local buf = vim.api.nvim_get_current_buf()
+  local review = vim.iter(pairs(reviews)):map(function(_, review)
+    return not review.view.closed and vim.tbl_contains(vim.tbl_values(review.view.buf), buf) and review or nil
+  end):next()
+  if not review then
+    return false
+  end
+  local view = review.view
+  vim.ui.select(view.files, {
+    prompt = "Files of the review",
+    format_item = function(file, with_colors) -- snacks.nvim takes parts too
+      local mark = file.reviewed and { "✓ ", "ReviewGreen" } or { "▢ ", "ReviewMuted" }
+      return with_colors and { mark, { file.path } } or mark[1] .. file.path
+    end,
+  }, function(picked)
+    local file = picked and view:complete() and vim.iter(view.files):find(function(f)
+      return f.path == picked.path -- new commits may have come in meanwhile
+    end)
+    if file then
+      view:open_file(file)
+    end
+  end)
+  return true
+end
+
+---@param arg string number, link, "local", "files", or empty to pick one
 function M.command(arg)
   arg = vim.trim(arg)
   if arg == "local" then
     return M.open_local(vim.fn.getcwd())
+  elseif arg == "files" then
+    return M.files() or warn("The cursor is not in a review")
   end
   local repo = git.repo(vim.fn.getcwd())
   local host, path, iid = arg:match("^https?://([^/]+)/(.-)/%-/merge_requests/(%d+)")

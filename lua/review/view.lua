@@ -1107,6 +1107,15 @@ function View:go_to_file(file, mark)
   end
 end
 
+---Goes to a file, and shows it if it is hidden or closed
+function View:open_file(file)
+  self:reveal(file)
+  self.folded[file.path] = false
+  self:render()
+  api.nvim_set_current_win(self.win.new)
+  self:go_to_file(file, true)
+end
+
 ---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
 function View:marked(file)
   if not file.reviewed then

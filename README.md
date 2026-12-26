@@ -19,6 +19,7 @@ Only GitLab is supported for now. GitHub support can be added if there is a need
 - Show only some of the commits: pick them in a box above the code, or step through them one by one
 - Mark files as reviewed: they fold up, and stay marked until new commits change them
 - Hide the reviewed files (`zr`), or go to the next one that is not (`]r`)
+- Go to a file by some letters of its name (`:Review files`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines, the answer comes in a floating window (`V`, then `a`)
@@ -60,9 +61,16 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 :Review 90
 :Review https://gitlab.com/group/project/-/merge_requests/90
 :Review local
+:Review files
 ```
 
-`:Review` alone lists the open merge requests (the 100 last changed) to pick from.
+`:Review` alone lists the open merge requests (the 100 last changed) to pick from. `:Review files`, inside a review, lists its files: type some letters of one to go there, also if it is closed or hidden.
+
+There is no key for that. This makes one find files as usual, and those of the review inside of one:
+
+```lua
+{ "<leader>p", function() return require("review").files() or Snacks.picker.files() end, desc = "Find file" },
+```
 
 A link also works from another project, if the linked one is checked out next to it.
 
@@ -135,7 +143,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `zs` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
 | `zw` | ignore changes of spaces and tabs, like `git diff -w`, or show them; the top line says "spaces ignored"; remembered |
 | `zo` | only this file, or all files in one long scroll; remembered. `}` `{` and the file list show another file, and the jumps to changes and comments go on in the next one. Comments on the whole merge request are above the first file |
-| `zr` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd` or `Ctrl-o` leads to comes back until you mark it again |
+| `zr` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd`, `Ctrl-o` or `:Review files` leads to comes back until you mark it again |
 | `D` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half (in one column: file list, code) |

@@ -27,6 +27,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 12: Show only one file at a time
 - 13: Description in a floating window (`D`), or also on top (a setting)
 - 14: Ignore whitespace changes (`zw`)
+- 19: Popup to jump to a file (`:Review files`)
 - 22: Mark a file as reviewed
 - 25: Hide reviewed files (`zr`), or jump to the next open one (`]r`)
 - 24: Marks are saved, and stay on unchanged files after new commits
@@ -47,7 +48,6 @@ It should answer one question: does reading a merge request in nvim feel good?
 ## Not planned
 
 - 15: Line wrap, relative line numbers, minimal look
-- 19: Popup to jump to a file
 - 20: Show or hide files by pattern
 - 21: Mouse
 - 23: Mark a single change as reviewed

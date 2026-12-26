@@ -838,6 +838,28 @@ test("r marks a file as reviewed, folds it and goes on", function()
   keys("<Tab><Tab>")
 end)
 
+test(":Review files goes to a file, also a hidden one", function()
+  local select, offered = vim.ui.select, nil
+  vim.ui.select = function(items, opts, done)
+    offered = vim.tbl_map(opts.format_item, items)
+    done(vim.iter(items):find(function(file) return file.path == "src/cart.lua" end))
+  end
+  keys("gg/line ten<CR>rzr")
+  eq({ list_text():find("cart.lua", 1, true), vim.g.review_hide_reviewed }, { nil, true })
+  assert(list_text():find("reviewed: 1 of 9, 1 hidden", 1, true), list_text())
+  keys("<Tab>") -- from the file list too
+  vim.cmd("Review files")
+  assert(vim.tbl_contains(offered, "✓ src/cart.lua") and vim.tbl_contains(offered, "▢ src/gone.lua"), vim.inspect(offered))
+  eq({ line(), vim.fn.search("line ten", "nw") > 0 }, { "src/cart.lua [M] ✓", true })
+  keys("zrr")
+  eq(line(), "src/cart.lua [M]")
+  vim.cmd("new")
+  offered = nil
+  eq({ require("review").files(), offered }, { false, nil })
+  vim.cmd("close")
+  vim.ui.select = select
+end)
+
 test("generated files are known by name or by what they say at the top", function()
   local function generated(path, new, old)
     return diff.is_generated({ path = path, new_lines = new or {}, old_lines = old or {} })
@@ -1934,7 +1956,7 @@ test("zs switches to one column and back, on the same line", function()
 
   -- Remembered, next to the other setting
   keys("zgzszg")
-  eq(store.read("settings"), { grey_unfolded = true, one_column = true, hide_drafts = false })
+  eq(store.read("settings"), { grey_unfolded = true, one_column = true, hide_reviewed = false, hide_drafts = false })
   keys("q")
   open("5")
   becomes("files new")

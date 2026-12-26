@@ -1,6 +1,6 @@
 vim.api.nvim_create_user_command("Review", function(args)
   require("review").command(args.args)
-end, { nargs = "?", desc = "Review a GitLab merge request: pick one, or give a number or link; or `local` changes" })
+end, { nargs = "?", desc = "Review a GitLab merge request: pick one, or give a number or link; or `local` changes; `files` goes to one of the open review" })
 
 local loads = 0
 vim.api.nvim_create_autocmd("SessionLoadPost", {
