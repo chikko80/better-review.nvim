@@ -44,6 +44,14 @@ function Review:show_info()
   if self.elsewhere > 0 then
     table.insert(self.view.info, 4, { ("%d comment%s on other commits"):format(self.elsewhere, self.elsewhere == 1 and "" or "s"), "ReviewMuted" })
   end
+  if self.merge and self.shown_fetch then -- else the open threads are not known yet
+    local open = vim.tbl_filter(function(thread)
+      return thread.resolvable and not thread.resolved
+    end, drafts.merge(self.threads, {}, {}, self.changes))
+    for i, problem in ipairs(require("review.merge").lines(self.merge, #open)) do
+      table.insert(self.view.info, #self.view.info, { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
+    end
+  end
   self.view:render_files()
 end
 
@@ -84,7 +92,7 @@ function Review:fail(err)
   vim.notify(err, vim.log.levels.ERROR)
 end
 
----Notes up to which commit the user has reviewed. Called when all files are marked, a review is sent, and for an approval.
+---Notes up to which commit the user has reviewed. Called when all files are marked, and for an approval.
 ---@param shown table? what was on screen then, see commits.version
 function Review:note_reviewed(shown)
   local sha = shown and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
@@ -330,10 +338,8 @@ function Review:show_threads()
   if self.shown and self.shown.picked then
     threads, elsewhere = commits.place(threads, self.full, self.view.files, self.shown)
   end
-  if elsewhere ~= self.elsewhere then
-    self.elsewhere = elsewhere
-    self:show_info()
-  end
+  self.elsewhere = elsewhere
+  self:show_info()
   self.view:set_threads(threads)
 end
 
@@ -487,7 +493,7 @@ function Review:send_comments()
     return warn("Still sending")
   end
   self.sending = true
-  local list, mr, files, shown, sent = drafts.all(self.id), self.mr, self.full or {}, self.shown, 0
+  local list, mr, files, sent = drafts.all(self.id), self.mr, self.full or {}, 0
   local function next_one()
     local draft = list[sent + 1]
     local function done(err)
@@ -496,7 +502,6 @@ function Review:send_comments()
         vim.notify(("Sent %d of %d comments, the others are still here. Try again with S. GitLab: %s"):format(sent, #list, err),
           vim.log.levels.ERROR)
       else
-        self:note_reviewed(shown)
         vim.notify(("Sent %d comments"):format(sent))
         self:set_reviewing(false)
       end
@@ -570,6 +575,26 @@ function Review:finish()
   end)
 end
 
+---Asks again while GitLab is still checking whether it can be merged
+---@param tries integer
+function Review:watch_merge(tries)
+  if tries == 0 or not require("review.merge").is_checking(self.merge) then
+    return
+  end
+  vim.defer_fn(function()
+    if self.view.closed then
+      return
+    end
+    gitlab.mr(self.repo, self.iid, function(err, mr)
+      if not err and not self.view.closed then
+        self.merge = mr.merge
+        self:show_info()
+        self:watch_merge(tries - 1)
+      end
+    end)
+  end, 2000)
+end
+
 ---Asks GitLab for the current commits. The diff is already on screen if they were known from last time.
 function Review:fetch()
   gitlab.mr(self.repo, self.iid, function(err, mr)
@@ -580,7 +605,8 @@ function Review:fetch()
       return self:fail(err)
     end
     local before, opening = self.mr, not self.fetched
-    self.mr, self.fetched = mr, true
+    self.mr, self.fetched, self.merge = mr, true, mr.merge
+    self:watch_merge(5)
     self.view.title = ("!%d %s"):format(self.iid, mr.title)
     self:set_description(mr)
     if not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0 then
@@ -886,8 +912,12 @@ function M.reopen()
   end
 end
 
+local function id_of(repo, iid)
+  return ("%s/%s!%d"):format(repo.host, repo.path, iid)
+end
+
 local function open(repo, iid)
-  local id = ("%s/%s!%d"):format(repo.host, repo.path, iid)
+  local id = id_of(repo, iid)
   local review = reviews[id]
   if review and not review.view.closed then
     review.view:focus()
@@ -922,10 +952,32 @@ local function select(repo)
     elseif #mrs == 0 then
       return vim.notify("No open merge requests in " .. repo.path)
     end
+    local wide = { 0, 0, 0 }
+    for _, mr in ipairs(mrs) do
+      local last = store.read(id_of(repo, mr.iid), "reviewed").head
+      mr.columns = {
+        "!" .. mr.iid,
+        not last and "to review" or last == mr.head and "✓ reviewed" or "new commits",
+        table.concat(vim.tbl_map(function(line)
+          return line[1]
+        end, require("review.merge").lines(mr.merge, mr.open)), ", "),
+      }
+      for i, text in ipairs(mr.columns) do
+        wide[i] = math.max(wide[i], vim.fn.strdisplaywidth(text))
+      end
+    end
     vim.ui.select(mrs, {
       prompt = "Open merge requests",
+      snacks = {
+        matcher = { fuzzy = false }, -- typing "ready" is a filter: not also what has these letters somewhere
+        layout = { layout = { width = 0.8, max_width = 160 } },
+      },
       format_item = function(mr)
-        return ("!%d  %s  (%s)"):format(mr.iid, mr.title, mr.author)
+        local out = {}
+        for i, text in ipairs(mr.columns) do
+          out[i] = text .. (" "):rep(wide[i] - vim.fn.strdisplaywidth(text))
+        end
+        return ("%s  %s  (%s)"):format(table.concat(out, "  "), (mr.title:gsub("^Draft: ", "")), mr.author) -- the column says draft
       end,
     }, function(mr)
       if mr then

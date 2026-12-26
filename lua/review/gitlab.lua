@@ -20,23 +20,34 @@ function M.cached(repo, iid)
   end
 end
 
+local OPEN_MRS = "query($path: ID!) { project(fullPath: $path) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
+  .. "iid title draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
+  .. "headPipeline { status } author { name } } } } }"
+
 ---The open merge requests, last changed first.
----@param cb fun(err: string?, mrs: { iid: integer, title: string, author: string }[]?)
+---@param cb fun(err: string?, mrs: { iid: integer, title: string, author: string, head: string?, merge: table, open: integer }[]?)
 function M.open_mrs(repo, cb)
   -- shortcut: the newest 100 only, read more pages once a project has more open ones
-  local endpoint = ("projects/%s/merge_requests?state=opened&order_by=updated_at&per_page=100"):format(
-    vim.uri_encode(repo.path, "rfc2396"))
-  run({ "glab", "api", endpoint }, { cwd = repo.root }, function(err, out)
+  run({ "glab", "api", "graphql", "-f", "query=" .. OPEN_MRS, "-f", "path=" .. repo.path }, { cwd = repo.root }, function(err, out)
     if err then
       return cb(err)
     end
-    local ok, data = pcall(vim.json.decode, out, { luanil = { object = true } })
-    if not ok or not vim.islist(data) then
+    local ok, answer = pcall(vim.json.decode, out, { luanil = { object = true } })
+    local list = ok and vim.tbl_get(answer, "data", "project", "mergeRequests", "nodes")
+    if not list then
       return cb("GitLab gave no list of merge requests")
     end
     cb(nil, vim.tbl_map(function(mr)
-      return { iid = mr.iid, title = mr.title, author = mr.author and mr.author.name or "?" }
-    end, data))
+      return {
+        iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha,
+        open = (mr.resolvableDiscussionsCount or 0) - (mr.resolvedDiscussionsCount or 0),
+        merge = { -- see merge.lua
+          state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
+          status = mr.detailedMergeStatus and mr.detailedMergeStatus:lower(),
+          pipeline = mr.headPipeline and mr.headPipeline.status and mr.headPipeline.status:lower(),
+        },
+      }
+    end, list))
   end)
 end
 
@@ -211,6 +222,10 @@ function M.mr(repo, iid, cb)
     local path = cache_file(repo, iid)
     vim.fn.mkdir(vim.fs.dirname(path), "p")
     vim.fn.writefile({ vim.json.encode(mr) }, path)
+    mr.merge = { -- not saved: it changes all the time. See merge.lua
+      state = data.state or "opened", draft = data.draft == true, conflicts = data.has_conflicts == true,
+      status = data.detailed_merge_status, pipeline = data.head_pipeline and data.head_pipeline.status,
+    }
     cb(nil, mr)
   end)
 end

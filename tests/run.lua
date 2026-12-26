@@ -209,7 +209,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *state=opened*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *graphql*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp), true)
 write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
@@ -242,8 +242,18 @@ end)
 
 test("picks from the open merge requests", function()
   fake_wt("exit 1\n")
-  local list = { { iid = 7, title = "Other", author = { name = "Ann" } }, { iid = 5, title = "Better cart", author = { name = "Bo" } } }
-  write(temp .. "/list.json", vim.json.encode(list))
+  local function answer(list)
+    write(temp .. "/list.json", vim.json.encode({ data = { project = { mergeRequests = { nodes = list } } } }))
+  end
+  local store, id = require("review.store"), "gitlab.example.com/acme/web/shop!"
+  store.write(id .. "7", "reviewed", { head = "abc" })
+  store.write(id .. "12", "reviewed", { head = "old" })
+  answer({
+    { iid = "7", title = "Other", author = { name = "Ann" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE", headPipeline = { status = "SUCCESS" } },
+    { iid = "5", title = "Draft: Better cart", author = { name = "Bo" }, diffHeadSha = "def", detailedMergeStatus = "DRAFT_STATUS", draft = true,
+      resolvableDiscussionsCount = 3, resolvedDiscussionsCount = 1, headPipeline = vim.NIL },
+    { iid = "12", title = "Third", author = { name = "Bo" }, diffHeadSha = "new", detailedMergeStatus = "MERGEABLE" },
+  })
   local shown
   local ui_select = vim.ui.select
   local pick = 2
@@ -255,10 +265,14 @@ test("picks from the open merge requests", function()
   wait("picked one on screen", function()
     return vim.fn.search("line ten", "nw") > 0
   end)
-  eq(shown, { "!7  Other  (Ann)", "!5  Better cart  (Bo)" })
+  eq(shown, {
+    "!7   ✓ reviewed   ready                  Other  (Ann)",
+    "!5   to review    draft, 2 open threads  Better cart  (Bo)",
+    "!12  new commits  ready                  Third  (Bo)",
+  })
   keys("q")
 
-  shown, pick = nil, 3 -- cancelled
+  shown, pick = nil, 4 -- cancelled
   vim.cmd("Review")
   wait("list", function()
     return shown
@@ -266,7 +280,7 @@ test("picks from the open merge requests", function()
   eq(#vim.api.nvim_list_tabpages(), 1)
 
   messages = {}
-  write(temp .. "/list.json", "[]")
+  answer({})
   vim.cmd("Review")
   wait("no merge requests", function()
     return said("No open merge requests")
@@ -1252,6 +1266,20 @@ test("own comments on GitLab are changed there", function()
   keys("gg")
 end)
 
+test("what keeps a merge request from being merged", function()
+  local function lines(state, open)
+    return vim.tbl_map(function(l) return l[1] end, require("review.merge").lines(vim.tbl_extend("keep", state, { state = "opened" }), open or 0))
+  end
+  eq(lines({ status = "mergeable", pipeline = "manual" }), { "ready" })
+  eq(lines({ status = "mergeable" }, 1), { "1 open thread" })
+  eq(lines({ status = "draft_status", draft = true, conflicts = true, pipeline = "failed" }, 2), { "draft", "conflicts", "pipeline failed", "2 open threads" })
+  eq(lines({ status = "ci_must_pass", pipeline = "failed" }), { "pipeline failed" })
+  eq(lines({ status = "ci_must_pass" }), { "pipeline must pass" })
+  eq(lines({ status = "not_approved" }), { "approval missing" })
+  eq(lines({ status = "locked_paths" }), { "locked paths" })
+  eq(lines({ status = "not_open", state = "merged" }, 3), { "merged" })
+end)
+
 test("x resolves a comment on GitLab and folds it, again opens it", function()
   local function discussion(resolved, resolvable)
     write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
@@ -1266,10 +1294,12 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   discussion(false, true)
   open("5")
   wait("comment", function() return has("│  why?") end)
+  assert(list_text():find("merge: 1 open thread", 1, true), list_text())
   local before = #posts()
   discussion(true, true)
   keys("gg/why<CR>x")
   eq(line(), "✓ Ann: why?") -- at once, and the cursor stays on it
+  assert(list_text():find("merge: ready", 1, true), list_text())
   keys("x")
   assert(said("Still telling GitLab"))
   wait("told", function() return #posts() == before + 1 end)
@@ -2360,7 +2390,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
     assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
-      or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or call == project .. "?state=opened&order_by=updated_at&per_page=100", call)
+      or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query("), call)
   end
 end)
 

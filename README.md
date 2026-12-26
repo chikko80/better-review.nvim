@@ -136,9 +136,15 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Since your last review
 
-Your last review is the last time you were done: all files were marked (`r`), you sent a review (`R`, then `S`), or you approved. Looking, marking only some files, or a single comment does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
+Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
 
 It counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
+
+### Can it be merged?
+
+Above the file list, `merge:` says `ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens; only the open threads change along with `x`.
+
+The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, `new commits` (since your last review) or `to review`. Type to filter it: with the picker of snacks.nvim, `ready` shows what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts.
 
 ## Known limits
 
