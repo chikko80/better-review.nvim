@@ -5,7 +5,7 @@ local M = {}
 
 ---@param files table[]
 ---@param unfolded table<string, true|table<integer, true>> per path: everything, or some lines of the new side
----@param folded table<string, boolean>? paths of which only the header is shown
+---@param folded table<string, boolean|"auto">? paths of which only the header is shown
 ---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
 ---@param about table[]? rows that come first, see description.lua

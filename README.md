@@ -19,6 +19,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 - Approve
 - See the comments on GitLab below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Only one file at a time (`zo`), if the long scroll is too much
+- Reviewed files with open threads stay open, also when you open the review again
 - Close a file to one line (`zf`); it still says how many changed lines and comments are in there. Generated files start closed
 - Unfold hidden lines, or the whole file; unfolded code is grey
 - Adaptive scrolling: short jumps are animated, long ones are not
@@ -79,7 +80,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `gc` | go to the box with the commits (`Tab` gets there too) |
 | `zc` | show or hide that box; remembered |
 | `Enter` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
-| `r` | the file is reviewed: folds it, and goes to the next one that is not; again: not reviewed |
+| `r` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed |
 | `]n` `[n` | next, previous comment, also in a closed file: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
 | `a` | answer a comment, also your own |

@@ -144,9 +144,9 @@ function Review:show_files(files, version)
   for _, file in ipairs(files) do
     local folded = self.view.folded
     if file.reviewed then
-      folded[file.path] = true
+      folded[file.path] = "auto" -- opens again if it has open threads, see View:set_threads
     elseif folded[file.path] ~= false then -- false: opened by the user, stays open
-      folded[file.path] = require("review.diff").is_generated(file) or nil
+      folded[file.path] = require("review.diff").is_generated(file) and "auto" or nil
     end
   end
   local picked = version.picked

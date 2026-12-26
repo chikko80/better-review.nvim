@@ -486,16 +486,23 @@ local function set_lines(buf, lines)
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
 end
 
-function View:render_files()
-  vim.b[self.buf.new].winbuf_name = self.title
-  local buf, lines, marks = self.buf.files, {}, {}
-  self.items = {}
-  local open = {} -- unresolved threads per file
+---The open threads of each file, unsent comments too
+---@return table<string, integer> by path
+function View:open_threads()
+  local open = {}
   for _, thread in ipairs(self.threads) do
     if thread.path and not thread.resolved then
       open[thread.path] = (open[thread.path] or 0) + 1
     end
   end
+  return open
+end
+
+function View:render_files()
+  vim.b[self.buf.new].winbuf_name = self.title
+  local buf, lines, marks = self.buf.files, {}, {}
+  self.items = {}
+  local open = self:open_threads()
   for _, info in ipairs(self.info) do
     table.insert(lines, " " .. info[1])
     table.insert(marks, { #lines - 1, 0, #info[1] + 1, info[2] })
@@ -789,6 +796,11 @@ end
 ---@param list table[] see threads.lua
 function View:set_threads(list)
   self.threads = list
+  for path in pairs(self:open_threads()) do
+    if self.folded[path] == "auto" then -- true: closed by the user, stays closed
+      self.folded[path] = false
+    end
+  end
   self:render_files()
   if #self.files > 0 then
     self:render()
@@ -1026,7 +1038,11 @@ end
 
 ---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
 function View:marked(file)
-  self.folded[file.path] = file.reviewed
+  if not file.reviewed then
+    self.folded[file.path] = false
+  elseif not self:open_threads()[file.path] then -- else there is still something to do in it
+    self.folded[file.path] = "auto"
+  end
   self:render()
   if not file.reviewed or api.nvim_get_current_win() == self.win.files then
     return

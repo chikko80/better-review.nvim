@@ -1382,6 +1382,49 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   keys("gg")
 end)
 
+test("a reviewed file with an open thread is not folded", function()
+  local function discussion(resolved)
+    write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
+      author = { id = 8, name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "why?", system = false, resolved = resolved, resolvable = true,
+      position = { new_path = "src/cart.lua", old_path = "src/cart.lua", new_line = 10, head_sha = head },
+    } } } }))
+  end
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  discussion(false)
+  open("5")
+  wait("comment", function() return has("│  why?") end)
+  keys("gg/line ten<CR>r")
+  assert(has("│  why?") and has("line ten"))
+  assert(list_text():find("✓ M cart.lua", 1, true), list_text())
+  eq(line(), "src/gone.lua [D]") -- still goes on to the next one
+  keys("r{{")
+  eq({ line(), has("▶ src/gone.lua") }, { "src/cart.lua [M] ✓", true }) -- one without threads folds
+  keys("q")
+  open("5")
+  wait("comment", function() return has("│  why?") end)
+  eq(has("▶ src/gone.lua"), true)
+
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  keys("gg/line ten<CR>zf") -- closed by hand: new answers of GitLab do not open it
+  view.review:fetch_threads()
+  vim.wait(300)
+  assert(has("▶ src/cart.lua"))
+  keys("q")
+  discussion(true)
+  vim.cmd("Review 5")
+  wait("folded", function() return has("▶ src/cart.lua") and view.closed end)
+  vim.wait(300)
+  assert(has("▶ src/cart.lua"))
+  keys("gg/src.cart.lua<CR>r/src.gone.lua<CR>r")
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function() return not has("why?") end)
+  assert(list_text():find("reviewed: 0 of 9", 1, true), list_text())
+  keys("gg")
+end)
+
 test("without a review, a comment is posted at once; R starts and ends one", function()
   open("5")
   local view = vim.api.nvim_get_current_win()
