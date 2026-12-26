@@ -397,12 +397,34 @@ function Review:show_threads()
   self:show_mode()
   self.shown_drafts = drafts.all(self.id)
   local threads, elsewhere = drafts.merge(self.threads, self.shown_drafts, self.full or {}, self.changes), 0
+  self.all_threads = threads
   if self.shown and self.shown.picked then
     threads, elsewhere = commits.place(threads, self.full, self.view.files, self.shown)
   end
   self.elsewhere = elsewhere
   self:show_info()
   self.view:set_threads(threads)
+end
+
+---Lets the user pick one of all comments, and goes there
+function Review:list_comments()
+  if not self.shown then
+    return warn("Still loading, try again in a second")
+  elseif #self.all_threads == 0 then
+    return warn("There are no comments")
+  end
+  local comments = require("review.comments")
+  comments.show(comments.items(self.all_threads, self.full, self.against and "all local changes" or "the merge request"), function(thread)
+    if self.view:go_to_thread(thread.id) then
+      return
+    elseif self.shown.picked then
+      self:pick(nil)
+      if self.view:go_to_thread(thread.id) then
+        return vim.notify("This comment is not in the commits you picked, so all are shown again")
+      end
+    end
+    warn("This comment is gone")
+  end)
 end
 
 ---Changes a comment that is on GitLab already
@@ -1036,6 +1058,9 @@ keys = {
   { "n", "C", function(view)
     view.review:comment_all()
   end, "comment on the whole merge request, or all local changes" },
+  { "n", "A", function(view)
+    view.review:list_comments()
+  end, "list of all comments, goes to the one you pick" },
   { "n", "a", function(view)
     view.review:comment(true)
   end, "answer a comment, also your own" },

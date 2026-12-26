@@ -1313,6 +1313,30 @@ function View:go_to_line(path, line, col, text)
   return true
 end
 
+---Goes to a comment, and opens it and its file if they are closed
+---@return boolean false if it is not shown
+function View:go_to_thread(id)
+  local thread = vim.iter(self.threads):find(function(t)
+    return t.id == id
+  end)
+  if not thread then
+    return false
+  end
+  if thread.path and self.folded[thread.path] then
+    self.folded[thread.path] = false
+  end
+  self.closed_threads[id] = false
+  self:render()
+  for lnum, row in ipairs(self.all) do
+    if row.thread and row.thread.id == id then
+      api.nvim_set_current_win(row.side == "old" and self.win.old or self.win.new)
+      self:reach(lnum, math.max(1, lnum - 5), nil, true) -- it needs the code above it
+      return true
+    end
+  end
+  return false
+end
+
 ---Where the user is, for go_to_place() of a later nvim. The number of the row would not do: comments come and go.
 ---@return { path: string, side: string?, line: integer?, text: string?, left: boolean? }? nil at the top
 ---@param now boolean? for this nvim: also how far down in the window it is

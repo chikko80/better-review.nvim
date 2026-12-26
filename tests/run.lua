@@ -1359,6 +1359,55 @@ test("comments on a whole file and on the whole merge request", function()
   keys("gg")
 end)
 
+test("the list of all comments: open ones first, and going to one", function()
+  local comments = require("review.comments")
+  local function thread(id, more)
+    return vim.tbl_extend("force", { id = id, resolvable = true, notes = { { author = "Ann", at = "", body = "a\n b" } } }, more)
+  end
+  local items = comments.items({
+    thread("done", { path = "a", line = 1, side = "new", resolved = true }), thread("b9", { path = "b", line = 9, from = 7, side = "new" }),
+    thread("b", { path = "b", notes = { { author = "Ann", at = "", body = "x" }, { author = "Bob", at = "", body = "y" } } }),
+    thread("gone", { path = "c", line = 3, side = "new", outdated = true }), thread("all", {}), thread("note", { resolvable = false }),
+  }, { { path = "a" }, { path = "b" } }, "everything")
+  eq(vim.tbl_map(function(i) return i.thread.id end, items), { "all", "b", "b9", "gone", "note", "done" })
+  eq(vim.tbl_map(function(i) return i.where end, items), { "everything", "b", "b:7-9", "c:3 (older)", "everything", "a:1" })
+  eq({ items[2].text, items[3].text, items[6].state }, { "x (+1)", "a b", "✓ resolved" })
+
+  local function note(id, body, position, resolved)
+    return { id = id, notes = { { id = 1, author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = body, system = false,
+      resolvable = true, resolved = resolved, position = vim.tbl_extend("force", { new_path = "src/cart.lua", old_path = "src/cart.lua",
+      base_sha = base, head_sha = head }, position) } } }
+  end
+  open("5")
+  keys("A")
+  assert(said("There are no comments"))
+  write(temp .. "/discussions.json", vim.json.encode({ note("t1", "hidden one", { old_line = 30, new_line = 30 }, true), note("t2", "on removed", { old_line = 90 }) }))
+  open("5")
+  wait("comments", function() return vim.fn.search("on removed", "nw") > 0 or list_text():find("cart.lua (1)", 1, true) end)
+  local ui_select, texts = vim.ui.select, nil
+  local function pick(index)
+    vim.ui.select = function(list, opts, cb)
+      texts = vim.tbl_map(opts.format_item, list)
+      cb(list[index])
+    end
+    keys("A")
+    vim.ui.select = ui_select
+  end
+  keys("gg/^src.cart.lua<CR>zf") -- closed
+  pick(2)
+  assert(line():find("Ann", 1, true) and line():find("resolved", 1, true), line())
+  eq(vim.fn.getline(vim.fn.line(".") + 1), "│  hidden one")
+  eq(texts[1], "● open      Ann  src/cart.lua:90  on removed")
+  pick(1) -- in the left half
+  assert(vim.api.nvim_buf_get_name(0):find("review://old/", 1, true) and line():find("Ann", 1, true), line())
+  keys("<Tab><Tab><Tab>")
+  while not vim.api.nvim_buf_get_name(0):find("review://new/", 1, true) do keys("<Tab>") end
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function() return not list_text():find("cart.lua (1)", 1, true) end)
+  keys("gg")
+end)
+
 test("own comments on GitLab are changed there", function()
   local function note(id, author, body)
     return { id = id, author = { id = author, name = "N" .. author }, created_at = "2020-01-01T00:00:00Z", body = body, system = false,
@@ -2373,6 +2422,17 @@ test("shows only some commits, and loses no comment and no mark", function()
   eq(box(), { "   #  third", "   #  second", " ✓ #  change" })
   assert(bar():find("1 of 3 commits", 1, true), bar())
   eq(above("on sixty"), "line 60")
+  local shown_threads, ui_select = require("review.commits").place, vim.ui.select
+  require("review.commits").place = function() return {}, 1 end -- as if it was on a line of a later commit
+  vim.cmd("Review 5")
+  wait("left out", function() return not has("on sixty") end)
+  vim.ui.select = function(items, _, cb) cb(items[1]) end
+  keys("A")
+  vim.ui.select, require("review.commits").place = ui_select, shown_threads
+  assert(has("on sixty") and said("not in the commits you picked") and line():find("Ann", 1, true), line())
+  eq(box()[1], " ✓ #  third")
+  keys("]g")
+  wait("the first commit again", function() return has("line ten\\$") end)
 
   -- A comment on a line that a later commit changes, one on a line that only moves
   keys("R")

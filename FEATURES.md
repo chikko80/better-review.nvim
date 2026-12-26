@@ -41,7 +41,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Ask about the selected lines (`V`, `a`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list
-- 30, one half: Jump to the next comment
+- 30: Jump to the next comment, list of all comments (`A`)
 
 ## Not planned
 
@@ -52,7 +52,6 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 23: Mark a single change as reviewed
 - 25: Hide reviewed files, or jump to the next open one
 - 28: Suggest a code change
-- 30: List of all comments
 - 31: Comment types, like "issue" or "nit"
 - 33: Request changes
 - 37: Open the file in the editor (nvim: already there)
