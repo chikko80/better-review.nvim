@@ -1,6 +1,6 @@
 # review.nvim
 
-Read a GitLab merge request in Neovim: all changes in one long scroll, side by side or in one column, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
+Review GitLab merge requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
 ![Picking a merge request from the list, going through its changes, marking a file as reviewed, then one column](assets/open.gif)
 
@@ -9,6 +9,17 @@ Read a GitLab merge request in Neovim: all changes in one long scroll, side by s
 A comment is posted on GitLab right away, or, in a review (`R`), kept here until you submit them all together (`S`). What comes later is in [FEATURES.md](FEATURES.md).
 
 Only GitLab is supported for now. GitHub support can be added if there is a need for it, pull requests are welcome.
+
+## LSP support
+
+![Go to definition on a function from the merge request jumps to it in the review; on one from another file it opens a floating window](assets/lsp.gif)
+
+`gd` on a name goes to its definition, `Ctrl-o` comes back:
+
+- **The file is in the merge request**: you jump to that line in the review.
+- **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
+
+There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
 
 ## Features
 
@@ -34,7 +45,7 @@ Only GitLab is supported for now. GitHub support can be added if there is a need
 - Close a file to one line (`zf`); it still says how many changed lines and comments are in there. Generated files start closed
 - Unfold hidden lines, or the whole file; unfolded code is grey
 - Adaptive scrolling: short jumps are animated, long ones are not
-- Go to definition in a real checkout of the merge request, `Ctrl-o` comes back
+- [LSP support](#lsp-support): go to definition, in the merge request and outside of it
 - Shows only the commits that are new since your last review, and goes back to the line where you stopped
 - Comes back after `:restart`
 
