@@ -2024,6 +2024,20 @@ test("shows only some commits, and loses no comment and no mark", function()
   end
   eq(box(), { " ✓ #  third", " ✓ #  second", " ✓ #  change" })
   eq(#vim.api.nvim_tabpage_list_wins(0), 5) -- list, both halves, their divider, box
+
+  -- With one file, the line above it does not say it again
+  assert(bar():find("+", 1, true), bar())
+  keys("zo")
+  eq(bar():find("[+]%d"), nil)
+  assert(bar():find("file 1 of", 1, true), bar())
+  package.loaded["winbuf.render"] = { tabs = function() return {} end } -- then that is in its row, and the line goes
+  keys("zozo")
+  eq({ vim.wo[view].winbar, vim.fn.getwininfo(view)[1].winbar }, { "", 0 })
+  keys("zszs")
+  eq(vim.wo[view].winbar, "")
+  keys("zo")
+  assert(vim.wo[view].winbar ~= "")
+  package.loaded["winbuf.render"] = nil
   local function above(text)
     local at = vim.fn.search("\\V" .. text, "nw")
     return vim.fn.getline(at - 2)

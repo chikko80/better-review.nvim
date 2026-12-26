@@ -14,6 +14,7 @@ local ns = api.nvim_create_namespace("review")
 local FILES_WIDTH = 34
 local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
+local TITLE = "%!v:lua.require'review.view'.title()"
 local NUMBERS_WIDTH, BOTH_NUMBERS_WIDTH = 7, 13 -- of the number column, see M.numbers
 
 local View = {}
@@ -292,7 +293,7 @@ local function row_cells(view, width, below)
   local mode = view:badges()
   mode = mode ~= "" and mode .. "%#ReviewPath#  " or ""
   local right, file = winbar_cells(mode), view.current
-  if file and not below then -- it is in the line below then
+  if file and not below and not view.one_file then -- it is in the line below then
     local changed = view:changed(file)
     local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
     local room = width - #cells - #right - #winbar_cells(counts) - 2
@@ -408,6 +409,9 @@ local function title_of(view, win, on_top)
   local file = view.current
   if not file then
     return "%*" .. line .. " %#ReviewPath#" .. escape(view.title) .. mode .. " %*"
+  end
+  if view.one_file then -- the line above the file says it already
+    return "%*" .. line .. mode
   end
   local path = "%*" .. line .. " %#ReviewPath#%<" .. escape(file.path) .. " %*"
   local changed = view:changed(file)
@@ -942,6 +946,7 @@ function View:toggle_one_file()
   self:save_position()
   local row = self.rows[self.saved.lnum]
   self.one_file, self.only, self.back = not self.one_file, row.file and row.file.path, {}
+  self:show_titles()
   self:render(row)
 end
 
@@ -1160,7 +1165,7 @@ local function options(win, buf, extra)
   local defaults = {
     number = false, relativenumber = false, signcolumn = "no", foldcolumn = "0", foldenable = false, wrap = false,
     list = false, spell = false, cursorline = true, cursorlineopt = "line", colorcolumn = "", conceallevel = 0,
-    winbar = "%!v:lua.require'review.view'.title()",
+    winbar = TITLE,
     fillchars = FILLCHARS:format("─"), statuscolumn = "",
   }
   for name, value in pairs(vim.tbl_extend("force", defaults, extra)) do
@@ -1444,6 +1449,7 @@ function View:toggle_one_column()
   end)
   self.seams = nil
   vim.wo[self.win.new][0].statuscolumn = code_options.statuscolumn -- forgets how wide the numbers were
+  self:show_titles()
   self:color_frame()
   self:place_divider()
   self:render(before)
@@ -1474,6 +1480,16 @@ function View:toggle_space()
   api.nvim__redraw({ winbar = true })
 end
 
+---The lines above the two halves say which file it is. With one file they would only repeat the line below.
+function View:show_titles()
+  local none = self.one_file and self.win.commits and row_of_files(self) -- it would be empty
+  for _, name in ipairs({ "old", "new" }) do
+    if self.win[name] and api.nvim_win_is_valid(self.win[name]) then
+      vim.wo[self.win[name]][0].winbar = none and "" or TITLE
+    end
+  end
+end
+
 ---Opens the file list and the old half next to a window, which shows the new half.
 function View:attach(win)
   self.win = { new = win }
@@ -1496,6 +1512,7 @@ function View:attach(win)
   if self.win.commits then
     self:size_box()
   end
+  self:show_titles()
   for _, name in ipairs(self:companions()) do
     vim.b[self.buf[name]].winbuf_host = win
   end
@@ -1745,6 +1762,7 @@ function M.open(title, keys, box_keys)
   end
   vim.b[self.buf.new].winbuf_include = not self.own_tab
   vim.b[self.buf.new].winbuf_name = title
+  vim.b[self.buf.new].winbuf_own_row = true
   vim.b[self.buf.commits].snacks_scroll = false -- a key pressed while it is still moving would take another commit
   self.buf.divider = api.nvim_create_buf(false, true)
   by_buf[self.buf.divider] = self
