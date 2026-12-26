@@ -78,7 +78,7 @@ end
 
 ---@param text string? markdown
 ---@param width integer room for the text
----@param open boolean? all of a long one
+---@param open (boolean|"all")? all of a long one; "all": and no row to close it again
 ---@return table[] rows none if it is empty; a mark without `to` goes on to the edge of the window
 function M.rows(text, width, open)
   text = vim.trim((text or ""):gsub("\r", ""):gsub("\t", "    "):gsub("<!%-%-.-%-%->", ""))
@@ -162,7 +162,7 @@ function M.rows(text, width, open)
   end
   finish()
 
-  if #rows > SHORT + 2 then -- fewer are not worth hiding
+  if #rows > SHORT + 2 and open ~= "all" then -- fewer are not worth hiding
     if open then
       whole("▲ show less", "ReviewMuted")
     else
@@ -172,6 +172,47 @@ function M.rows(text, width, open)
     end
   end
   return rows
+end
+
+---Puts the colors of a row, or of a part of it, into a buffer
+function M.color(buf, ns, lnum, marks)
+  for _, mark in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(buf, ns, lnum, mark.from, {
+      end_row = mark.to and lnum or lnum + 1, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url, strict = false,
+    })
+  end
+end
+
+---Shows all of it in a floating window, as one text to search and copy
+function M.float(text, title)
+  local width = math.min(100, vim.o.columns - 4)
+  local rows = vim.list_slice(M.rows(text, width - 1, "all"), 2) -- the title says what it is
+  if #rows == 0 then
+    return vim.notify("This merge request has no description", vim.log.levels.WARN)
+  end
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(row)
+    return row.text
+  end, rows))
+  for i, row in ipairs(rows) do
+    M.color(buf, vim.api.nvim_create_namespace("review"), i - 1, row.marks)
+  end
+  vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
+  local height = math.min(#rows, math.max(1, math.floor(vim.o.lines * 0.8)))
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "editor", style = "minimal", border = "rounded", title = " " .. title .. " ", width = width, height = height,
+    footer = " D close ", footer_pos = "right",
+    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1), col = math.floor((vim.o.columns - width) / 2),
+  })
+  vim.wo[win][0].wrap, vim.wo[win][0].cursorline = false, true
+  for _, lhs in ipairs({ "D", "q", "<Esc>" }) do
+    vim.keymap.set("n", lhs, "<cmd>close<cr>", { buffer = buf, nowait = true })
+  end
+  vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(function()
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_win_close(win, true)
+    end
+  end) })
 end
 
 ---Cuts the rows where the halves meet, so that they look like one line over both. A row gets `parts`: "old" and "new"

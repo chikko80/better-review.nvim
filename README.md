@@ -92,6 +92,7 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `zs` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
 | `zw` | ignore changes of spaces and tabs, like `git diff -w`, or show them; the top line says "spaces ignored"; remembered |
 | `zo` | only this file, or all files in one long scroll; remembered. `}` `{` and the file list show another file, and the jumps to changes and comments go on in the next one. Comments on the whole merge request are above the first file |
+| `D` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
 | `gd` | go to definition; `Ctrl-o` comes back. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Tab` | file list, old half, new half (in one column: file list, code) |
 | `q` | close |
@@ -147,7 +148,7 @@ One marked file or one comment is enough: it counts for all commits up to the ne
 - With only some commits shown, comments on lines that are not in them are left out, the file list says how many. A comment written there is sent for these commits, and GitLab moves it to its place in the whole merge request. If a later commit changed that line, it is shown at the top of the file, "on an older version".
 - A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
 - What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
-- Side by side the description goes over both halves, so `/` and copying see only the half they are in; `zs` (one column) helps. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
+- Side by side the description goes over both halves, so `/` and copying see only the half they are in; in the floating window (`D`) they see all of it. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
 - Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.

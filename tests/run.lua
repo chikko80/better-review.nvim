@@ -842,6 +842,14 @@ test("the description is above everything, and nothing jumps when it comes", fun
   keys("13G")
   keys("<CR>")
   eq({ vim.fn.line("."), vim.fn.getbufline(view.buf.old, 24)[1]:match("show less") }, { 13, "show less" })
+  keys("D")
+  eq({ vim.api.nvim_win_get_config(0).relative, line(), vim.fn.line("$") }, { "editor", " About carts, see the plan", 22 })
+  eq(vim.fn.search("less\\|more"), 0)
+  keys("D")
+  eq({ vim.api.nvim_win_get_config(0).relative, vim.fn.line(".") }, { "", 13 })
+  keys("gcD") -- also from the commits
+  eq(vim.api.nvim_win_get_config(0).relative, "editor")
+  keys("q<Esc>")
   keys("23Gzs") -- the other layout keeps it open, and the place
   eq({ vim.fn.line("."), line() }, { 23, " • point" })
   keys("zszf")
@@ -874,6 +882,9 @@ test("the description is above everything, and nothing jumps when it comes", fun
   wait("no description", function()
     return longest() == 0
   end)
+  messages = {}
+  keys("D")
+  assert(said("no description"))
 end)
 
 test("zo shows one file, and every jump goes on in the others", function()

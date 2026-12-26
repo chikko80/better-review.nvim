@@ -732,6 +732,9 @@ end
 
 local close_key = { "n", "q", view_key("close"), "close the review" }
 local window_key = { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half (or one column) / commits" }
+local description_key = { "n", "D", function(view)
+  require("review.description").float(view.description, view.title)
+end, "description in a floating window / close it" }
 local help_key = { "n", "?", help, "this help" }
 local step_keys = {
   { "n", "]g", step_commit(1), "only the next commit; after the newest: all" },
@@ -825,6 +828,7 @@ keys = {
   step_keys[2],
   step_keys[3],
   step_keys[4],
+  description_key,
   window_key,
   close_key,
   help_key,
@@ -869,7 +873,7 @@ local function open(repo, iid)
     return review:fetch()
   end
   local mr = gitlab.cached(repo, iid)
-  local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys, vim.list_extend({ window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
+  local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys, vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
   review = setmetatable({ id = id, threads = {}, changes = {}, commits = {}, elsewhere = 0, repo = repo, iid = iid, mr = mr, view = view }, Review)
   view.review, reviews[id] = review, review
   review.start = store.read(id, "place")

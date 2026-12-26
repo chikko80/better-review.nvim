@@ -861,11 +861,7 @@ function View:fill()
   for _, side in ipairs({ "old", "new" }) do
     api.nvim_buf_clear_namespace(self.buf[side], ns, 0, -1)
     for i, row in ipairs(self.rows) do
-      for _, mark in ipairs(row.parts and row.parts[side].marks or side == "new" and row.marks or {}) do
-        api.nvim_buf_set_extmark(self.buf[side], ns, i - 1, mark.from, {
-          end_row = mark.to and i - 1 or i, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url,
-        })
-      end
+      description.color(self.buf[side], ns, i - 1, row.parts and row.parts[side].marks or side == "new" and row.marks or {})
     end
   end
   self.current = nil
