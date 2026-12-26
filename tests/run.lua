@@ -656,6 +656,19 @@ test("with winbuf.nvim there is one row of files over the whole review", functio
   assert(vim.endswith(row, " link  +1 -1 "), row)
   local bar = vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true })
   assert(bar.str:find("+1 -1", 1, true))
+
+  local on_top
+  package.loaded["winbuf.render"].put_on_top = function(_, text)
+    on_top = text
+    return true
+  end
+  vim.wait(1000, function() -- its own lines again, the row is above all windows
+    return top_row():find("Files · ", 1, true) and top_row():find("│", 1, true)
+  end, 10)
+  row = vim.api.nvim_eval_statusline(on_top, { maxwidth = 500 }).str
+  eq(vim.fn.strcharpart(row, 0, vim.fn.strcharlen(want)), want)
+  eq({ row:find("+1 -1", 1, true), top_row():find("5 Better cart", 1, true) }, {})
+  assert(top_row():find("+1 -1", 1, true), top_row())
   package.loaded["winbuf.render"] = nil
   vim.cmd("redraw!")
 end)

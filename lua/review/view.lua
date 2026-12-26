@@ -287,12 +287,12 @@ local function winbar_cells(text)
 end
 
 ---One row over all three windows, like over a file: winbuf.nvim's files, and the current file at the end
-local function row_cells(view, width)
+local function row_cells(view, width, below)
   local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
   local mode = view:badges()
   mode = mode ~= "" and mode .. "%#ReviewPath#  " or ""
   local right, file = winbar_cells(mode), view.current
-  if file and not view.win.commits then -- it is below the box then
+  if file and not below then -- it is in the line below then
     local changed = view:changed(file)
     local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
     local room = width - #cells - #right - #winbar_cells(counts) - 2
@@ -308,17 +308,9 @@ local function row_cells(view, width)
   return vim.list_slice(vim.list_extend(cells, right), 1, width)
 end
 
----The part of that row over one of the windows
-local function row_part(view, win)
-  local first = vim.fn.getwininfo(view.win.commits or view.win.files)[1].wincol
-  local last = vim.fn.getwininfo(view.win.new)[1]
-  local info = vim.fn.getwininfo(win)[1]
-  local cells = row_cells(view, last.wincol + last.width - first)
-  if not view.win.commits then -- that one is as wide as the row
-    view:fill_seams(cells, first)
-  end
+local function cells_text(cells, from, to)
   local out, group, click = {}, nil, ""
-  for i = info.wincol - first + 1, info.wincol - first + info.width do
+  for i = from, to do
     local cell = cells[i]
     if not cell then
       break
@@ -334,6 +326,35 @@ local function row_part(view, win)
     table.insert(out, cell[1] == "%" and "%%" or cell[1])
   end
   return table.concat(out)
+end
+
+---The row of files of winbuf.nvim, if the review is in it; only our fork has it
+local function row_of_files(view)
+  return not view.own_tab and package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs
+end
+
+---The part of that row over one of the windows
+local function row_part(view, win)
+  local first = vim.fn.getwininfo(view.win.commits or view.win.files)[1].wincol
+  local last = vim.fn.getwininfo(view.win.new)[1]
+  local info = vim.fn.getwininfo(win)[1]
+  local cells = row_cells(view, last.wincol + last.width - first, view.win.commits)
+  if not view.win.commits then -- that one is as wide as the row
+    view:fill_seams(cells, first)
+  end
+  return cells_text(cells, info.wincol - first + 1, info.wincol - first + info.width)
+end
+
+---With winbuf.nvim's `gap` the row is in nvim's top line, and the windows have their own lines
+local function row_on_top(view)
+  local put = row_of_files(view) and package.loaded["winbuf.render"].put_on_top
+  if not put then
+    return false
+  end
+  local win = view.win.commits or view.win.files
+  local first, last = vim.fn.getwininfo(win)[1], vim.fn.getwininfo(view.win.new)[1]
+  local cells = row_cells(view, last.wincol + last.width - first.wincol, true)
+  return put(win, cells_text(cells, 1, #cells))
 end
 
 ---With the numbers of added and removed lines that are shown
@@ -373,13 +394,8 @@ function View:set_mode(text)
   api.nvim__redraw({ winbar = true })
 end
 
----The row of files of winbuf.nvim, if the review is in it; only our fork has it
-local function row_of_files(view)
-  return not view.own_tab and package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs
-end
-
 ---The frame's top line; below the box with the commits it has no line, there is one right above it
-local function title_of(view, win)
+local function title_of(view, win, on_top)
   local function escape(text)
     return (text:gsub("%%", "%%%%"))
   end
@@ -387,7 +403,7 @@ local function title_of(view, win)
   if win == view.win.files then
     return ("%%*%s %%#ReviewMuted#Files · %d %%*"):format(line, #view.files)
   end
-  local mode = win == view.win.new and not (view.win.commits and row_of_files(view)) and view:badges() or ""
+  local mode = win == view.win.new and not (on_top or view.win.commits and row_of_files(view)) and view:badges() or ""
   mode = mode ~= "" and " " .. mode .. "%*" or ""
   local file = view.current
   if not file then
@@ -408,12 +424,17 @@ function M.title()
   local view = by_buf[api.nvim_win_get_buf(win)]
   if not view or not view:complete() then
     return ""
-  elseif row_of_files(view) and (win == view.win.commits or not view.win.commits) then
+  end
+  local on_top = row_on_top(view)
+  if on_top and view.seams then
+    view:close_seams()
+  end
+  if not on_top and row_of_files(view) and (win == view.win.commits or not view.win.commits) then
     return row_part(view, win)
   elseif win == view.win.commits then
     return "%*─ %#ReviewMuted#Commits %*"
   end
-  return title_of(view, win)
+  return title_of(view, win, on_top)
 end
 
 -- File list ------------------------------------------------------------------
@@ -560,6 +581,18 @@ function View:fill_seams(cells, first)
         config.noautocmd = true
         self.win[name] = api.nvim_open_win(self.buf[name], false, config)
         vim.wo[self.win[name]][0].winhighlight = "NormalFloat:Normal"
+      end
+    end
+  end)
+end
+
+function View:close_seams()
+  self.seams = nil
+  vim.schedule(function() -- not while drawing
+    for _, name in ipairs({ "seam1", "seam2" }) do
+      if not self.seams and self.win[name] and api.nvim_win_is_valid(self.win[name]) then
+        api.nvim_win_close(self.win[name], true)
+        self.win[name] = nil
       end
     end
   end)
