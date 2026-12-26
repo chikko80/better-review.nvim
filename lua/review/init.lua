@@ -429,7 +429,7 @@ end
 function Review:comment(answer)
   local about = self.view:commented()
   if not about then
-    return warn("Go to a line of code or a comment first")
+    return warn("Go to a line of code, the name of a file or a comment first")
   elseif answer and not about.thread then
     return warn("Go to a comment first")
   elseif about.thread and (about.thread.notes[1].sending or about.note and about.note.sending) then
@@ -444,12 +444,20 @@ function Review:comment(answer)
     draft, title = { reply_to = about.thread.id }, "Reply to " .. about.thread.notes[1].author
   else
     draft = drafts.new(about, self.shown)
-    if self.shown.picked then
+    if self.shown.picked and about.line then
       commits.note_place(draft, about.file, self.full, self.mr.head)
     end
-    title = ("Comment on %s:%s"):format(vim.fs.basename(about.file.path), require("review.threads").lines(about))
+    title = ("Comment on %s%s"):format(vim.fs.basename(about.file.path), about.line and ":" .. require("review.threads").lines(about) or " (the whole file)")
   end
   self:write(draft, title)
+end
+
+---Writes a comment that is not about a certain file
+function Review:comment_all()
+  if not self.shown then
+    return warn("Still loading, try again in a second")
+  end
+  self:write({}, self.against and "Comment on all local changes" or "Comment on the whole merge request")
 end
 
 ---Opens the window for a new or unsent comment
@@ -712,7 +720,7 @@ end
 ---Asks Claude about the selected lines. It can only read, and is gone with the window of the answer.
 function Review:ask()
   local about = self.view:commented()
-  if not about or about.thread then
+  if not about or not about.line then
     return warn("Select lines of code first")
   elseif not self.folder.path then
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
@@ -1024,7 +1032,10 @@ keys = {
   end, "file is reviewed / not reviewed" },
   { { "n", "x" }, "c", function(view)
     view.review:comment()
-  end, "comment; on a comment: change yours, or answer" },
+  end, "comment; on a comment: change yours; on a file's name: on the file" },
+  { "n", "C", function(view)
+    view.review:comment_all()
+  end, "comment on the whole merge request, or all local changes" },
   { "n", "a", function(view)
     view.review:comment(true)
   end, "answer a comment, also your own" },

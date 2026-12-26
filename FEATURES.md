@@ -30,6 +30,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 22: Mark a file as reviewed
 - 24: Marks are saved, and stay on unchanged files after new commits
 - 26: Comment on a line or several lines
+- 27: Comment on a file (`c` on its name) or the whole merge request (`C`)
 - 29: See the team's comments
 - 32: Send comments at once or together as a review, approve
 - 34: Switch a merge request between draft and ready, in the list (`Ctrl-Shift-d`)
@@ -50,7 +51,6 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 21: Mouse
 - 23: Mark a single change as reviewed
 - 25: Hide reviewed files, or jump to the next open one
-- 27: Comment on a file or the whole merge request
 - 28: Suggest a code change
 - 30: List of all comments
 - 31: Comment types, like "issue" or "nit"

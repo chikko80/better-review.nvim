@@ -957,7 +957,7 @@ test("the description is above everything, and nothing jumps when it comes", fun
   end)
   eq(link[4].url, "https://gitlab.example.com/acme/web/shop/uploads/plan.md")
   local posts = vim.uv.fs_stat(temp .. "/posts.log")
-  for key, says in pairs({ c = "Go to a line of code or a comment first", d = "Go to a comment of yours", r = "There is no file here", gd = "There is no code here" }) do
+  for key, says in pairs({ c = "Go to a line of code, the name of a file or a comment first", d = "Go to a comment of yours", r = "There is no file here", gd = "There is no code here" }) do
     messages = {}
     keys(key)
     assert(said(says), key)
@@ -1295,6 +1295,67 @@ test("comments are written, changed and sent", function()
   wait("no comments", function()
     return not shown("why?")
   end)
+  keys("gg")
+end)
+
+test("comments on a whole file and on the whole merge request", function()
+  open("5")
+  local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
+  local function type_comment(where, text)
+    keys(where)
+    eq(vim.bo.filetype, "markdown")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+  end
+  local before = #posts()
+  type_comment("gg/^line ten<CR>C", "all of it, at once")
+  wait("post", function() return #posts() == before + 1 end)
+  eq(posts()[before + 1], { body = "all of it, at once" })
+  keys("R")
+  type_comment("gg/^src.cart.lua<CR>c", "the file")
+  type_comment("gg/^line ten<CR>C", "all of it")
+  eq(vim.fn.getline(vim.fn.search("the file", "nw") - 2), "src/cart.lua [M]")
+  assert(list_text():find("cart.lua (1)", 1, true), list_text())
+  keys("<Tab>/cart.lua<CR>") -- the file list too
+  type_comment("c", "from the list")
+  keys("<Tab><Tab>")
+  open("5") -- they are still there
+  assert(has("the file") and has("from the list") and has("all of it"))
+
+  local drafts, id = require("review.drafts"), "gitlab.example.com/acme/web/shop!5"
+  local text = require("review.agents").text(vim.tbl_map(function(d)
+    return { id = d.id, draft = d, thread = drafts.merge({}, { d }, {})[1] }
+  end, drafts.all(id)), { title = "x", folder = "/x", answer = "", push = true })
+  assert(text:find("src/cart.lua (about the whole file, not one line)", 1, true) and text:find("about the merge request as a whole", 1, true), text)
+
+  local ui_select = vim.ui.select
+  vim.ui.select = function(items, _, cb)
+    cb(vim.iter(items):find(function(item) return item[1] == "Post them to GitLab" end))
+  end
+  keys("S")
+  vim.ui.select = ui_select
+  wait("sent", function() return said("Sent 3 comments") end)
+  eq(posts()[before + 2], { body = "the file", position = { position_type = "file", base_sha = base, start_sha = base, head_sha = head,
+    old_path = "src/cart.lua", new_path = "src/cart.lua" } })
+  eq(posts()[before + 3], { body = "all of it" })
+  -- One on a file that is gone, or that newer commits changed
+  local on_file = drafts.new({ file = { path = "gone.lua", old_path = "before.lua" } }, { base = "a", start = "b", head = "c" })
+  eq(drafts.merge({}, { on_file }, {})[1].outdated, true)
+  eq(drafts.position(on_file, {}, { base = "x", start = "y", head = "z" }).head_sha, "c")
+  eq(drafts.position(on_file, { { path = "gone.lua" } }, { base = "x", start = "y", head = "z" }).head_sha, "z")
+
+  -- How it comes back
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "f1", notes = { { id = 1, author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z",
+    body = "back again", system = false, resolvable = true,
+    position = { position_type = "file", new_path = "src/cart.lua", old_path = "src/cart.lua", base_sha = base, head_sha = "older" } } } } }))
+  open("5")
+  wait("GitLab's", function() return has("back again") end)
+  local at = vim.fn.search("back again", "nw")
+  eq(vim.fn.getline(at - 2), "src/cart.lua [M]")
+  assert(not vim.fn.getline(at - 1):find("older version", 1, true))
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function() return not has("back again") end)
   keys("gg")
 end)
 

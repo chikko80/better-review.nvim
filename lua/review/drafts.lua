@@ -1,6 +1,7 @@
 -- Comments that were written here and not sent yet.
 --
 -- A draft: { id, body, at, path, side, line, from, first, text, base, start, head, old_path, ends }, or for a reply { id, body, at, reply_to }.
+-- One about a whole file has no `side` and nothing about lines, one about the whole merge request no `path` either.
 -- `text` is what the line says, to find it again after new commits. `base`, `start` and `head` are the version it
 -- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
 -- An answer to another draft has its id in `reply_to`. `agent`: an agent wrote it. `resolved`: only of the first one of a thread.
@@ -102,9 +103,12 @@ function M.open(id)
   return out
 end
 
----@param place { file: table, side: string, line: integer, from: integer, first: table? } first: see threads.lua
+---@param place { file: table, side: string?, line: integer?, from: integer?, first: table? } first: see threads.lua; only the file: about all of it
 ---@param mr review.Mr
 function M.new(place, mr)
+  if not place.line then
+    return { path = place.file.path, old_path = place.file.old_path, base = mr.base, start = mr.start, head = mr.head }
+  end
   local file, start = place.file, place.first or { side = place.side, line = place.from }
   return {
     path = file.path, old_path = file.old_path, side = place.side, line = place.line, from = place.from, first = place.first,
@@ -113,11 +117,13 @@ function M.new(place, mr)
   }
 end
 
----Where a draft is in the files shown now: its line, or nil if that is gone
+---Where a draft is in the files shown now: its line, or nil if that is gone or it is about the whole file; and the file
 local function find(draft, files)
   for _, file in ipairs(files) do
     if file.path == draft.path then
-      if draft.part then
+      if not draft.side then
+        return nil, file
+      elseif draft.part then
         return draft.part.line and find_line(file[draft.side .. "_lines"], draft.part.line, draft.text), file
       end
       return find_line(file[draft.side .. "_lines"], draft.line, draft.text), file
@@ -172,9 +178,9 @@ function M.merge(threads, drafts, files, changes)
       table.insert(thread.notes, note)
       thread.resolved = thread.here and thread.resolved -- one of GitLab opens, or the reply is hidden
     else
-      local line = draft.path and find(draft, files)
+      local line, file = find(draft, files)
       out[#out + 1] = {
-        id = draft.id, here = not note.sending, resolved = draft.resolved == true, resolvable = not note.sending, path = draft.path, side = draft.side, outdated = draft.path and not line or nil, notes = { note },
+        id = draft.id, here = not note.sending, resolved = draft.resolved == true, resolvable = not note.sending, path = draft.path, side = draft.side, outdated = draft.path and not (line or file and not draft.side) or nil, notes = { note },
         origin = { base = draft.base, head = draft.head, line = draft.line, from = draft.from, first = draft.first },
         first = not draft.part and draft.first or nil, -- its number is one of that version
         line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
@@ -189,6 +195,11 @@ end
 ---@param mr review.Mr
 function M.position(draft, files, mr)
   local line, file = find(draft, files)
+  if not draft.side then
+    mr, file = file and mr or draft, file or draft
+    return { position_type = "file", base_sha = mr.base, start_sha = mr.start or mr.base, head_sha = mr.head,
+      old_path = file.old_path or file.path, new_path = file.path }
+  end
   local ends = draft.ends
   -- One written on some of the commits is sent as that, GitLab finds its place; unless it is sure where it is in all
   if line and (not draft.part or draft.part.exact == mr.head) then

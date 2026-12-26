@@ -1099,12 +1099,9 @@ function View:toggle_fold()
   end
 end
 
----What a new comment is about: the selected lines, or the one under the cursor.
+---What a new comment is about: the selected lines, or the one under the cursor. On the name of a file: only `file`, it is about all of it.
 ---@return { thread: table?, note: table?, file: table?, side: string?, line: integer?, from: integer?, first: table? }? first: see threads.lua
 function View:commented()
-  if api.nvim_get_current_win() == self.win.files then
-    return
-  end
   local first, last = vim.fn.line("v"), vim.fn.line(".")
   if api.nvim_get_mode().mode:find("^[vV\22]") then
     vim.cmd("normal! \27")
@@ -1115,6 +1112,9 @@ function View:commented()
   local row, side = self:row()
   if first == last and row and row.thread then
     return { thread = row.thread, note = row.note }
+  elseif not row or first == last and row.kind == "header" then
+    local file = self:file()
+    return file and { file = file }
   end
   if self.one_column then
     return self:commented_rows(first, last)

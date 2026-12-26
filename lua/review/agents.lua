@@ -20,9 +20,9 @@ function M.text(items, about)
   }
   for i, item in ipairs(items) do
     local thread = item.thread
-    local where = "about all of it"
+    local where = ("about %s as a whole, not one place"):format(about.push and "the merge request" or "my changes")
     if thread.path then
-      where = thread.path .. (thread.line and ":" .. lines_of(thread) or "")
+      where = thread.path .. (thread.line and ":" .. lines_of(thread) or " (about the whole file, not one line)")
         .. (thread.side == "old" and not thread.first and " (a removed line, number in the old file)" or "")
         .. (thread.outdated and " (in an older version)" or "")
     end

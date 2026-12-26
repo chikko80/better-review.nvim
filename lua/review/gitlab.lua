@@ -67,7 +67,7 @@ local function place(thread, pos, mr)
     end
     thread.origin = { base = pos.base_sha, head = pos.head_sha, line = thread.line, from = thread.from, first = thread.first }
     -- GitLab moves the others along with new commits. One on a line that only some commits remove keeps their base.
-    thread.outdated = pos.head_sha ~= mr.head or left and pos.base_sha ~= mr.base
+    thread.outdated = pos.position_type ~= "file" and (pos.head_sha ~= mr.head or left and pos.base_sha ~= mr.base)
   end
 end
 
