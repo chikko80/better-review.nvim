@@ -1,5 +1,6 @@
 -- The list of open merge requests.
 local gitlab = require("review.gitlab")
+local status = require("review.status")
 local M = {}
 
 local function text_of(parts)
@@ -38,11 +39,11 @@ end
 
 ---Asks GitLab for the list again
 ---@param mrs table[] is changed in place, the ones that are not open any more are gone
----@param done fun()
+---@param done fun(err: string?)
 local function update(repo, mrs, done)
   gitlab.open_mrs(repo, function(err, new)
     if err then
-      return vim.notify("The list is not up to date: " .. err, vim.log.levels.WARN)
+      return done(err)
     end
     local by_iid, count = {}, 0
     for _, mr in ipairs(new) do
@@ -60,6 +61,17 @@ local function update(repo, mrs, done)
   end)
 end
 
+---For update, if nothing depends on it
+---@param done fun()
+local function refreshed(done)
+  return function(err)
+    if err then
+      return vim.notify("The list is not up to date: " .. err, vim.log.levels.WARN)
+    end
+    done()
+  end
+end
+
 ---Switches one between draft and ready on GitLab, after asking
 ---@param done fun() it is changed
 local function toggle_draft(repo, mr, done)
@@ -68,10 +80,12 @@ local function toggle_draft(repo, mr, done)
   if vim.fn.confirm(("%s\n!%d %s"):format(question, mr.iid, mr.title), "&Yes\n&No", 1) ~= 1 then
     return
   end
+  local finish = status.start(draft and ("Making !%d a draft…"):format(mr.iid) or ("Marking !%d as ready…"):format(mr.iid))
   gitlab.set_draft(repo, mr.iid, draft, function(err)
     if err then
-      return vim.notify(("GitLab did not change !%d: %s"):format(mr.iid, err), vim.log.levels.ERROR)
+      return finish(("GitLab did not change !%d: %s"):format(mr.iid, err), vim.log.levels.ERROR)
     end
+    finish(("!%d is %s"):format(mr.iid, draft and "a draft" or "ready"))
     done()
   end)
 end
@@ -82,14 +96,14 @@ end
 ---@param done fun() the list has changed
 local function merge(repo, mr, mrs, reviewed, done)
   local iid, head = mr.iid, mr.head
-  local function is_ready(now)
+  local function is_ready(now, say)
     local ready, lines = require("review.merge").is_ready(now.merge, now.open)
     if not ready then
-      vim.notify(("Not merged, !%d is not ready: %s"):format(iid, text_of(lines)), vim.log.levels.WARN)
+      say(("Not merged, !%d is not ready: %s"):format(iid, text_of(lines)), vim.log.levels.WARN)
     end
     return ready
   end
-  if not is_ready(mr) then
+  if not is_ready(mr, vim.notify) then
     return
   end
   local question = ("Merge this into %s? This cannot be undone.%s\n!%d %s"):format(
@@ -97,25 +111,28 @@ local function merge(repo, mr, mrs, reviewed, done)
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
     return
   end
-  update(repo, mrs, function() -- the list may be old
+  local finish = status.start(("Merging !%d…"):format(iid), true)
+  update(repo, mrs, function(update_err) -- the list may be old
+    if update_err then
+      return finish(("Not merged, !%d could not be checked: %s"):format(iid, update_err), vim.log.levels.ERROR)
+    end
     done()
     local now = vim.iter(mrs):find(function(other)
       return other.iid == iid
     end)
     if not now then
-      return vim.notify(("Not merged, !%d is not open any more"):format(iid), vim.log.levels.WARN)
+      return finish(("Not merged, !%d is not open any more"):format(iid), vim.log.levels.WARN)
     elseif now.head ~= head or now.target ~= mr.target then
-      return vim.notify(("Not merged, !%d has just changed: look at it again"):format(iid), vim.log.levels.WARN)
-    elseif not is_ready(now) then
+      return finish(("Not merged, !%d has just changed: look at it again"):format(iid), vim.log.levels.WARN)
+    elseif not is_ready(now, finish) then
       return
     end
-    vim.notify(("Merging !%d…"):format(iid))
     gitlab.merge(repo, iid, head, function(err)
       if err then
-        return vim.notify(("GitLab did not merge !%d: %s"):format(iid, err), vim.log.levels.ERROR)
+        return finish(("GitLab did not merge !%d: %s"):format(iid, err), vim.log.levels.ERROR)
       end
-      vim.notify(("Merged !%d into %s"):format(iid, mr.target))
-      update(repo, mrs, done)
+      finish(("Merged !%d into %s"):format(iid, mr.target), nil, true)
+      update(repo, mrs, refreshed(done))
     end)
   end)
 end
@@ -158,9 +175,9 @@ function M.show(repo, mrs, on)
         review_toggle_draft = function(picker, item)
           if item then
             toggle_draft(repo, item.item, function()
-              update(repo, mrs, function()
+              update(repo, mrs, refreshed(function()
                 changed(picker)
-              end)
+              end))
             end)
           end
         end,

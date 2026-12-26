@@ -1400,6 +1400,7 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   assert(said("Still telling GitLab"))
   wait("told", function() return #posts() == before + 1 end)
   eq(posts()[before + 1], { resolved = true })
+  wait("said so", function() return said("Resolving the comment…") and said("Comment resolved") end)
   keys("q")
   open("5")
   wait("folded on open", function() return has("✓ Ann: why?") end)
@@ -1425,6 +1426,29 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   open("5")
   wait("no comments", function() return not has("why?") end)
   keys("gg")
+end)
+
+test("tells how a change on GitLab goes, unless that is off", function()
+  local start, info, bad = require("review.status").start, vim.log.levels.INFO, vim.log.levels.ERROR
+  local boxes = {}
+  _G.Snacks = { config = { notifier = { enabled = true } }, notifier = { notify = function(message, level, o)
+    table.insert(boxes, { message, level, o.timeout, o.id })
+  end } }
+  messages = {}
+  start("doing")("done")
+  local id = boxes[1][4]
+  eq(boxes, { { "doing", info, false, id }, { "done", info, nil, id } }) -- one box, that goes away when it is done
+  start("doing")("failed", bad)
+  eq({ boxes[4][1], boxes[4][2], boxes[4][4] == id }, { "failed", bad, false })
+  eq(messages, {})
+  vim.g.review_notify = false
+  start("doing")("done")
+  start("merging", true)("merged", nil, true)
+  start("doing")("failed", bad)
+  eq({ #boxes, messages }, { 4, { "merging", "merged", "failed" } })
+  vim.g.review_notify, _G.Snacks, messages = nil, nil, {}
+  start("doing")("done")
+  eq(messages, { "doing", "done" })
 end)
 
 test("a reviewed file with an open thread is not folded", function()

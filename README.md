@@ -117,6 +117,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
 | `vim.g.review_only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). `false`: always all. |
+| `vim.g.review_notify` | `true` | Everything that changes something on GitLab (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes. `false`: only errors, and sending a review, approving and merging. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `zg` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_file` | `false` | `true`: reviews show one file at a time. `zo` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_column` | `false` | `true`: reviews open in one column. `zs` switches it, and from then on its last choice counts. |

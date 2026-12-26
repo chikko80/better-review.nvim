@@ -4,6 +4,7 @@ local drafts = require("review.drafts")
 local git = require("review.git")
 local gitlab = require("review.gitlab")
 local marks = require("review.marks")
+local status = require("review.status")
 local store = require("review.store")
 local view_module = require("review.view")
 
@@ -258,13 +259,17 @@ function Review:forget(changes)
   end, self.changes)
 end
 
+local leaving = false
+
 ---Shows a change at once, while GitLab is still being told
 ---@param change table see drafts.merge
+---@param say { [1]: string, [2]: string, [3]: string } what is being done, that it is done, that it failed
 ---@param request fun(cb: fun(err: string?))
----@param failed fun(err: string) the change is off the screen again
-function Review:change(change, request, failed)
+---@param failed fun(err: string)? the change is off the screen again
+function Review:change(change, say, request, failed)
   table.insert(self.changes, change)
   self:show_threads()
+  local finish = status.start(say[1])
   request(function(err)
     if err then
       self:forget({ change })
@@ -274,13 +279,16 @@ function Review:change(change, request, failed)
       self:show_threads()
       self:fetch_threads()
     end
-    if err then
+    if not err then
+      return finish(say[2])
+    elseif not (leaving and change.draft) then -- that one is kept
+      finish(("%s: %s"):format(say[3], err), vim.log.levels.ERROR)
+    end
+    if failed then
       failed(err)
     end
   end)
 end
-
-local leaving = false
 
 ---Before nvim closes: what is on screen has to get to GitLab. A new comment that does not is kept as an unsent one.
 local function finish_changes()
@@ -353,10 +361,9 @@ function Review:edit(note, text)
       if new == "" then
         return warn("Not changed: a comment cannot be empty")
       end
-      self:change({ edit = note.edit, body = new }, function(cb)
+      self:change({ edit = note.edit, body = new }, { "Changing your comment…", "Comment changed", "GitLab did not take the change" }, function(cb)
         gitlab.edit(self.repo, self.iid, note, new, cb)
-      end, function(err)
-        vim.notify("GitLab did not take the change: " .. err, vim.log.levels.ERROR)
+      end, function()
         self:edit(note, new)
       end)
     end,
@@ -414,13 +421,13 @@ function Review:write(draft, title, text)
         local comment = vim.tbl_extend("force", draft, {
           id = ("sending-%d"):format(vim.uv.hrtime()), body = new, at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         })
-        self:change({ draft = comment, author = gitlab.my_name(self.repo) }, function(cb)
+        local say = { "Posting your comment…", "Comment posted", "GitLab did not take the comment" }
+        self:change({ draft = comment, author = gitlab.my_name(self.repo) }, say, function(cb)
           self:send(comment, self.full, self.mr, cb)
-        end, function(err)
+        end, function()
           if leaving then -- no window any more to try again in
             return drafts.save(self.id, comment)
           end
-          vim.notify("GitLab did not take the comment: " .. err, vim.log.levels.ERROR)
           self:write(draft, title, new)
         end)
       end
@@ -450,10 +457,8 @@ function Review:delete_comment()
     drafts.delete(self.id, note.draft)
     return self:show_threads()
   end
-  self:change({ edit = note.edit }, function(cb)
+  self:change({ edit = note.edit }, { "Deleting your comment…", "Comment deleted", "GitLab did not delete the comment" }, function(cb)
     gitlab.delete(self.repo, self.iid, note, cb)
-  end, function(err)
-    vim.notify("GitLab did not delete the comment: " .. err, vim.log.levels.ERROR)
   end)
 end
 
@@ -472,10 +477,10 @@ function Review:toggle_resolved()
   end
   local resolved = not thread.resolved
   self.view.closed_threads[thread.id] = nil -- resolved: folds, open again: unfolds
-  self:change({ resolve = thread.id, resolved = resolved }, function(cb)
+  local say = resolved and { "Resolving the comment…", "Comment resolved", "GitLab did not resolve the comment" }
+    or { "Opening the comment again…", "Comment is open again", "GitLab did not open the comment" }
+  self:change({ resolve = thread.id, resolved = resolved }, say, function(cb)
     gitlab.resolve(self.repo, self.iid, thread.id, resolved, cb)
-  end, function(err)
-    vim.notify(("GitLab did not %s the comment: %s"):format(resolved and "resolve" or "open", err), vim.log.levels.ERROR)
   end)
 end
 
@@ -494,15 +499,16 @@ function Review:send_comments()
   end
   self.sending = true
   local list, mr, files, sent = drafts.all(self.id), self.mr, self.full or {}, 0
+  local finish = status.start(("Sending %d comment%s…"):format(#list, #list == 1 and "" or "s"))
   local function next_one()
     local draft = list[sent + 1]
     local function done(err)
       self.sending = false
       if err then
-        vim.notify(("Sent %d of %d comments, the others are still here. Try again with S. GitLab: %s"):format(sent, #list, err),
+        finish(("Sent %d of %d comments, the others are still here. Try again with S. GitLab: %s"):format(sent, #list, err),
           vim.log.levels.ERROR)
       else
-        vim.notify(("Sent %d comments"):format(sent))
+        finish(("Sent %d comments"):format(sent), nil, true)
         self:set_reviewing(false)
       end
       if not self.view.closed then
@@ -532,14 +538,14 @@ end
 function Review:finish()
   local count = #drafts.all(self.id)
   local choices = { { "Approve", function()
-    local mr = self.mr
+    local mr, finish = self.mr, status.start(("Approving !%d…"):format(self.iid))
     gitlab.approve(self.repo, self.iid, mr.head, function(err)
       if err then
         local why = err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err
-        return vim.notify("Not approved: " .. why, vim.log.levels.ERROR)
+        return finish("Not approved: " .. why, vim.log.levels.ERROR)
       end
       self:note_reviewed(mr) -- all of it, also with only some commits shown
-      vim.notify("Approved !" .. self.iid)
+      finish("Approved !" .. self.iid, nil, true)
     end)
   end } }
   if count > 0 then
