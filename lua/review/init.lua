@@ -330,7 +330,7 @@ vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup
 ---In a review, comments wait here until they are sent together. Else each one is posted at once.
 ---Without a merge request they always stay here.
 function Review:reviewing()
-  return self.against ~= nil or store.read(self.id, "mode").review == true or #drafts.all(self.id) > 0
+  return self.against ~= nil or store.read(self.id, "mode").review == true or #drafts.open(self.id) > 0
 end
 
 function Review:set_reviewing(on)
@@ -340,18 +340,18 @@ end
 
 function Review:show_mode()
   if self.against then
-    local count = #drafts.all(self.id)
-    return self.view:set_mode(count > 0 and ("%d comment%s"):format(count, count == 1 and "" or "s") or nil)
+    local count = #drafts.open(self.id)
+    return self.view:set_mode(count > 0 and ("%d open comment%s"):format(count, count == 1 and "" or "s") or nil)
   end
-  self.view:set_mode(self:reviewing() and ("REVIEW · %d not sent"):format(#drafts.all(self.id)) or nil)
+  self.view:set_mode(self:reviewing() and ("REVIEW · %d not sent"):format(#drafts.open(self.id)) or nil)
 end
 
 ---Starts a review, or ends it
 function Review:toggle_reviewing()
   if self.against then
-    return warn("Without a merge request your comments always stay here. Y copies them for an AI agent")
+    return warn("Without a merge request your comments always stay here. S gives them to an agent")
   end
-  if #drafts.all(self.id) > 0 then
+  if #drafts.open(self.id) > 0 then
     return self:finish()
   end
   self:set_reviewing(not self:reviewing())
@@ -359,8 +359,8 @@ end
 
 function Review:show_threads()
   self:show_mode()
-  local threads, elsewhere = drafts.merge(self.threads, drafts.all(self.id), self.full or {}, self.changes), 0
-  self.all_threads = threads
+  self.shown_drafts = drafts.all(self.id)
+  local threads, elsewhere = drafts.merge(self.threads, self.shown_drafts, self.full or {}, self.changes), 0
   if self.shown and self.shown.picked then
     threads, elsewhere = commits.place(threads, self.full, self.view.files, self.shown)
   end
@@ -405,9 +405,6 @@ function Review:comment(answer)
   if draft then
     title = "Change your comment"
   elseif about.thread then
-    if about.thread.notes[1].private then
-      return warn("Your first comment here is not sent yet: press c on it to change it")
-    end
     draft, title = { reply_to = about.thread.id }, "Reply to " .. about.thread.notes[1].author
   else
     draft = drafts.new(about, self.shown)
@@ -422,7 +419,9 @@ end
 ---Opens the window for a new or unsent comment
 ---@param text string? what was typed before, if GitLab did not take it
 function Review:write(draft, title, text)
-  local reviewing = self:reviewing()
+  local parent = drafts.find(self.id, draft.reply_to)
+  -- What is about something that is only here stays here
+  local reviewing = self:reviewing() or parent ~= nil or drafts.find(self.id, draft.id) ~= nil
   require("review.input").open({
     title = title,
     text = text or draft.body,
@@ -430,8 +429,11 @@ function Review:write(draft, title, text)
     save = function(new)
       if reviewing then
         drafts.save(self.id, vim.tbl_extend("force", draft, {
-          id = draft.id or ("draft-%d-%d"):format(os.time(), vim.uv.hrtime()), body = new, at = draft.at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
+          id = draft.id or drafts.new_id(), body = new, at = draft.at or os.date("!%Y-%m-%dT%H:%M:%SZ"),
         }))
+        if parent and parent.resolved then
+          drafts.resolve(self.id, parent.id, false) -- there is something open again
+        end
         if not self.view.closed then
           self:show_threads()
         end
@@ -484,9 +486,7 @@ end
 function Review:toggle_resolved()
   local row = self.view:row()
   local thread = row and row.thread
-  if self.against then
-    return warn("Without a merge request there is nothing to resolve. d deletes your comment")
-  elseif not thread then
+  if not thread then
     return warn("Go to a comment first")
   elseif not thread.resolvable then
     return warn("GitLab cannot resolve this comment")
@@ -497,6 +497,10 @@ function Review:toggle_resolved()
   end
   local resolved = not thread.resolved
   self.view.closed_threads[thread.id] = nil -- resolved: folds, open again: unfolds
+  if thread.here then
+    drafts.resolve(self.id, thread.id, resolved)
+    return self:show_threads()
+  end
   local say = resolved and { "Resolving the comment…", "Comment resolved", "GitLab did not resolve the comment" }
     or { "Opening the comment again…", "Comment is open again", "GitLab did not open the comment" }
   self:change({ resolve = thread.id, resolved = resolved }, say, function(cb)
@@ -504,21 +508,53 @@ function Review:toggle_resolved()
   end)
 end
 
-function Review:copy_comments()
-  if #drafts.all(self.id) == 0 then
-    return warn("You have no comments that are not sent. " .. (self.against and "Write some with c" or "Start a review with R, then write some with c"))
+---Gives comments to an agent
+---@param items table[] see open_items
+---@param on_gitlab boolean where they are, and where the answers go
+function Review:tell_agent(items, on_gitlab)
+  local agents = require("review.agents")
+  local folder = self.folder.path or self.repo.root
+  agents.tell(self.repo.root, folder, agents.text(items, {
+    title = self.view.title, folder = folder, push = not self.against,
+    link = self.iid and ("https://%s/%s/-/merge_requests/%d"):format(self.repo.host, self.repo.path, self.iid) or nil,
+    answer = on_gitlab and agents.answer_on_gitlab(self.repo, self.iid) or agents.answer_here(drafts.file(self.id)),
+  }))
+end
+
+---The user's comments that are only here, for tell_agent
+---@param list table[] drafts
+function Review:open_items(list)
+  local threads = drafts.merge(self.threads, drafts.all(self.id), self.full or {}, self.changes)
+  return vim.tbl_map(function(draft)
+    local thread = vim.iter(threads):find(function(t)
+      return vim.iter(t.notes):any(function(note)
+        return note.draft and note.draft.id == draft.id
+      end)
+    end)
+    return { id = draft.id, thread = thread, draft = draft }
+  end, list)
+end
+
+---Threads on GitLab that are open and in which the user wrote something
+function Review:open_on_gitlab()
+  local items = {}
+  for _, thread in ipairs(self.threads) do
+    if thread.resolvable and not thread.resolved and vim.iter(thread.notes):any(require("review.agents").is_mine) then
+      items[#items + 1] = { id = thread.id, thread = thread }
+    end
   end
-  vim.fn.setreg("+", drafts.text(self.all_threads, self.view.title))
-  vim.notify(("Copied %d of your comments"):format(#drafts.all(self.id)))
+  return items
 end
 
 ---Sends one after the other. What is sent is deleted here at once, so nothing is sent twice.
-function Review:send_comments()
+---@param tell boolean? then an agent is told about those that GitLab took
+function Review:send_comments(tell)
   if self.sending then
     return warn("Still sending")
   end
   self.sending = true
-  local list, mr, files, sent = drafts.all(self.id), self.mr, self.full or {}, 0
+  local list, mr, files, sent = drafts.open(self.id), self.mr, self.full or {}, 0
+  local items = self:open_items(list)
   local finish = status.start(("Sending %d comment%s…"):format(#list, #list == 1 and "" or "s"))
   local function next_one()
     local draft = list[sent + 1]
@@ -535,11 +571,17 @@ function Review:send_comments()
         self:show_threads()
         self:fetch_threads()
       end
+      local posted = vim.tbl_filter(function(item)
+        return item.posted
+      end, items)
+      if tell and #posted > 0 then
+        self:tell_agent(posted, true)
+      end
     end
     if not draft then
       return done()
     end
-    self:send(draft, files, mr, function(err)
+    self:send(draft, files, mr, function(err, id)
       if err then
         return done(err)
       end
@@ -549,6 +591,7 @@ function Review:send_comments()
         self:show_threads()
       end
       sent = sent + 1
+      items[sent].posted, items[sent].id = id ~= nil, id
       next_one()
     end)
   end
@@ -556,47 +599,61 @@ function Review:send_comments()
 end
 
 function Review:finish()
-  local count = #drafts.all(self.id)
-  if self.against and count == 0 then
-    return warn("Without a merge request there is nothing to submit or approve")
+  local all, open = #drafts.all(self.id), #drafts.open(self.id)
+  local posted = self:open_on_gitlab()
+  local choices = {}
+  local function offer(text, action)
+    table.insert(choices, { text, action })
   end
-  local choices = { { "Approve", function()
-    local mr, finish = self.mr, status.start(("Approving !%d…"):format(self.iid))
-    gitlab.approve(self.repo, self.iid, mr.head, function(err)
-      if err then
-        local why = err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err
-        return finish("Not approved: " .. why, vim.log.levels.ERROR)
-      end
-      self:note_reviewed(mr) -- all of it, also with only some commits shown
-      finish("Approved !" .. self.iid, nil, true)
+  if open > 0 then
+    offer(self.against and "Tell an agent" or "Keep them here, tell an agent", function()
+      self:tell_agent(self:open_items(drafts.open(self.id)), false)
     end)
-  end } }
-  if count > 0 then
-    choices = {
-      -- The harmless one first: that is what a hasty Enter takes
-      { "Copy as text for an AI agent", function()
-        self:copy_comments()
-      end },
-      { "Send to GitLab, everyone sees them", function()
-        self:send_comments()
-      end },
-      choices[1],
-      { "Delete them", function()
-        if vim.fn.confirm(("Delete your %d unsent comments?"):format(count), "&Yes\n&No", 2) == 1 then
-          for _, draft in ipairs(drafts.all(self.id)) do
-            drafts.delete(self.id, draft)
-          end
-          self:set_reviewing(false)
-          self:show_threads()
-        end
-      end },
-    }
   end
-  if self.against then
-    choices = { choices[1], choices[4] } -- the two that do not need GitLab
+  if open > 0 and not self.against then
+    offer("Post them to GitLab, tell an agent", function()
+      self:send_comments(true)
+    end)
+    offer("Post them to GitLab", function()
+      self:send_comments()
+    end)
+  end
+  if #posted > 0 then
+    offer(("Tell an agent about your %d open comment%s on GitLab"):format(#posted, #posted == 1 and "" or "s"), function()
+      self:tell_agent(posted, true)
+    end)
+  end
+  if not self.against then
+    offer("Approve", function()
+      local mr, finish = self.mr, status.start(("Approving !%d…"):format(self.iid))
+      gitlab.approve(self.repo, self.iid, mr.head, function(err)
+        if err then
+          local why = err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err
+          return finish("Not approved: " .. why, vim.log.levels.ERROR)
+        end
+        self:note_reviewed(mr) -- all of it, also with only some commits shown
+        finish("Approved !" .. self.iid, nil, true)
+      end)
+    end)
+  end
+  if all > 0 then
+    offer("Delete them", function()
+      if vim.fn.confirm(("Delete all %d comments that are only here, also resolved ones and answers?"):format(all), "&Yes\n&No", 2) == 1 then
+        for _, draft in ipairs(drafts.all(self.id)) do
+          drafts.delete(self.id, draft)
+        end
+        if not self.against then
+          self:set_reviewing(false)
+        end
+        self:show_threads()
+      end
+    end)
+  end
+  if #choices == 0 then
+    return warn("You have no comments here. Write some with c")
   end
   vim.ui.select(choices, {
-    prompt = count == 0 and "No unsent comments" or ("Your %d unsent comments"):format(count),
+    prompt = open == 0 and "No unsent comments" or ("Your %d %s comment%s"):format(open, self.against and "open" or "unsent", open == 1 and "" or "s"),
     format_item = function(choice)
       return choice[1]
     end,
@@ -897,15 +954,12 @@ keys = {
   { "n", "x", function(view)
     view.review:toggle_resolved()
   end, "comment is resolved (folds it) / open again" },
-  { "n", "Y", function(view)
-    view.review:copy_comments()
-  end, "copy your comments as text, for an AI agent" },
   { "n", "R", function(view)
     view.review:toggle_reviewing()
   end, "start a review: comments wait until S; again: end it" },
   { "n", "S", function(view)
     view.review:finish()
-  end, "submit the review, approve" },
+  end, "menu: tell an agent, post to GitLab, approve" },
   { "n", "zf", view_key("toggle_fold"), "close the file to one line / open it" },
   { "n", "zg", function()
     set("grey_unfolded", vim.g.review_grey_unfolded == false)
@@ -995,7 +1049,14 @@ local function create(title, fields)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
+  local answers = assert(vim.uv.new_fs_poll()) -- an agent may write some
+  answers:start(drafts.file(review.id), 1000, vim.schedule_wrap(function()
+    if not view.closed and not vim.deep_equal(drafts.all(review.id), review.shown_drafts) then
+      review:show_threads()
+    end
+  end))
   view.on_close = function()
+    answers:close()
     review:save_place()
     remember()
   end

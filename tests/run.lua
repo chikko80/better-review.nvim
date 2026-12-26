@@ -209,7 +209,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *mutation*) cat %s/draft.json;; *graphql*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); printf '%%s\\n' \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *mutation*) cat %s/draft.json;; *graphql*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
 write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
@@ -1202,7 +1202,7 @@ local function posts()
   return out
 end
 
-test("comments are written, changed, copied and sent", function()
+test("comments are written, changed and sent", function()
   write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = { {
     author = { name = "Ann" }, created_at = "2020-01-01T00:00:00Z", body = "why?", system = false, resolved = false,
     position = { new_path = "src/cart.lua", old_path = "src/cart.lua", new_line = 10, head_sha = head },
@@ -1256,12 +1256,6 @@ test("comments are written, changed, copied and sent", function()
 
   open("5") -- still there after GitLab was asked again
   assert(shown("because") and shown("two lines"))
-  vim.g.clipboard = { name = "test", copy = { ["+"] = function(l) vim.g.copied = table.concat(l, "\n") end },
-    paste = { ["+"] = function() return {} end } }
-  keys("Y")
-  for _, text in ipairs({ "src/cart.lua:50-51\n\nCode: `added after 50`\n\ntwo lines", "src/cart.lua:12\n", "> Ann: why?\n\nbecause" }) do
-    assert(vim.g.copied:find(text, 1, true), vim.g.copied)
-  end
   eq(posts(), {}) -- nothing was sent so far
 
   local choices
@@ -1269,11 +1263,11 @@ test("comments are written, changed, copied and sent", function()
   vim.ui.select = function(items, _, cb)
     choices = #items
     cb(vim.iter(items):find(function(item)
-      return item[1]:find("everyone", 1, true) or #items == 1
+      return item[1] == "Post them to GitLab" or #items == 1
     end))
   end
   keys("S")
-  eq(choices, 4)
+  eq(choices, 5)
   wait("sent", function()
     return said("Sent 3 comments")
   end)
@@ -1611,7 +1605,7 @@ test("nothing is lost if GitLab refuses", function()
   keys("<CR>")
   eq(unsent(), { "refused 1", "refused 2", "fine" })
   local select, confirm = vim.ui.select, vim.fn.confirm
-  vim.ui.select = function(items, _, cb) cb(items[2]) end
+  vim.ui.select = function(items, _, cb) cb(items[3]) end
   keys("S")
   wait("refusal", function()
     return said("Sent 0 of 3 comments")
@@ -2356,7 +2350,7 @@ test("shows only some commits, and loses no comment and no mark", function()
   local select = vim.ui.select
   vim.ui.select = function(items, _, cb)
     cb(vim.iter(items):find(function(item)
-      return item[1]:find("everyone", 1, true)
+      return item[1] == "Post them to GitLab"
     end))
   end
   keys("S")
@@ -2640,7 +2634,7 @@ test("reviews local changes without a merge request, and leaves the repository a
   wait("all", function() return has("on disk ten") and has("in a commit") end)
 
   -- Nothing for GitLab, but comments stay here
-  for key, message in pairs({ S = "nothing to submit or approve", R = "always stay here", D = "no description", x = "nothing to resolve", Y = "no comments" }) do
+  for key, message in pairs({ S = "no comments here", R = "always stay here", D = "no description", x = "Go to a comment" }) do
     messages = {}
     keys(key)
     assert(said(message), key .. vim.inspect(messages))
@@ -2650,14 +2644,12 @@ test("reviews local changes without a merge request, and leaves the repository a
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { "why ten?" })
   keys("<CR>")
   wait("comment", function() return has("why ten?") end)
-  keys("Y")
-  assert(vim.g.copied:find("edited.lua:10", 1, true), vim.g.copied)
   local choices
   local ui_select = vim.ui.select
   vim.ui.select = function(items, opts) choices = vim.tbl_map(opts.format_item, items) end
   keys("S")
   vim.ui.select = ui_select
-  eq(choices, { "Copy as text for an AI agent", "Delete them" })
+  eq(choices, { "Tell an agent", "Delete them" })
 
   -- After :restart
   local link = vim.g.ReviewOpen
@@ -2701,6 +2693,187 @@ test("local changes are compared to the default branch on the remote", function(
   end)
   wait("snapshot", function() return mr end)
   eq(mr, { base = sh(clone, "git", "rev-parse", "origin/main"), start = mr.base, head = last, commit = last })
+end)
+
+test("comments that are only here: answers of agents, resolving, and what goes to GitLab", function()
+  local drafts = require("review.drafts")
+  local id = "agents/x!1"
+  local place = { path = "a.lua", side = "new", line = 1, from = 1, text = "x", at = "2020-01-01T00:00:00Z" }
+  drafts.save(id, vim.tbl_extend("force", place, { id = "d1", body = "one" })) -- like those written before there were answers
+  drafts.save(id, vim.tbl_extend("force", place, { id = "d2", body = "two" }))
+  drafts.save(id, { id = "d3", body = "to Ann", at = place.at, reply_to = "t1" })
+  local function answer(which, text)
+    return vim.system({ vim.v.progpath, "--clean", "--headless", "-l", root .. "/answer.lua", drafts.file(id), which }, { stdin = text })
+  end
+  -- Several at the same time, while this nvim writes too
+  local running = {}
+  for i = 1, 6 do
+    running[i] = answer("d1", "answer " .. i .. "\nit's `done`")
+    drafts.save(id, { id = "own" .. i, reply_to = "d1", body = "own " .. i, at = place.at })
+  end
+  for _, process in ipairs(running) do
+    eq(process:wait().code, 0)
+  end
+  eq(answer("d3", "for Ann's"):wait().code, 0)
+  eq(#drafts.all(id), 16)
+  eq({ answer("gone", "x"):wait().code, answer("d1", " \n"):wait().code, #drafts.all(id) }, { 1, 1, 16 })
+
+  local files = { { path = "a.lua", new_lines = { "x" }, old_lines = {} } }
+  local ann = { id = "t1", notes = { { author = "Ann", body = "why?", at = "" } }, resolvable = true }
+  local threads = drafts.merge({ ann }, drafts.all(id), files)
+  eq(vim.tbl_map(function(t) return { t.id, #t.notes, t.here } end, threads), { { "t1", 3 }, { "d1", 13, true }, { "d2", 1, true } })
+  eq({ threads[1].notes[3].author, threads[1].notes[3].draft }, { "Claude" })
+
+  drafts.resolve(id, "d2", true)
+  eq(drafts.merge({}, drafts.all(id), files)[2].resolved, true)
+  local open = drafts.open(id)
+  eq({ #open, open[1].body, open[2].body }, { 2, "one\n\nown 1\n\nown 2\n\nown 3\n\nown 4\n\nown 5\n\nown 6", "to Ann" })
+  drafts.resolve(id, "d2", false)
+  eq(#drafts.open(id), 3)
+  drafts.delete(id, { id = "d1" }) -- with all below it
+  eq(vim.tbl_map(function(d) return d.id end, drafts.open(id)), { "d2", "d3" })
+  eq(#drafts.all(id), 3)
+end)
+
+test("Claude sessions: order, prompt, and whose comments", function()
+  local agents = require("review.agents")
+  local list = {
+    { pid = 1, cwd = "/x", status = "idle" }, { pid = 2, cwd = "/repo/sub", status = "busy" }, { pid = 3, cwd = "/repo2", status = "idle" },
+    { pid = 4, cwd = "/work/mr", status = "busy" }, { pid = 5, cwd = "/repo", status = "idle" },
+  }
+  agents.sort(list, { "/work/mr", "/repo" })
+  eq(vim.tbl_map(function(s) return s.pid end, list), { 4, 5, 2, 1, 3 })
+  local rule = ("─"):rep(20)
+  eq(agents.prompt("❯ old\n" .. rule .. " name ─\n❯\194\160hello\n" .. rule .. "\n  bar"), "hello")
+  eq(agents.prompt("❯ old\n" .. rule .. "\n Allow?\n ❯ 1. Yes\n   2. No"), nil)
+  eq({ agents.is_mine({ edit = "x", body = "mine" }), agents.is_mine({ edit = "x", body = "CLAUDE: done" }), agents.is_mine({ body = "Ann's" }) }, { true, false, false })
+end)
+
+test("S tells an agent, and its answers show up", function()
+  local drafts, id = require("review.drafts"), "gitlab.example.com/acme/web/shop!5"
+  local log = temp .. "/rex.log"
+  local function sent()
+    return vim.uv.fs_stat(log) and table.concat(vim.fn.readfile(log), "\n") or ""
+  end
+  local function claude(status)
+    write(temp .. "/bin/claude", ("#!/bin/sh\necho '%s'\n"):format(vim.json.encode({
+      { pid = 42, kind = "interactive", name = "helper", cwd = repo, status = status }, { kind = "background", name = "bg", state = "blocked" },
+    })), true)
+  end
+  -- The screen has a prompt with what was typed into it
+  local function rex(typed)
+    write(temp .. "/bin/rex", ([[#!/bin/sh
+case "$1" in
+  ls) echo '{"sessions":[{"session_id":"s1"},{"session_id":"s2"}]}';;
+  block) case "$*" in *s2*) echo '{"foreground":{"pid":42}}';; *) exit 1;; esac;;
+  capture) printf '%%s\n' '────────'; if [ -f %s ]; then echo "❯ %s$(cut -c1-30 %s)"; else echo '❯ '; fi;;
+  send) printf '%%s' "$2" | tr -d '\033' | sed 's/\[20[01]~//g' > %s;;
+  send-key) echo "$@" > %s;;
+esac
+]]):format(temp .. "/typed", typed, temp .. "/typed", temp .. "/typed", log), true)
+  end
+  write(temp .. "/bin/ps", "#!/bin/sh\necho 'claude HOME=/x REX_BLOCK=block:b-1 A=b'\n", true)
+  claude("idle")
+  rex("")
+  local glab = io.open(temp .. "/bin/glab"):read("*a")
+  write(temp .. "/bin/glab", (glab:gsub("echo '{}'", [[echo '{"id":"new1"}']])), true)
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = {
+    { id = 1, author = { name = "Me", id = 7 }, created_at = "2020-01-01T00:00:00Z", body = "posted before", system = false, resolved = false, resolvable = true },
+    { id = 2, author = { name = "Me", id = 7 }, created_at = "2020-01-01T00:00:00Z", body = "CLAUDE: did it", system = false },
+  } } }))
+  open("5")
+  local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
+  wait("comments", function() return has("posted before") end)
+  keys("R")
+  keys("gg/^line 50 changed<CR>c")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "please rename" })
+  keys("<CR>")
+
+  local ui_select, choices, sessions = vim.ui.select, nil, nil
+  local function choose(what)
+    os.remove(log)
+    os.remove(temp .. "/typed")
+    messages, sessions = {}, nil
+    vim.ui.select = function(items, opts, cb)
+      local texts = vim.tbl_map(opts.format_item, items)
+      if items[1].pid then
+        sessions = texts
+        return cb(items[1])
+      end
+      choices = texts
+      cb(items[vim.fn.index(texts, what) + 1])
+    end
+    keys("S")
+  end
+  local function told()
+    return table.concat(vim.fn.readfile((assert(io.open(temp .. "/typed")):read("*a"):match("^Read (.+) and do what it says%.$"))), "\n")
+  end
+  local before = #posts()
+  choose("Keep them here, tell an agent")
+  wait("told", function() return said("helper has your comments") end)
+  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve", "Delete them" })
+  eq(#sessions, 1)
+  assert(sessions[1]:find("idle", 1, true) and sessions[1]:find("helper", 1, true), sessions[1])
+  eq(sent(), "send-key enter -s s2 -b block:b-1")
+  local text, draft = told(), drafts.all(id)[1]
+  for _, part in ipairs({ "src/cart.lua:5", "Code: `line 50 changed`", "please rename", draft.id, "answer.lua", "Never resolve" }) do
+    assert(text:find(part, 1, true), part .. "\n" .. text)
+  end
+  assert(not text:find("posted before", 1, true) and not text:find("glab", 1, true), text)
+  eq(#posts(), before)
+
+  -- Its answer comes up by itself, c below it answers, x resolves
+  assert(drafts.answer(drafts.file(id), draft.id, "renamed it"))
+  wait("the answer", function() return has("renamed it") end)
+  keys("gg/renamed it<CR>d")
+  assert(said("Go to a comment of yours"))
+  keys("c")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "not there" })
+  keys("<CR>")
+  assert(has("not there"))
+  keys("gg/renamed it<CR>x")
+  assert(line():find("✓ You, not sent: please rename", 1, true), line())
+  eq(#drafts.open(id), 0)
+  keys("x")
+  eq(#drafts.open(id), 1)
+
+  -- Nothing is typed where it could answer a question
+  claude("waiting")
+  choose("Keep them here, tell an agent")
+  wait("not idle", function() return said("not waiting for a message") end)
+  eq({ sent(), vim.fn.filereadable(temp .. "/typed") }, { "", 0 })
+  claude("idle")
+  rex("a draft ")
+  choose("Keep them here, tell an agent")
+  wait("not sent", function() return said("something else is typed in there") end)
+  eq(sent(), "")
+  rex("")
+  eq(#drafts.open(id), 1)
+
+  choose("Post them to GitLab, tell an agent")
+  wait("told", function() return said("helper has your comments") end)
+  eq(posts()[before + 1].body, "please rename\n\nnot there") -- not what the agent wrote
+  text = told()
+  for _, part in ipairs({ "ID: `new1`", "glab api", "discussions/ID/notes", "CLAUDE: Your answer", "please rename" }) do
+    assert(text:find(part, 1, true), part .. "\n" .. text)
+  end
+  assert(not text:find("posted before", 1, true) and not text:find("answer.lua", 1, true), text)
+  eq(#drafts.all(id), 0)
+
+  choose("Tell an agent about your 1 open comment on GitLab")
+  wait("told", function() return said("helper has your comments") end)
+  text = told()
+  assert(text:find("ID: `t1`", 1, true) and text:find("\nposted before", 1, true) and text:find("> Me: CLAUDE: did it", 1, true), text)
+
+  vim.ui.select = ui_select
+  write(temp .. "/bin/glab", glab, true)
+  for _, name in ipairs({ "claude", "rex", "ps" }) do
+    os.remove(temp .. "/bin/" .. name)
+  end
+  write(temp .. "/discussions.json", "[]")
+  open("5")
+  wait("no comments", function() return not has("posted before") end)
+  keys("gg")
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()

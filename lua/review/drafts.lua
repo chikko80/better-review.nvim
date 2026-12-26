@@ -3,11 +3,11 @@
 -- A draft: { id, body, at, path, side, line, from, first, text, base, start, head, old_path, ends }, or for a reply { id, body, at, reply_to }.
 -- `text` is what the line says, to find it again after new commits. `base`, `start` and `head` are the version it
 -- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
+-- An answer to another draft has its id in `reply_to`. `agent`: an agent wrote it. `resolved`: only of the first one of a thread.
 -- `part`: it was written while only some commits were shown (see commits.note_place).
 local diff = require("review.diff")
 local find_line = require("review.lsp").find_line
 local store = require("review.store")
-local lines_of = require("review.threads").lines
 local M = {}
 local KIND = "comments"
 
@@ -16,27 +16,90 @@ function M.all(id)
   return store.read(id, KIND)
 end
 
----Adds a draft, or changes the one with the same id. Without a body it is deleted.
+---Where they are, for an agent that answers one
+function M.file(id)
+  return store.path(id, KIND)
+end
+
+---Adds a draft, or changes the one with the same id. Without a body it is deleted, with the answers below it.
 function M.save(id, draft)
-  local drafts = M.all(id) -- again: another nvim may have changed them
-  local index = #drafts + 1
-  for i, other in ipairs(drafts) do
-    if other.id == draft.id then
-      index = i
+  store.update(M.file(id), function(drafts)
+    local index = #drafts + 1
+    for i, other in ipairs(drafts) do
+      if other.id == draft.id then
+        index = i
+      end
     end
-  end
-  if vim.trim(draft.body or "") == "" then
-    if drafts[index] then
-      table.remove(drafts, index)
+    if vim.trim(draft.body or "") ~= "" then
+      drafts[index] = draft
+      return
     end
-  else
-    drafts[index] = draft
-  end
-  store.write(id, KIND, drafts)
+    for i = #drafts, 1, -1 do
+      if drafts[i].id == draft.id or drafts[i].reply_to == draft.id then
+        table.remove(drafts, i)
+      end
+    end
+  end)
 end
 
 function M.delete(id, draft)
   M.save(id, { id = draft.id })
+end
+
+---Marks one as resolved, or opens it again
+function M.resolve(id, draft_id, resolved)
+  store.update(M.file(id), function(drafts)
+    for _, draft in ipairs(drafts) do
+      if draft.id == draft_id then
+        draft.resolved = resolved or nil
+      end
+    end
+  end)
+end
+
+function M.new_id()
+  return ("draft-%d-%d"):format(os.time(), vim.uv.hrtime())
+end
+
+---An agent answers one
+---@param file string see M.file
+---@return boolean whether it is still there
+function M.answer(file, draft_id, body)
+  local found = false
+  store.update(file, function(drafts)
+    for _, draft in ipairs(drafts) do
+      found = found or draft.id == draft_id and not draft.agent
+    end
+    if not found then
+      return false
+    end
+    table.insert(drafts, { id = M.new_id(), reply_to = draft_id, agent = true, body = body, at = os.date("!%Y-%m-%dT%H:%M:%SZ") })
+  end)
+  return found
+end
+
+---@param draft_id string?
+---@return table? draft if there is one with that id
+function M.find(id, draft_id)
+  return vim.iter(M.all(id)):find(function(draft)
+    return draft.id == draft_id
+  end)
+end
+
+---The open ones, as they go to GitLab: with what the user added below them, without the answers of agents
+---@return table[]
+function M.open(id)
+  local out, by_id = {}, {}
+  for _, draft in ipairs(M.all(id)) do
+    local parent = by_id[draft.reply_to]
+    by_id[draft.id] = parent or draft
+    if parent and not draft.agent then
+      parent.body = parent.body .. "\n\n" .. draft.body
+    elseif not parent and not draft.resolved then
+      out[#out + 1] = draft
+    end
+  end
+  return out
 end
 
 ---@param place { file: table, side: string, line: integer, from: integer, first: table? } first: see threads.lua
@@ -96,26 +159,28 @@ function M.merge(threads, drafts, files, changes)
     end
   end
   for _, draft in ipairs(drafts) do
-    new[#new + 1] = { author = "You, not sent", at = draft.at, body = draft.body, draft = draft, private = true }
+    new[#new + 1] = draft.agent and { author = "Claude", at = draft.at, body = draft.body, agent = draft, private = true }
+      or { author = "You, not sent", at = draft.at, body = draft.body, draft = draft, private = true }
   end
   for _, note in ipairs(new) do
-    local draft = note.draft
+    local draft = note.draft or note.agent
     if note.sending then
       note.draft = nil
     end
     local thread = by_id[draft.reply_to]
     if thread then
       table.insert(thread.notes, note)
-      thread.resolved = false -- or the reply is hidden
+      thread.resolved = thread.here and thread.resolved -- one of GitLab opens, or the reply is hidden
     else
       local line = draft.path and find(draft, files)
       out[#out + 1] = {
-        id = draft.id, path = draft.path, side = draft.side, outdated = draft.path and not line or nil, notes = { note },
+        id = draft.id, here = not note.sending, resolved = draft.resolved == true, resolvable = not note.sending, path = draft.path, side = draft.side, outdated = draft.path and not line or nil, notes = { note },
         origin = { base = draft.base, head = draft.head, line = draft.line, from = draft.from, first = draft.first },
         first = not draft.part and draft.first or nil, -- its number is one of that version
         line = line or draft.line, from = draft.from and draft.from + (line or draft.line) - draft.line,
       }
     end
+    by_id[draft.id or ""] = thread or out[#out] -- for the answers to it
   end
   return out
 end
@@ -156,35 +221,6 @@ function M.position(draft, files, mr)
     position.line_range = { start = range_end(first), ["end"] = range_end(last) }
   end
   return position
-end
-
----All drafts as text for an AI agent
----@param title string
-function M.text(threads, title)
-  local out, count = {}, 0
-  for _, thread in ipairs(threads) do
-    local mine = vim.tbl_filter(function(note)
-      return note.draft ~= nil
-    end, thread.notes)
-    if #mine > 0 then
-      count = count + 1
-      local where = "about the whole merge request"
-      if thread.path then
-        where = ("%s:%s"):format(thread.path, thread.line and lines_of(thread) or "")
-          .. (thread.side == "old" and not thread.first and " (a removed line, number in the old file)" or "")
-          .. (thread.outdated and " (in an older version)" or "")
-      end
-      table.insert(out, ("## %d. %s"):format(count, where))
-      if mine[1].draft.text then
-        table.insert(out, "Code: `" .. vim.trim(mine[1].draft.text) .. "`")
-      end
-      for _, note in ipairs(thread.notes) do
-        table.insert(out, note.draft and note.body or ("> %s: %s"):format(note.author, (note.body:gsub("\n", "\n> "))))
-      end
-    end
-  end
-  table.insert(out, 1, "I reviewed " .. title .. ". Please address every comment below. Lines with > are what others wrote.")
-  return table.concat(out, "\n\n") .. "\n"
 end
 
 return M

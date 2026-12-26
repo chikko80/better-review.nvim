@@ -169,16 +169,19 @@ local function post(repo, endpoint, data, cb, method)
         local reason = ok and type(answer) == "table" and (answer.message or answer.error)
         err = reason and (type(reason) == "string" and reason or vim.json.encode(reason)) or err
       end
-      cb(err)
+      cb(err, out)
     end)
 end
 
 ---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
----@param cb fun(err: string?)
+---@param cb fun(err: string?, id: string?) id of its thread
 function M.send(repo, iid, comment, cb)
   local rest = comment.reply_to and ("/discussions/%s/notes"):format(comment.reply_to) or "/discussions"
-  post(repo, endpoint_of(repo, iid, rest), { body = comment.body, position = comment.position }, cb)
+  post(repo, endpoint_of(repo, iid, rest), { body = comment.body, position = comment.position }, function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "")
+    cb(err, comment.reply_to or ok and type(answer) == "table" and answer.id or nil)
+  end)
 end
 
 ---Changes the text of a comment that is on GitLab
