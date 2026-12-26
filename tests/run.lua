@@ -3344,6 +3344,277 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   reopen(own_keys)
 end)
 
+-- GitHub, with a stand-in for gh ---------------------------------------------------------
+
+local hub = temp .. "/hub"
+local function gh_answer(name, data)
+  write(temp .. "/gh-" .. name .. ".json", type(data) == "string" and data or vim.json.encode(data))
+end
+local function pr(fields)
+  return vim.tbl_extend("force", {
+    id = "PR_5", number = 5, title = "Better cart", body = "About carts", state = "OPEN", isDraft = false, mergeable = "MERGEABLE", mergeStateStatus = "CLEAN",
+    baseRefName = "main", baseRefOid = base, headRefOid = head, author = { login = "bo" }, commits = { nodes = { { commit = {} } } },
+  }, fields or {})
+end
+local function gh_pr(fields)
+  gh_answer("pr", { data = { repository = { pullRequest = pr(fields) } } })
+end
+---@param lists table<string, table[]> reviewThreads, comments, reviews
+local function gh_threads(lists)
+  for _, name in ipairs({ "reviewThreads", "comments", "reviews" }) do
+    gh_answer(name, { { data = { viewer = { login = "me" }, repository = { pullRequest = { [name] = { nodes = lists[name] or {} } } } } } })
+  end
+end
+---What was sent to GitHub: { arguments, data }
+local function gh_posts()
+  return vim.tbl_map(vim.json.decode, vim.fn.filereadable(temp .. "/gh-posts.log") == 1 and vim.fn.readfile(temp .. "/gh-posts.log") or {})
+end
+local function on_github(name, fn)
+  test("GitHub: " .. name, function()
+    if vim.fn.isdirectory(hub) == 0 then
+      sh(temp, "git", "clone", "-q", repo, hub)
+      sh(hub, "git", "fetch", "-q", "origin", "feature")
+      sh(hub, "git", "remote", "set-url", "origin", "https://github.com/acme/shop.git")
+      write(temp .. "/bin/gh", ([[#!/bin/sh
+cd %s
+echo "$@" >> gh.log
+case "$*" in
+  *"--input -"*|*mutation*)
+    case "$*" in *"--input -"*) in=$(cat);; *) in='{}';; esac
+    printf '{"to":"%%s","data":%%s}\n' "$(echo "$*" | sed -e 's/.*repos\/acme\/shop\///' -e 's/ --input -//' -e 's/.*query=//' -e 's/"//g')" "$in" >> gh-posts.log
+    case "$in" in *'"line"'*) if [ -f gh-refuse ]; then cat gh-refuse; echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1; fi;; esac
+    case "$in" in *APPROVE*) echo '{"message":"Unprocessable Entity","errors":["Review Can not approve your own pull request"]}'; echo 'gh: x (HTTP 422)' >&2; exit 1;; esac
+    echo '{"id":77}';;
+  *compare/*) cat gh-compare.json;;
+  *pullRequests*) cat gh-list.json;;
+  *reviewThreads*) cat gh-reviewThreads.json;;
+  *comments*) cat gh-comments.json;;
+  *reviews*) cat gh-reviews.json;;
+  *) cat gh-pr.json;;
+esac
+]]):format(temp), true)
+      gh_answer("compare", { merge_base_commit = { sha = base } })
+      gh_pr()
+      gh_threads({})
+    end
+    vim.cmd.cd(hub)
+    os.remove(temp .. "/gh-posts.log")
+    os.remove(temp .. "/gh-refuse")
+    fake_wt("exit 1\n")
+    fn()
+  end)
+end
+local function gh_comment(id, body, fields)
+  return vim.tbl_extend("force", { id = "N" .. id, databaseId = id, body = body, createdAt = "2020-01-01T00:00:0" .. id .. "Z", viewerDidAuthor = false,
+    author = { login = "ann" }, state = "SUBMITTED", isMinimized = false, originalCommit = { oid = head } }, fields or {})
+end
+local function gh_thread(id, body, fields, comment)
+  return vim.tbl_extend("force", { id = "T" .. id, path = "src/cart.lua", subjectType = "LINE", diffSide = "RIGHT", isResolved = false,
+    comments = { nodes = { gh_comment(id, body, comment) } } }, fields)
+end
+local hub_repo = { host = "github.com", path = "acme/shop", root = hub, remote = "origin" }
+---@return any what the callback got: its error, or else the rest
+local function result(fn)
+  local done, err, value
+  fn(function(e, v) done, err, value = true, e, v end)
+  wait("answer", function() return done end)
+  return err or value
+end
+
+on_github("which project is where, and its remote", function()
+  local forge = require("review.forge")
+  eq({ forge(git.repo(hub)).name, forge(git.repo(repo)).name, forge(nil).name, forge({ host = "acme.ghe.com" }).name }, { "GitHub", "GitLab", "GitLab", "GitHub" })
+  eq(git.repo(hub).path, "acme/shop")
+  sh(hub, "git", "remote", "add", "upstream", "git@github.com:team/shop.git") -- then origin is a fork
+  eq({ git.repo(hub).path, git.repo(hub).remote }, { "team/shop", "upstream" })
+  sh(hub, "git", "remote", "remove", "upstream")
+  sh(repo, "git", "remote", "add", "upstream", "git@gitlab.example.com:team/shop.git")
+  eq(git.repo(repo).remote, "origin")
+  sh(repo, "git", "remote", "remove", "upstream")
+end)
+
+on_github("the list: what is in the way, draft and merging", function()
+  local function node(number, fields)
+    return vim.tbl_extend("force", pr({ number = number, reviewThreads = { nodes = {} } }), fields or {})
+  end
+  local function checks(state)
+    return { nodes = { { commit = { statusCheckRollup = { state = state } } } } }
+  end
+  gh_answer("list", { data = { repository = { viewerDefaultMergeMethod = "SQUASH", pullRequests = { nodes = {
+    node(1), node(2, { isDraft = true, reviewThreads = { nodes = { { isResolved = true }, { isResolved = false } } } }),
+    node(3, { mergeable = "CONFLICTING", mergeStateStatus = "DIRTY" }), node(4, { mergeStateStatus = "BLOCKED", commits = checks("FAILURE") }),
+    node(5, { mergeStateStatus = "BLOCKED", reviewDecision = "REVIEW_REQUIRED" }), node(6, { mergeable = "UNKNOWN" }),
+    node(7, { mergeStateStatus = "BLOCKED" }), node(8, { mergeStateStatus = "BEHIND", commits = checks("SUCCESS") }),
+    node(9, { mergeStateStatus = "UNSTABLE", commits = checks("PENDING") }), node(10, { reviewDecision = "CHANGES_REQUESTED" }),
+  } } } } })
+  local ui_select, items, opts = vim.ui.select, nil, nil
+  vim.ui.select = function(i, o) items, opts = i, o end
+  vim.cmd("Review")
+  wait("list", function() return items end)
+  vim.ui.select = ui_select
+  eq(opts.prompt, "Open pull requests")
+  eq(vim.tbl_map(function(mr)
+    return vim.trim((opts.format_item(mr):gsub("^#%d+%s+○ to review%s+", ""):gsub("%s+Better cart  %(bo%)$", "")))
+  end, items), {
+    "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● approval missing", "◌ GitHub is checking…",
+    "● blocked by the rules of the branch", "● behind the target branch", "● checks running", "● changes requested",
+  })
+  local picker = { update_titles = function() end, refresh = function() end }
+  local confirm, question = vim.fn.confirm, nil
+  vim.fn.confirm = function(q) question = q return 1 end
+  messages = {}
+  opts.snacks.actions.review_toggle_draft(picker, { item = items[1] })
+  wait("draft", function() return said("#1 is a draft") end)
+  assert(gh_posts()[1].to:find("convertPullRequestToDraft", 1, true))
+  opts.snacks.actions.review_merge(picker, { item = items[1] })
+  eq(question, "Merge this into main (squash)? This cannot be undone. You have not reviewed all of it.\n#1 Better cart")
+  wait("merged", function() return said("Merged #1 into main") end)
+  eq(gh_posts()[2], { to = "pulls/1/merge -X PUT", data = { sha = head, merge_method = "squash" } })
+  vim.fn.confirm = confirm
+end)
+
+on_github("threads: their places, answers, and lines far from any change", function()
+  -- An older version with one more line on top, and a line that is not there any more
+  write(hub .. "/src/cart.lua", numbered(100, { [1] = { "top", "line 1" } }))
+  local older = commit(hub, "older")
+  sh(hub, "git", "reset", "-q", "--hard", base)
+  local link = "https://github.com/acme/shop/pull/5#"
+  local blob = "https://github.com/acme/shop/blob/"
+  gh_threads({
+    reviewThreads = {
+      gh_thread(1, "added", { line = 50, startLine = 49, originalLine = 50 }, { viewerDidAuthor = true }),
+      gh_thread(2, "removed", { diffSide = "LEFT", line = 90, originalLine = 90, isResolved = true }),
+      gh_thread(3, "both", { line = 51, startLine = 50, originalLine = 51, originalStartLine = 50, startDiffSide = "LEFT" }),
+      gh_thread(4, "gone", { originalLine = 7, originalStartLine = 5, startDiffSide = "RIGHT" }, { originalCommit = { oid = older } }),
+      gh_thread(5, "file", { subjectType = "FILE", line = 1 }),
+      gh_thread(6, blob .. head .. "/src/cart.lua#L20-L22\n\nfar", { subjectType = "FILE" }),
+      gh_thread(7, blob .. older .. "/src/cart.lua#L21\r\n\r\nmoved", { subjectType = "FILE" }),
+      gh_thread(8, blob .. older .. "/src/cart.lua#L91\n\nlost", { subjectType = "FILE" }),
+      gh_thread(9, "not submitted", { line = 50 }, { state = "PENDING" }),
+    },
+    comments = { gh_comment(3, "Answer to " .. link .. "issuecomment-2\n\nyes"), gh_comment(2, "whole?", { isMinimized = true }),
+      gh_comment(4, "Answer to " .. link .. "issuecomment-9\n\nto nothing") },
+    reviews = { gh_comment(5, "fine", { viewerDidAuthor = true }), gh_comment(6, ""), gh_comment(7, "later", { state = "PENDING" }) },
+  })
+  local threads = result(function(cb) require("review.github").threads(hub_repo, 5, { base = base, head = head }, cb) end)
+  local got = {}
+  for _, t in ipairs(threads) do
+    got[#got + 1] = { t.id, t.side or "", t.line or 0, t.from or 0, t.outdated == true, t.resolved, vim.iter(t.notes):map(function(n) return n.body end):join("|") }
+  end
+  eq(got, {
+    { "issuecomment-2", "", 0, 0, false, true, "whole?|yes" },
+    { "issuecomment-4", "", 0, 0, false, false, "Answer to " .. link .. "issuecomment-9\n\nto nothing" },
+    { "pullrequestreview-5", "", 0, 0, false, false, "fine" },
+    { "1", "new", 50, 0, false, false, "added" },
+    { "2", "old", 90, 0, false, true, "removed" },
+    { "3", "new", 51, 0, false, false, "both" },
+    { "4", "new", 7, 5, true, false, "gone" },
+    { "5", "", 0, 0, false, false, "file" },
+    { "6", "new", 22, 20, false, false, "far" },
+    { "7", "new", 20, 20, false, false, "moved" },
+    { "8", "old", 91, 91, true, false, "lost" },
+  })
+  eq(threads[6].first, { side = "old", line = 50 })
+  eq({ threads[4].notes[1].edit, threads[3].notes[1].edit, threads[5].notes[1].edit }, { "pulls/comments/1", "pulls/5/reviews/5" })
+  eq(threads[11].origin.base, older)
+
+  local github = require("review.github")
+  result(function(cb) github.edit(hub_repo, 5, vim.tbl_extend("force", threads[9].notes[1], { edit = "pulls/comments/6" }), "new", cb) end)
+  result(function(cb) github.resolve(hub_repo, 5, "1", true, cb) end)
+  result(function(cb) github.resolve(hub_repo, 5, "issuecomment-2", false, cb) end)
+  assert(result(function(cb) github.delete(hub_repo, 5, threads[3].notes[1], cb) end):find("only be changed", 1, true))
+  local sent = gh_posts()
+  eq(sent[1], { to = "pulls/comments/6 -X PATCH", data = { body = blob .. head .. "/src/cart.lua#L20-L22\n\nnew" } })
+  assert(sent[2].to:find("{ resolveReviewThread(", 1, true) and sent[2].to:find("id=T1", 1, true), sent[2].to)
+  assert(sent[3].to:find("unminimizeComment", 1, true) and sent[3].to:find("id=N2", 1, true), sent[3].to)
+  eq(#sent, 3)
+end)
+
+on_github("comments are sent to their place", function()
+  local github = require("review.github")
+  result(function(cb) github.mr(hub_repo, 5, cb) end)
+  local mr = github.cached(hub_repo, 5)
+  eq({ mr.base, mr.head, mr.description }, { base, head, "About carts" })
+  local cart, drafts = by_path["src/cart.lua"], require("review.drafts")
+  local function send(side, line, from, fields)
+    local draft = drafts.new({ file = cart, side = side, line = line, from = from or line, first = fields and fields.first }, mr)
+    local position = vim.tbl_extend("force", drafts.position(draft, files, mr), fields and fields.position or {})
+    local before = #gh_posts()
+    local id = result(function(cb) github.send(hub_repo, 5, { body = "hi", position = position }, cb) end)
+    local sent = vim.list_slice(gh_posts(), before + 1)
+    return sent[#sent], id, #sent
+  end
+  local function at(line, side, start_line, start_side)
+    return { to = "pulls/5/comments -X POST", data = { body = "hi", path = "src/cart.lua", commit_id = head, line = line, side = side, start_line = start_line, start_side = start_side } }
+  end
+  local sent, id = send("new", 51)
+  eq({ sent, id }, { at(51, "RIGHT"), "77" })
+  eq((send("new", 51, 50)), at(51, "RIGHT", 50, "RIGHT"))
+  eq((send("old", 90)), at(90, "LEFT"))
+  eq((send("old", 12)), at(12, "LEFT")) -- unchanged, written in the left half
+  eq((send("old", 90, 89)), at(90, "LEFT", 89, "LEFT"))
+  eq((send("new", 51, 51, { first = { side = "old", line = 50, text = "line 50" } })), at(51, "RIGHT", 50, "LEFT"))
+
+  -- GitHub only takes lines close to a change
+  local function on_file(sha, lines)
+    return { to = "pulls/5/comments -X POST", data = { body = "https://github.com/acme/shop/blob/" .. sha .. "/src/cart.lua#" .. lines .. "\n\nhi",
+      path = "src/cart.lua", commit_id = head, subject_type = "file" } }
+  end
+  gh_answer("refuse", "")
+  write(temp .. "/gh-refuse", '{"message":"Validation Failed","errors":[{"message":"could not be resolved"}]}')
+  eq((send("new", 22, 20)), on_file(head, "L20-L22"))
+  eq((send("old", 70)), on_file(head, "L72")) -- on the right, two lines were added above
+  os.remove(temp .. "/gh-refuse")
+  local _, _, tries = send("old", 90, 90, { position = { base_sha = head } })
+  eq(tries, 1) -- not a line of the base: GitHub would take the number for another line
+  eq(gh_posts()[#gh_posts()], on_file(head, "L90"))
+
+  result(function(cb) github.send(hub_repo, 5, { body = "yes", reply_to = "12" }, cb) end)
+  result(function(cb) github.send(hub_repo, 5, { body = "yes", reply_to = "issuecomment-3" }, cb) end)
+  eq(result(function(cb) github.send(hub_repo, 5, { body = "all" }, cb) end), "issuecomment-77")
+  local all = gh_posts()
+  eq(vim.list_slice(all, #all - 2), {
+    { to = "pulls/5/comments/12/replies -X POST", data = { body = "yes" } },
+    { to = "issues/5/comments -X POST", data = { body = "Answer to https://github.com/acme/shop/pull/5#issuecomment-3\n\nyes" } },
+    { to = "issues/5/comments -X POST", data = { body = "all" } },
+  })
+  eq(result(function(cb) github.approve(hub_repo, 5, base, cb) end), "there are newer commits, open it again to see them")
+end)
+
+on_github("a review from start to end", function()
+  gh_threads({ reviewThreads = { gh_thread(1, "why?", { line = 10, originalLine = 10 }) }, comments = { gh_comment(2, "whole?") } })
+  vim.cmd("silent! %bwipeout!") -- the review before this one
+  open("https://github.com/Acme/shop/pull/5")
+  local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
+  wait("comments", function() return has("why?") and has("whole?") end)
+  assert(list_text():find("#5 Better cart", 1, true) and list_text():find("merge: ◆ 1 thread", 1, true), list_text()) -- the other one is optional
+  assert(vim.g.ReviewOpen:find("https://github.com/acme/shop/pull/5", 1, true))
+  assert(io.open(temp .. "/wt.log"):read("*a"):find("switch pr:5", 1, true))
+  keys("gg/why<CR>a")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "because" })
+  keys("<CR>")
+  wait("posted", function() return said("Comment posted") end)
+  keys("gg/whole<CR>x")
+  wait("resolved", function() return said("Comment resolved") end)
+  local ui_select, choices = vim.ui.select, nil
+  vim.ui.select = function(items, _, cb)
+    choices = vim.tbl_map(function(item) return item[1] end, items)
+    cb(items[1])
+  end
+  keys("S")
+  vim.ui.select = ui_select
+  eq(choices, { "Approve" })
+  wait("not approved", function() return said("Not approved: GitHub does not allow you to approve your own pull request") end)
+  eq(gh_posts()[#gh_posts()], { to = "pulls/5/reviews -X POST", data = { event = "APPROVE", commit_id = head } })
+  local text = require("review.github").answer(hub_repo, 5, "CLAUDE: ")
+  assert(text:find("repos/acme/shop/pulls/5/comments/ID/replies", 1, true) and text:find("Answer to https://github.com/acme/shop/pull/5#ID", 1, true), text)
+  for _, message in ipairs(messages) do
+    assert(not message:find("GitLab", 1, true) and not message:find("merge request", 1, true), message)
+  end
+  keys("q")
+  vim.cmd.cd(repo)
+end)
+
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"

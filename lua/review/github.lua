@@ -193,7 +193,9 @@ local function thread_of(node, mr)
   thread.outdated = not node.line
   thread.side = node.diffSide == "LEFT" and "old" or "new"
   thread.line = node.line or node.originalLine
-  local from, from_side = node.line and node.startLine or node.originalStartLine, node.startDiffSide == "LEFT" and "old" or "new"
+  -- For one line, startLine is some line too; only the original one is nil then
+  local from = node.originalStartLine and (node.line and node.startLine or node.originalStartLine)
+  local from_side = node.startDiffSide == "LEFT" and "old" or "new"
   if from and node.startDiffSide and from_side ~= thread.side then
     thread.first = { side = from_side, line = from }
   else
@@ -222,6 +224,8 @@ local function follow(repo, iid, mr, threads, cb)
       local line = map and map(thread.line)
       if line then
         thread.line, thread.from, thread.outdated = line, map(thread.from), false
+      else -- gone: then it is on the left where the commits after that one are shown
+        thread.side, thread.origin.base, thread.origin.head = "old", thread.origin.head, nil
       end
     end
     cb(nil, threads)
@@ -378,6 +382,9 @@ end
 ---@param note table one with `edit`
 ---@param cb fun(err: string?)
 function M.delete(repo, _, note, cb)
+  if note.edit:find("reviews", 1, true) then
+    return vim.schedule(function() cb("the text of a submitted review can only be changed, or resolved to hide it") end)
+  end
   rest(repo, "DELETE", note.edit, vim.empty_dict(), cb)
 end
 

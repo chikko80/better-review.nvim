@@ -158,6 +158,24 @@ function M.show(repo, mrs, on)
     wide = set_columns(mrs, on.last, forge.sign)
     refresh(picker)
   end
+  ---GitHub only starts to look whether something can be merged when it is asked, and that takes some seconds
+  local function watch(picker, tries)
+    local checking = vim.iter(mrs):any(function(mr)
+      return mr.merge.by and require("review.merge").is_checking(mr.merge)
+    end)
+    if checking and tries > 0 then
+      vim.defer_fn(function()
+        if not picker.closed then
+          update(repo, mrs, function(err)
+            if not err then
+              changed(picker)
+              watch(picker, tries - 1)
+            end
+          end)
+        end
+      end, 2000)
+    end
+  end
   local keys = {}
   for action, does in pairs({ list_hide_drafts = "review_hide_drafts", list_draft = "review_toggle_draft", list_merge = "review_merge" }) do
     for _, lhs in ipairs(keymap.of(action)) do
@@ -173,6 +191,7 @@ function M.show(repo, mrs, on)
       transform = function(item)
         return not (vim.g.review_hide_drafts == true and item.item.merge.draft)
       end,
+      on_show = function(picker) watch(picker, 5) end,
       win = { input = { keys = keys }, list = { keys = keys } },
       actions = {
         review_hide_drafts = function(picker)
