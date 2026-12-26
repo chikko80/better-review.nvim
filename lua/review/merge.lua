@@ -18,14 +18,16 @@ local PIPELINE = {
   running = { "● pipeline running", "ReviewYellow" },
   pending = { "● pipeline running", "ReviewYellow" },
   created = { "● pipeline running", "ReviewYellow" },
+  checks_failed = { "✗ checks failed", "ReviewRed" }, -- of GitHub, like the next one
+  checks_running = { "● checks running", "ReviewYellow" },
 }
 
----GitLab looks at it in the background after it was asked
+---GitLab or GitHub looks at it in the background after it was asked
 function M.is_checking(state)
   return state.state == "opened" and CHECKING[state.status] == true
 end
 
----@param state { state: string, draft: boolean, conflicts: boolean, status: string?, pipeline: string? }
+---@param state { state: string, draft: boolean, conflicts: boolean, status: string?, pipeline: string?, by: string? }
 ---@param open integer open threads
 ---@return { [1]: string, [2]: string }[] text and highlight group
 function M.lines(state, open)
@@ -47,7 +49,7 @@ function M.lines(state, open)
     add(pipeline[1], pipeline[2])
   end
   if CHECKING[status] then
-    add("◌ GitLab is checking…", "ReviewMuted")
+    add(("◌ %s is checking…"):format(state.by or "GitLab"), "ReviewMuted")
   elseif status and not OWN_LINE[status] and not (pipeline and vim.startswith(status, "ci_")) then
     add("● " .. (STATUS[status] or status:gsub("_", " ")))
   end

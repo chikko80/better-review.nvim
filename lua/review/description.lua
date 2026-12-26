@@ -186,9 +186,10 @@ end
 
 ---Shows all of a markdown text in a floating window, as one text to search and copy
 ---@param action string whose key closes it, for the footer
+---@param what string? "merge request", for when there is no text
 ---@return integer? win
 ---@return fun(text: string)? set shows another text in it
-function M.float(text, title, action)
+function M.float(text, title, action, what)
   local width = math.min(100, vim.o.columns - 4)
   local buf, win = vim.api.nvim_create_buf(false, true), nil
   local function set(new)
@@ -214,7 +215,7 @@ function M.float(text, title, action)
     }))
   end
   if #M.rows(text, width - 1, "all") == 0 then
-    return vim.notify("This merge request has no description", vim.log.levels.WARN)
+    return vim.notify(("This %s has no description"):format(what), vim.log.levels.WARN)
   end
   set(text)
   vim.bo[buf].bufhidden = "wipe"

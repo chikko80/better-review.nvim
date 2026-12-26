@@ -1454,7 +1454,7 @@ test("comments on a whole file and on the whole merge request", function()
   local drafts, id = require("review.drafts"), "gitlab.example.com/acme/web/shop!5"
   local text = require("review.agents").text(vim.tbl_map(function(d)
     return { id = d.id, draft = d, thread = drafts.merge({}, { d }, {})[1] }
-  end, drafts.all(id)), { title = "x", folder = "/x", answer = "", push = true })
+  end, drafts.all(id)), { title = "x", folder = "/x", answer = "", what = "merge request", push = true })
   assert(text:find("src/cart.lua (about the whole file, not one line)", 1, true) and text:find("about the merge request as a whole", 1, true), text)
 
   local ui_select = vim.ui.select
@@ -2815,7 +2815,7 @@ test("downloads missing commits without touching refs", function()
   sh(temp, "git", "clone", "-q", "--no-local", server, clone)
   local refs = sh(clone, "git", "for-each-ref")
   local done, err
-  git.ensure(clone, 5, { base, head }, function(e)
+  git.ensure({ root = clone, remote = "origin" }, require("review.gitlab"), 5, { base, head }, function(e)
     done, err = true, e
   end)
   wait("fetch", function()

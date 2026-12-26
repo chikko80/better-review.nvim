@@ -4,7 +4,7 @@
 -- `from` is its first line if it is about several. `first` = { side, line, text? } is the first one if only the
 -- other half has it: a comment on removed and added lines. Without a path it is about the whole merge request, without
 -- a line about the whole file. `at` is a time in UTC, as GitLab writes it.
--- A private note is one that only the user sees.
+-- A private note is one that only the user sees. `optional`: it can be resolved, but does not count as open.
 local M = {}
 
 ---The lines something is about, for a title: "12", "12-14", "old 12 to new 14"

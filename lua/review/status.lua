@@ -1,4 +1,4 @@
--- Tells how a change on GitLab goes: one notification that says what is being done, and then how it went.
+-- Tells how a change on GitLab or GitHub goes: one notification that says what is being done, and then how it went.
 local M = {}
 
 ---@param id string the same one replaces the notification
@@ -20,10 +20,9 @@ end
 
 ---@param doing string
 ---@param always boolean? also if `vim.g.review_notify` is false
----@param title string? "GitLab"
+---@param title string "GitLab"
 ---@return fun(message: string, level: integer?, always: boolean?) finish errors and warnings are shown in any case
 function M.start(doing, always, title)
-  title = title or "GitLab"
   local on, id = vim.g.review_notify ~= false, "review-" .. vim.uv.hrtime()
   if on or always then
     show(on, id, doing, vim.log.levels.INFO, "ReviewBlue", title, true)

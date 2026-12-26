@@ -1,6 +1,17 @@
 -- What GitLab knows about a merge request, read through `glab`, and kept on disk to open faster next time.
 local run = require("review.run")
-local M = {}
+local M = { name = "GitLab", what = "merge request", sign = "!", cli = "glab", wt = "mr:", ref = "refs/merge-requests/%d/head" }
+
+function M.link(repo, iid)
+  return ("https://%s/%s/-/merge_requests/%d"):format(repo.host, repo.path, iid)
+end
+
+---How an agent answers a comment
+---@param sign string how the answer starts
+function M.answer(repo, iid, sign)
+  return ("Post it as a reply on GitLab, and always start it with `%s`. Run this in the folder of the code, with the ID of the comment:\n\n```sh\nglab api %s -X POST -f body='%sYour answer'\n```")
+    :format(sign, vim.fn.shellescape(("projects/%s/merge_requests/%d/discussions/ID/notes"):format(vim.uri_encode(repo.path, "rfc2396"), iid)), sign)
+end
 
 local function cache_file(repo, iid)
   local name = ("%s/%s!%d"):format(repo.host, repo.path, iid):gsub("/", "%%")
@@ -18,6 +29,13 @@ function M.cached(repo, iid)
     handle:close()
     return ok and mr or nil
   end
+end
+
+---@param mr review.Mr
+function M.cache(repo, iid, mr)
+  local path = cache_file(repo, iid)
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  vim.fn.writefile({ vim.json.encode(mr) }, path)
 end
 
 local OPEN_MRS = "query($path: ID!) { project(fullPath: $path) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
@@ -232,7 +250,9 @@ end
 
 ---@param head string GitLab refuses if there are newer commits than this one
 function M.approve(repo, iid, head, cb)
-  post(repo, endpoint_of(repo, iid, "/approve"), { sha = head }, cb)
+  post(repo, endpoint_of(repo, iid, "/approve"), { sha = head }, function(err)
+    cb(err and err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err)
+  end)
 end
 
 ---@param cb fun(err: string?, mr: review.Mr?)
@@ -248,9 +268,7 @@ function M.mr(repo, iid, cb)
       return cb("GitLab has no diff for this merge request")
     end
     local mr = { title = data.title, description = data.description, base = refs.base_sha, start = refs.start_sha, head = refs.head_sha }
-    local path = cache_file(repo, iid)
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    vim.fn.writefile({ vim.json.encode(mr) }, path)
+    M.cache(repo, iid, mr)
     mr.merge = { -- not saved: it changes all the time. See merge.lua
       state = data.state or "opened", draft = data.draft == true, conflicts = data.has_conflicts == true,
       status = data.detailed_merge_status, pipeline = data.head_pipeline and data.head_pipeline.status,

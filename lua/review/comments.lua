@@ -13,13 +13,14 @@ function M.items(threads, files, all)
   end
   for i, thread in ipairs(threads) do
     local first, count = thread.notes[1], #thread.notes - 1
-    local state = thread.resolved and "✓ resolved" or thread.resolvable and "● open" or "  note" -- GitLab cannot resolve a note
+    local open = thread.resolvable and not thread.optional
+    local state = thread.resolved and "✓ resolved" or open and "● open" or "  note" -- nobody has to resolve a note
     out[i] = {
       thread = thread, state = state, author = first.author,
-      group = thread.resolved and "ReviewGreen" or thread.resolvable and "ReviewYellow" or "ReviewMuted",
+      group = thread.resolved and "ReviewGreen" or open and "ReviewYellow" or "ReviewMuted",
       where = not thread.path and all or thread.path .. (thread.line and ":" .. lines_of(thread) or "") .. (thread.outdated and " (older)" or ""),
       text = vim.trim((first.body:gsub("%s+", " "))) .. (count > 0 and (" (+%d)"):format(count) or ""),
-      order = { thread.resolved and 3 or thread.resolvable and 1 or 2, thread.path and (position[thread.path] or #files + 1) or 0,
+      order = { thread.resolved and 3 or open and 1 or 2, thread.path and (position[thread.path] or #files + 1) or 0,
         thread.line or 0, i },
     }
   end

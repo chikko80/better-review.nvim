@@ -15,6 +15,18 @@ function M.check()
     end
   end
 
+  local function login(cli, repo)
+    local cmd = vim.list_extend({ cli, "auth", "status" }, repo and { "--hostname", repo.host } or {})
+    local ran, result = pcall(function()
+      return vim.system(cmd, { timeout = 10000 }):wait()
+    end)
+    if ran and result.code == 0 then
+      health.ok(("`%s` is logged in"):format(cli))
+    else
+      health.warn(("`%s` may not be logged in"):format(cli), { ("Look at `%s auth status`"):format(cli), ("Log in with `%s auth login`"):format(cli) })
+    end
+  end
+
   health.start("review.nvim: needed")
   if vim.fn.has("nvim-0.13") == 1 then
     health.ok("Neovim " .. tostring(vim.version()))
@@ -22,19 +34,23 @@ function M.check()
     health.error("Neovim 0.13 or newer is needed, this is " .. tostring(vim.version()))
   end
   program("git")
-  if program("glab") then
-    local ran, result = pcall(function()
-      return vim.system({ "glab", "auth", "status" }, { timeout = 10000 }):wait()
-    end)
-    if ran and result.code == 0 then
-      health.ok("`glab` is logged in")
-    else
-      health.warn("`glab` may not be logged in", { "Look at `glab auth status`", "Log in with `glab auth login`" })
+  -- Only what this project needs; outside of one, any of the two will do
+  local repo = require("review.git").repo(vim.fn.getcwd())
+  local clis = { repo and require("review.forge")(repo).cli }
+  if not repo then
+    clis = vim.tbl_filter(function(name) return vim.fn.executable(name) == 1 end, { "glab", "gh" })
+    if #clis == 0 then
+      health.error("Neither `glab` (for GitLab) nor `gh` (for GitHub) is installed")
+    end
+  end
+  for _, cli in ipairs(clis) do
+    if program(cli) then
+      login(cli, repo)
     end
   end
 
   health.start("review.nvim: optional")
-  program("wt", "go to definition only works if you have a worktree at the commit of the merge request (https://worktrunk.dev)")
+  program("wt", "go to definition only works if you have a worktree at the commit of the merge or pull request (https://worktrunk.dev)")
   program("claude", "you cannot ask Claude about selected lines, or give comments to an agent")
   program("rex", "you cannot give comments to an agent, that needs the Rex terminal")
 end

@@ -26,10 +26,13 @@ local function with_objects(folders)
   return #folders > 0 and { GIT_ALTERNATE_OBJECT_DIRECTORIES = table.concat(folders, ":") } or nil
 end
 
----Root of the checkout, and GitLab's host and project path from its origin.
+---Root of the checkout, and the host and project path of its remote: origin, but on GitHub upstream if there is one. Then
+---origin is the user's fork, and the pull requests are not there.
 function M.repo(dir)
   local root = line(dir, "rev-parse", "--show-toplevel")
-  local url = root and line(dir, "remote", "get-url", "origin")
+  local upstream = root and line(dir, "remote", "get-url", "upstream")
+  local remote = upstream and upstream:find("github.", 1, true) and "upstream" or "origin"
+  local url = root and line(dir, "remote", "get-url", remote)
   if not url then
     return
   end
@@ -40,7 +43,7 @@ function M.repo(dir)
   if not host then
     return
   end
-  return { root = root, host = host, path = (path:gsub("/$", ""):gsub("%.git$", "")) }
+  return { root = root, remote = remote, host = host, path = (path:gsub("/$", ""):gsub("%.git$", "")) }
 end
 
 ---The checkout for a review without a merge request, and the default branch it is compared to.
@@ -165,10 +168,11 @@ function M.keep(root, tree)
 end
 
 ---Makes sure both commits are here; downloads the merge request's commits if not.
-function M.ensure(repo, iid, shas, cb)
+---@param forge table see forge.lua
+function M.ensure(repo, forge, iid, shas, cb)
   local function missing(done)
     local input = table.concat(shas, "\n") .. "\n"
-    git(repo, { "cat-file", "--batch-check" }, function(err, out)
+    git(repo.root, { "cat-file", "--batch-check" }, function(err, out)
       done(err, out:find(" missing", 1, true) ~= nil)
     end, input)
   end
@@ -176,13 +180,13 @@ function M.ensure(repo, iid, shas, cb)
     if err or not is_missing then
       return cb(err)
     end
-    local fetch = { "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin" }
-    git(repo, vim.list_extend(fetch, { ("refs/merge-requests/%d/head"):format(iid) }), function(fetch_err)
+    local fetch = { "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", repo.remote }
+    git(repo.root, vim.list_extend(fetch, { forge.ref:format(iid) }), function(fetch_err)
       if fetch_err then
         return cb(fetch_err)
       end
       missing(function(err2, still)
-        cb(err2 or still and "The commits of this merge request could not be downloaded" or nil)
+        cb(err2 or still and "The commits of this " .. forge.what .. " could not be downloaded" or nil)
       end)
     end)
   end)
@@ -206,6 +210,12 @@ function M.commits(repo, base, head, cb)
     end
     cb(nil, commits)
   end)
+end
+
+---@return string[]? lines of a file in a commit, nil if that is not here
+function M.lines(repo, sha, path)
+  local result = vim.system({ "git", "-C", repo, "show", sha .. ":" .. path }):wait()
+  return result.code == 0 and diff.lines(result.stdout) or nil
 end
 
 ---Changes between two commits, with the full text of both sides.
@@ -260,8 +270,9 @@ function M.diff(repo, from, to, cb)
 end
 
 ---The folder with the code at the merge request's head: an existing worktree, or one made by worktrunk.
+---@param name string what worktrunk calls it: "mr:5"
 ---@param cb fun(err: string?, path: string?, head: string?)
-function M.worktree(repo, iid, sha, cb)
+function M.worktree(repo, name, sha, cb)
   git(repo, { "worktree", "list", "--porcelain" }, function(err, out)
     if err then
       return cb(err)
@@ -276,7 +287,7 @@ function M.worktree(repo, iid, sha, cb)
     if vim.fn.executable("wt") == 0 then
       return cb("worktrunk (`wt`) is needed to create the folder, and is not installed")
     end
-    run({ "wt", "-C", repo, "switch", "mr:" .. iid, "--no-cd", "--format", "json" }, {}, function(wt_err, json)
+    run({ "wt", "-C", repo, "switch", name, "--no-cd", "--format", "json" }, {}, function(wt_err, json)
       -- wt reports a folder it made even when a later step failed
       local ok, result = pcall(vim.json.decode, json)
       if not ok or type(result) ~= "table" or not result.path then

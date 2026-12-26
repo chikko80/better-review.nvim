@@ -1,9 +1,9 @@
--- Ties it together: opens a merge request, prepares its folder, and does what the keys say.
--- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab.
+-- Ties it together: opens a merge request (on GitHub a pull request, but the code says merge request), prepares its folder, and does what the keys say.
+-- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
 local commits = require("review.commits")
 local drafts = require("review.drafts")
+local forge_of = require("review.forge")
 local git = require("review.git")
-local gitlab = require("review.gitlab")
 local keymap = require("review.keys")
 local marks = require("review.marks")
 local status = require("review.status")
@@ -23,7 +23,7 @@ end
 
 local reviews = {} ---@type table<string, table> by merge request
 
-local USAGE = "Use :Review, :Review 90, :Review <link to a merge request>, :Review local or, inside a review, :Review files"
+local USAGE = "Use :Review, :Review 90, :Review <link to a merge or pull request>, :Review local or, inside a review, :Review files"
 
 ---How to see all commits again
 local function all_commits()
@@ -54,7 +54,7 @@ function Review:show_info()
   end
   if self.merge and self.shown_fetch then -- else the open threads are not known yet
     local open = vim.tbl_filter(function(thread)
-      return thread.resolvable and not thread.resolved
+      return thread.resolvable and not thread.optional and not thread.resolved
     end, drafts.merge(self.threads, {}, {}, self.changes))
     for i, problem in ipairs(require("review.merge").lines(self.merge, #open)) do
       table.insert(self.view.info, #self.view.info, { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
@@ -96,7 +96,7 @@ end
 
 function Review:fail(err)
   if #self.view.files == 0 then
-    self.view:show({}, (self.against and "Cannot show the local changes: " or "Cannot show this merge request: ") .. err)
+    self.view:show({}, (self.against and "Cannot show the local changes: " or "Cannot show this " .. self.forge.what .. ": ") .. err)
   end
   vim.notify(err, vim.log.levels.ERROR)
 end
@@ -144,7 +144,7 @@ function Review:load(opening)
     if self.against then
       return cb()
     end
-    git.ensure(root, self.iid, { mr.base, mr.head }, cb)
+    git.ensure(self.repo, self.forge, self.iid, { mr.base, mr.head }, cb)
   end
   ensure(step(function()
     git.commits(root, mr.base, mr.commit or mr.head, step(function(list)
@@ -252,7 +252,7 @@ end
 ---Whether there are commits to pick from; says so if not
 function Review:has_commits()
   if #self.commits < 2 then
-    warn(self.full and (self.against and "There is nothing to pick from" or "This merge request has only one commit") or "The commits are not loaded")
+    warn(self.full and (self.against and "There is nothing to pick from" or "This " .. self.forge.what .. " has only one commit") or "The commits are not loaded")
   end
   return #self.commits > 1
 end
@@ -265,7 +265,7 @@ end
 function Review:prepare_folder()
   local head = self.mr.head
   self:set_folder({ text = "preparing…" })
-  git.worktree(self.repo.root, self.iid, head, function(err, path, actual)
+  git.worktree(self.repo.root, self.forge.wt .. self.iid, head, function(err, path, actual)
     if self.view.closed or head ~= self.mr.head then
       return
     elseif err then
@@ -273,8 +273,8 @@ function Review:prepare_folder()
       warn(self.folder.err)
     elseif actual ~= head then
       self:set_folder({ text = "on another commit", bad = true, path = path })
-      warn(("%s is at %s, but !%d is at %s, so gd may be off. Update that folder yourself."):format(
-        path, actual:sub(1, 8), self.iid, head:sub(1, 8)))
+      warn(("%s is at %s, but %s%d is at %s, so gd may be off. Update that folder yourself."):format(
+        path, actual:sub(1, 8), self.forge.sign, self.iid, head:sub(1, 8)))
     else
       self:set_folder({ text = "ready", path = path })
     end
@@ -291,7 +291,7 @@ function Review:fetch_threads()
   local included = vim.tbl_filter(function(change)
     return change.done
   end, self.changes)
-  gitlab.threads(self.repo, self.iid, mr, function(err, threads)
+  self.forge.threads(self.repo, self.iid, mr, function(err, threads)
     if self.view.closed or mr.head ~= self.mr.head then
       return
     elseif err then
@@ -322,7 +322,7 @@ local leaving = false
 function Review:change(change, say, request, failed)
   table.insert(self.changes, change)
   self:show_threads()
-  local finish = status.start(say[1])
+  local finish = status.start(say[1], false, self.forge.name)
   request(function(err)
     if err then
       self:forget({ change })
@@ -421,7 +421,7 @@ function Review:list_comments()
     return warn("There are no comments")
   end
   local comments = require("review.comments")
-  comments.show(comments.items(self.all_threads, self.full, self.against and "all local changes" or "the merge request"), function(thread)
+  comments.show(comments.items(self.all_threads, self.full, self.against and "all local changes" or "the " .. self.forge.what), function(thread)
     if self.view:go_to_thread(thread.id) then
       return
     elseif self.shown.picked then
@@ -438,14 +438,14 @@ end
 ---@param text string? what was typed before, if GitLab did not take it
 function Review:edit(note, text)
   require("review.input").open({
-    title = "Change your comment on GitLab",
+    title = "Change your comment on " .. self.forge.name,
     text = text or (note.body:gsub("\r", "")),
     save = function(new)
       if new == "" then
         return warn("Not changed: a comment cannot be empty")
       end
-      self:change({ edit = note.edit, body = new }, { "Changing your comment…", "Comment changed", "GitLab did not take the change" }, function(cb)
-        gitlab.edit(self.repo, self.iid, note, new, cb)
+      self:change({ edit = note.edit, body = new }, { "Changing your comment…", "Comment changed", self.forge.name .. " did not take the change" }, function(cb)
+        self.forge.edit(self.repo, self.iid, note, new, cb)
       end, function()
         self:edit(note, new)
       end)
@@ -462,7 +462,7 @@ function Review:comment(answer)
   elseif answer and not about.thread then
     return warn("Go to a comment first")
   elseif about.thread and (about.thread.notes[1].sending or about.note and about.note.sending) then
-    return warn("This comment is still on its way to GitLab, try again in a second")
+    return warn(("This comment is still on its way to %s, try again in a second"):format(self.forge.name))
   elseif not answer and about.note and about.note.edit then
     return self:edit(about.note)
   end
@@ -486,7 +486,7 @@ function Review:comment_all()
   if not self.shown then
     return warn("Still loading, try again in a second")
   end
-  self:write({}, self.against and "Comment on all local changes" or "Comment on the whole merge request")
+  self:write({}, self.against and "Comment on all local changes" or "Comment on the whole " .. self.forge.what)
 end
 
 ---Opens the window for a new or unsent comment
@@ -498,7 +498,7 @@ function Review:write(draft, title, text)
   require("review.input").open({
     title = title,
     text = text or draft.body,
-    enter = reviewing and "save" or "post to GitLab",
+    enter = reviewing and "save" or "post to " .. self.forge.name,
     save = function(new)
       if reviewing then
         drafts.save(self.id, vim.tbl_extend("force", draft, {
@@ -514,8 +514,8 @@ function Review:write(draft, title, text)
         local comment = vim.tbl_extend("force", draft, {
           id = ("sending-%d"):format(vim.uv.hrtime()), body = new, at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
         })
-        local say = { "Posting your comment…", "Comment posted", "GitLab did not take the comment" }
-        self:change({ draft = comment, author = gitlab.my_name(self.repo) }, say, function(cb)
+        local say = { "Posting your comment…", "Comment posted", self.forge.name .. " did not take the comment" }
+        self:change({ draft = comment, author = self.forge.my_name(self.repo) }, say, function(cb)
           self:send(comment, self.full, self.mr, cb)
         end, function()
           if leaving then -- no window any more to try again in
@@ -529,7 +529,7 @@ function Review:write(draft, title, text)
 end
 
 function Review:send(draft, files, mr, cb)
-  gitlab.send(self.repo, self.iid, {
+  self.forge.send(self.repo, self.iid, {
     body = draft.body, reply_to = draft.reply_to, position = draft.path and drafts.position(draft, files, mr) or nil,
   }, cb)
 end
@@ -538,20 +538,20 @@ function Review:delete_comment()
   local row = self.view:row()
   local note = row and row.note
   if note and note.sending then
-    return warn("This comment is still on its way to GitLab, try again in a second")
+    return warn(("This comment is still on its way to %s, try again in a second"):format(self.forge.name))
   elseif not (note and (note.draft or note.edit)) then
     return warn("Go to a comment of yours")
   end
   local text = vim.fn.strcharpart((note.body:gsub("%s+", " ")), 0, 60)
-  local question = note.draft and "Delete this comment?" or "Delete this comment on GitLab, for everyone?"
+  local question = note.draft and "Delete this comment?" or ("Delete this comment on %s, for everyone?"):format(self.forge.name)
   if vim.fn.confirm(question .. "\n" .. text, "&Yes\n&No", 1) ~= 1 then
     return
   elseif note.draft then
     drafts.delete(self.id, note.draft)
     return self:show_threads()
   end
-  self:change({ edit = note.edit }, { "Deleting your comment…", "Comment deleted", "GitLab did not delete the comment" }, function(cb)
-    gitlab.delete(self.repo, self.iid, note, cb)
+  self:change({ edit = note.edit }, { "Deleting your comment…", "Comment deleted", self.forge.name .. " did not delete the comment" }, function(cb)
+    self.forge.delete(self.repo, self.iid, note, cb)
   end)
 end
 
@@ -562,11 +562,11 @@ function Review:toggle_resolved()
   if not thread then
     return warn("Go to a comment first")
   elseif not thread.resolvable then
-    return warn("GitLab cannot resolve this comment")
+    return warn(self.forge.name .. " cannot resolve this comment")
   elseif vim.iter(self.changes):any(function(change)
     return change.resolve == thread.id and not change.done
   end) then
-    return warn("Still telling GitLab, try again in a second")
+    return warn(("Still telling %s, try again in a second"):format(self.forge.name))
   end
   local resolved = not thread.resolved
   self.view.closed_threads[thread.id] = nil -- resolved: folds, open again: unfolds
@@ -574,10 +574,10 @@ function Review:toggle_resolved()
     drafts.resolve(self.id, thread.id, resolved)
     return self:show_threads()
   end
-  local say = resolved and { "Resolving the comment…", "Comment resolved", "GitLab did not resolve the comment" }
-    or { "Opening the comment again…", "Comment is open again", "GitLab did not open the comment" }
+  local say = resolved and { "Resolving the comment…", "Comment resolved", self.forge.name .. " did not resolve the comment" }
+    or { "Opening the comment again…", "Comment is open again", self.forge.name .. " did not open the comment" }
   self:change({ resolve = thread.id, resolved = resolved }, say, function(cb)
-    gitlab.resolve(self.repo, self.iid, thread.id, resolved, cb)
+    self.forge.resolve(self.repo, self.iid, thread.id, resolved, cb)
   end)
 end
 
@@ -589,8 +589,8 @@ function Review:tell_agent(items, on_gitlab)
   local folder, mr = self.folder.path or self.repo.root, self.mr
   agents.tell(self.repo.root, folder, agents.text(items, {
     title = self.view.title, folder = folder, push = not self.against,
-    link = self.iid and ("https://%s/%s/-/merge_requests/%d"):format(self.repo.host, self.repo.path, self.iid) or nil,
-    answer = on_gitlab and agents.answer_on_gitlab(self.repo, self.iid) or agents.answer_here(drafts.file(self.id)),
+    link = self.iid and self.forge.link(self.repo, self.iid) or nil, what = self.forge.what,
+    answer = on_gitlab and self.forge.answer(self.repo, self.iid, agents.SIGN) or agents.answer_here(drafts.file(self.id)),
   }), self.against and function()
     -- What was on screen, not what is on disk now: the agent may have started, and the user has not seen that
     self.new = nil
@@ -629,7 +629,7 @@ function Review:open_on_gitlab()
 end
 
 ---Sends one after the other. What is sent is deleted here at once, so nothing is sent twice.
----@param tell boolean? then an agent is told about those that GitLab took
+---@param tell boolean? then an agent is told about those that GitLab or GitHub took
 function Review:send_comments(tell)
   if self.sending then
     return warn("Still sending")
@@ -637,13 +637,13 @@ function Review:send_comments(tell)
   self.sending = true
   local list, mr, files, sent = drafts.open(self.id), self.mr, self.full or {}, 0
   local items = self:open_items(list)
-  local finish = status.start(("Sending %d comment%s…"):format(#list, #list == 1 and "" or "s"))
+  local finish = status.start(("Sending %d comment%s…"):format(#list, #list == 1 and "" or "s"), false, self.forge.name)
   local function next_one()
     local draft = list[sent + 1]
     local function done(err)
       self.sending = false
       if err then
-        finish(("Sent %d of %d comments, the others are still here. Try again with %s. GitLab: %s"):format(sent, #list, keymap.show("send"), err),
+        finish(("Sent %d of %d comments, the others are still here. Try again with %s. %s: %s"):format(sent, #list, keymap.show("send"), self.forge.name, err),
           vim.log.levels.ERROR)
       else
         finish(("Sent %d comments"):format(sent), nil, true)
@@ -668,7 +668,7 @@ function Review:send_comments(tell)
         return done(err)
       end
       drafts.delete(self.id, draft)
-      table.insert(self.changes, { draft = draft, author = gitlab.my_name(self.repo), done = true })
+      table.insert(self.changes, { draft = draft, author = self.forge.my_name(self.repo), done = true })
       if not self.view.closed then
         self:show_threads()
       end
@@ -694,29 +694,28 @@ function Review:finish()
   end
   if open > 0 and not self.against then
     if can_tell then
-      offer("Post them to GitLab, tell an agent", function()
+      offer(("Post them to %s, tell an agent"):format(self.forge.name), function()
         self:send_comments(true)
       end)
     end
-    offer("Post them to GitLab", function()
+    offer("Post them to " .. self.forge.name, function()
       self:send_comments()
     end)
   end
   if #posted > 0 and can_tell then
-    offer(("Tell an agent about your %d open comment%s on GitLab"):format(#posted, #posted == 1 and "" or "s"), function()
+    offer(("Tell an agent about your %d open comment%s on %s"):format(#posted, #posted == 1 and "" or "s", self.forge.name), function()
       self:tell_agent(posted, true)
     end)
   end
   if not self.against then
     offer("Approve", function()
-      local mr, finish = self.mr, status.start(("Approving !%d…"):format(self.iid))
-      gitlab.approve(self.repo, self.iid, mr.head, function(err)
+      local mr, finish = self.mr, status.start(("Approving %s%d…"):format(self.forge.sign, self.iid), false, self.forge.name)
+      self.forge.approve(self.repo, self.iid, mr.head, function(err)
         if err then
-          local why = err:find("401", 1, true) and "GitLab does not allow you to approve this one. Is it your own?" or err
-          return finish("Not approved: " .. why, vim.log.levels.ERROR)
+          return finish("Not approved: " .. err, vim.log.levels.ERROR)
         end
         self:note_reviewed(mr) -- all of it, also with only some commits shown
-        finish("Approved !" .. self.iid, nil, true)
+        finish("Approved " .. self.forge.sign .. self.iid, nil, true)
       end)
     end)
   end
@@ -779,7 +778,7 @@ function Review:watch_merge(tries)
     if self.view.closed then
       return
     end
-    gitlab.mr(self.repo, self.iid, function(err, mr)
+    self.forge.mr(self.repo, self.iid, function(err, mr)
       if not err and not self.view.closed then
         self.merge = mr.merge
         self:show_info()
@@ -826,7 +825,7 @@ function Review:fetch()
   if self.against then
     return self:fetch_local()
   end
-  gitlab.mr(self.repo, self.iid, function(err, mr)
+  self.forge.mr(self.repo, self.iid, function(err, mr)
     if self.view.closed then
       return
     elseif err then
@@ -836,7 +835,7 @@ function Review:fetch()
     local before, opening = self.mr, not self.fetched
     self.mr, self.fetched, self.merge = mr, true, mr.merge
     self:watch_merge(5)
-    self.view.title = ("!%d %s"):format(self.iid, mr.title)
+    self.view.title = ("%s%d %s"):format(self.forge.sign, self.iid, mr.title)
     self:set_description(mr)
     if not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0 then
       self:load(opening)
@@ -1004,7 +1003,7 @@ local description_key = { "n", "description", function(view)
   if view.review.against then
     return warn("Local changes have no description")
   end
-  require("review.description").float(view.description, view.title, "description")
+  require("review.description").float(view.description, view.title, "description", view.review.forge.what)
 end, "description in a floating window / close it" }
 local help_key = { "n", "help", help, "this help" }
 local step_keys = {
@@ -1060,7 +1059,7 @@ keys = {
   end, "comment; on a comment: change yours; on a file's name: on the file" },
   { "n", "comment_all", function(view)
     view.review:comment_all()
-  end, "comment on the whole merge request, or all local changes" },
+  end, "comment on the whole merge or pull request, or all local changes" },
   { "n", "list_comments", function(view)
     view.review:list_comments()
   end, "list of all comments, goes to the one you pick" },
@@ -1081,7 +1080,7 @@ keys = {
   end, "start a review: comments wait until you send them; again: end it" },
   { "n", "send", function(view)
     view.review:finish()
-  end, "menu: tell an agent, post to GitLab, approve" },
+  end, "menu: tell an agent, post to GitLab or GitHub, approve" },
   { "n", "fold", view_key("toggle_fold"), "close the file to one line / open it" },
   { "n", "toggle_grey", function()
     set("grey_unfolded", vim.g.review_grey_unfolded == false)
@@ -1122,7 +1121,7 @@ local function remember()
   local links = {}
   for _, review in pairs(reviews) do
     if not review.view.closed then
-      links[#links + 1] = review.against and vim.uri_from_fname(review.repo.root) or ("https://%s/%s/-/merge_requests/%d"):format(review.repo.host, review.repo.path, review.iid)
+      links[#links + 1] = review.against and vim.uri_from_fname(review.repo.root) or review.forge.link(review.repo, review.iid)
     end
   end
   vim.g.ReviewOpen = #links > 0 and table.concat(links, " ") or nil
@@ -1176,7 +1175,7 @@ local function create(title, fields)
   end
   local in_box = vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys))
   local view = view_module.open(title, keymap.resolve(keys), keymap.resolve(in_box))
-  local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, elsewhere = 0, view = view }, fields), Review)
+  local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, elsewhere = 0, view = view, forge = forge_of(fields.repo) }, fields), Review)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
@@ -1202,9 +1201,10 @@ local function open(repo, iid)
   if focus(id) then
     return
   end
-  local mr = gitlab.cached(repo, iid)
-  local review = create(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, { id = id, repo = repo, iid = iid, mr = mr })
-  review:set_folder({ text = "waiting for GitLab" })
+  local forge = forge_of(repo)
+  local mr = forge.cached(repo, iid)
+  local review = create(forge.sign .. iid .. (mr and " " .. mr.title or ""), { id = id, repo = repo, iid = iid, mr = mr })
+  review:set_folder({ text = "waiting for " .. forge.name })
   review:fetch()
   if mr then
     review:set_description(mr)
@@ -1228,12 +1228,13 @@ function M.open_local(dir)
 end
 
 local function select(repo)
-  vim.notify("Getting the open merge requests…")
-  gitlab.open_mrs(repo, function(err, mrs)
+  local forge = forge_of(repo)
+  vim.notify(("Getting the open %ss…"):format(forge.what))
+  forge.open_mrs(repo, function(err, mrs)
     if err then
       return vim.notify(err, vim.log.levels.ERROR)
     elseif #mrs == 0 then
-      return vim.notify("No open merge requests in " .. repo.path)
+      return vim.notify(("No open %ss in %s"):format(forge.what, repo.path))
     end
     require("review.list").show(repo, mrs, {
       last = function(mr)
@@ -1251,7 +1252,10 @@ end
 
 ---The checkout of a linked project: here, or a folder in or next to this one.
 local function checkout_of(here, host, path)
-  if here and here.host == host and here.path == path then
+  local function is_it(repo)
+    return repo and repo.host == host and repo.path:lower() == path:lower()
+  end
+  if is_it(here) then
     return here
   end
   local name = vim.fs.basename(path)
@@ -1259,7 +1263,7 @@ local function checkout_of(here, host, path)
   for _, parent in ipairs({ cwd, vim.fs.dirname(here and here.root or cwd) }) do
     local dir = vim.fs.joinpath(parent, name)
     local repo = vim.fn.isdirectory(dir) == 1 and git.repo(dir)
-    if repo and repo.host == host and repo.path == path then
+    if is_it(repo) then
       return repo
     end
   end
@@ -1303,13 +1307,16 @@ function M.command(arg)
   end
   local repo = git.repo(vim.fn.getcwd())
   local host, path, iid = arg:match("^https?://([^/]+)/(.-)/%-/merge_requests/(%d+)")
+  if not host then
+    host, path, iid = arg:match("^https?://([^/]+)/([^/]+/[^/]+)/pull/(%d+)")
+  end
   if host then
     repo = checkout_of(repo, host, path)
     if not repo then
       return warn(("No checkout of %s found here. Start nvim in it, or in the folder next to it."):format(path))
     end
   else
-    iid = arg:match("^!?(%d+)$")
+    iid = arg:match("^[!#]?(%d+)$")
     if not iid and arg ~= "" then
       return warn(USAGE)
     elseif not repo then

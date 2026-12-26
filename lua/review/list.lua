@@ -1,5 +1,5 @@
--- The list of open merge requests.
-local gitlab = require("review.gitlab")
+-- The list of open merge requests, on GitHub pull requests.
+local forge_of = require("review.forge")
 local keymap = require("review.keys")
 local status = require("review.status")
 local M = {}
@@ -16,13 +16,14 @@ end
 
 ---Sets the `columns` of all. Each has parts: text and highlight group
 ---@param last fun(mr: table): string? the newest commit the user has reviewed
+---@param sign string "!" or "#"
 ---@return integer[] wide
-local function set_columns(mrs, last)
+local function set_columns(mrs, last, sign)
   local wide = { 0, 0, 0 }
   for _, mr in ipairs(mrs) do
     local head = last(mr)
     mr.columns = {
-      { { "!" .. mr.iid } },
+      { { sign .. mr.iid } },
       { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } },
       require("review.merge").lines(mr.merge, mr.open),
     }
@@ -33,17 +34,17 @@ local function set_columns(mrs, last)
   return wide
 end
 
-local function title()
+local function title(forge)
   local hidden = vim.g.review_hide_drafts == true
-  return ("Open merge requests%s · %s %s drafts · %s draft/ready · %s merge"):format(
-    hidden and ", no drafts" or "", keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge"))
+  return ("Open %ss%s · %s %s drafts · %s draft/ready · %s merge"):format(
+    forge.what, hidden and ", no drafts" or "", keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge"))
 end
 
----Asks GitLab for the list again
+---Asks for the list again
 ---@param mrs table[] is changed in place, the ones that are not open any more are gone
 ---@param done fun(err: string?)
 local function update(repo, mrs, done)
-  gitlab.open_mrs(repo, function(err, new)
+  forge_of(repo).open_mrs(repo, function(err, new)
     if err then
       return done(err)
     end
@@ -74,20 +75,21 @@ local function refreshed(done)
   end
 end
 
----Switches one between draft and ready on GitLab, after asking
+---Switches one between draft and ready, after asking
 ---@param done fun() it is changed
 local function toggle_draft(repo, mr, done)
-  local draft = not mr.merge.draft
-  local question = draft and "Make this a draft on GitLab?" or "Mark this as ready on GitLab, for everyone?"
-  if vim.fn.confirm(("%s\n!%d %s"):format(question, mr.iid, mr.title), "&Yes\n&No", 1) ~= 1 then
+  local draft, forge = not mr.merge.draft, forge_of(repo)
+  local name = forge.sign .. mr.iid
+  local question = (draft and "Make this a draft on %s?" or "Mark this as ready on %s, for everyone?"):format(forge.name)
+  if vim.fn.confirm(("%s\n%s %s"):format(question, name, mr.title), "&Yes\n&No", 1) ~= 1 then
     return
   end
-  local finish = status.start(draft and ("Making !%d a draft…"):format(mr.iid) or ("Marking !%d as ready…"):format(mr.iid))
-  gitlab.set_draft(repo, mr.iid, draft, function(err)
+  local finish = status.start((draft and "Making %s a draft…" or "Marking %s as ready…"):format(name), false, forge.name)
+  forge.set_draft(repo, mr.iid, draft, function(err)
     if err then
-      return finish(("GitLab did not change !%d: %s"):format(mr.iid, err), vim.log.levels.ERROR)
+      return finish(("%s did not change %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
     end
-    finish(("!%d is %s"):format(mr.iid, draft and "a draft" or "ready"))
+    finish(("%s is %s"):format(name, draft and "a draft" or "ready"))
     done()
   end)
 end
@@ -97,61 +99,63 @@ end
 ---@param reviewed boolean the user has reviewed all of it
 ---@param done fun() the list has changed
 local function merge(repo, mr, mrs, reviewed, done)
-  local iid, head = mr.iid, mr.head
+  local iid, head, forge = mr.iid, mr.head, forge_of(repo)
+  local name = forge.sign .. iid
   local function is_ready(now, say)
     local ready, lines = require("review.merge").is_ready(now.merge, now.open)
     if not ready then
-      say(("Not merged, !%d is not ready: %s"):format(iid, text_of(lines)), vim.log.levels.WARN)
+      say(("Not merged, %s is not ready: %s"):format(name, text_of(lines)), vim.log.levels.WARN)
     end
     return ready
   end
   if not is_ready(mr, vim.notify) then
     return
   end
-  local question = ("Merge this into %s? This cannot be undone.%s\n!%d %s"):format(
-    mr.target, reviewed and "" or " You have not reviewed all of it.", iid, mr.title)
+  local question = ("Merge this into %s%s? This cannot be undone.%s\n%s %s"):format(
+    mr.target, mr.method and (" (%s)"):format(mr.method) or "", reviewed and "" or " You have not reviewed all of it.", name, mr.title)
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
     return
   end
-  local finish = status.start(("Merging !%d…"):format(iid), true)
+  local finish = status.start(("Merging %s…"):format(name), true, forge.name)
   update(repo, mrs, function(update_err) -- the list may be old
     if update_err then
-      return finish(("Not merged, !%d could not be checked: %s"):format(iid, update_err), vim.log.levels.ERROR)
+      return finish(("Not merged, %s could not be checked: %s"):format(name, update_err), vim.log.levels.ERROR)
     end
     done()
     local now = vim.iter(mrs):find(function(other)
       return other.iid == iid
     end)
     if not now then
-      return finish(("Not merged, !%d is not open any more"):format(iid), vim.log.levels.WARN)
+      return finish(("Not merged, %s is not open any more"):format(name), vim.log.levels.WARN)
     elseif now.head ~= head or now.target ~= mr.target then
-      return finish(("Not merged, !%d has just changed: look at it again"):format(iid), vim.log.levels.WARN)
+      return finish(("Not merged, %s has just changed: look at it again"):format(name), vim.log.levels.WARN)
     elseif not is_ready(now, finish) then
       return
     end
-    gitlab.merge(repo, iid, head, function(err)
+    forge.merge(repo, iid, head, function(err)
       if err then
-        return finish(("GitLab did not merge !%d: %s"):format(iid, err), vim.log.levels.ERROR)
+        return finish(("%s did not merge %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
       end
-      finish(("Merged !%d into %s"):format(iid, mr.target), nil, true)
+      finish(("Merged %s into %s"):format(name, mr.target), nil, true)
       update(repo, mrs, refreshed(done))
-    end)
+    end, now.method)
   end)
 end
 
 ---@param on { last: fun(mr: table): string?, hide_drafts: fun(on: boolean), open: fun(mr: table) }
 function M.show(repo, mrs, on)
   require("review.colors").setup()
-  local wide = set_columns(mrs, on.last)
+  local forge = forge_of(repo)
+  local wide = set_columns(mrs, on.last, forge.sign)
   local function refresh(picker)
     if not picker.closed then
-      picker.title = title()
+      picker.title = title(forge)
       picker:update_titles()
       picker:refresh()
     end
   end
   local function changed(picker)
-    wide = set_columns(mrs, on.last)
+    wide = set_columns(mrs, on.last, forge.sign)
     refresh(picker)
   end
   local keys = {}
@@ -162,7 +166,7 @@ function M.show(repo, mrs, on)
   end
   local has_keys = package.loaded.snacks ~= nil
   vim.ui.select(mrs, {
-    prompt = has_keys and title() or "Open merge requests",
+    prompt = has_keys and title(forge) or ("Open %ss"):format(forge.what),
     snacks = {
       matcher = { fuzzy = false }, -- typing "ready" is a filter: not also what has these letters somewhere
       layout = { layout = { width = 0.8, max_width = 160 } },
