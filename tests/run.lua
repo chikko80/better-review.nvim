@@ -258,7 +258,11 @@ test("picks from the open merge requests", function()
   local ui_select = vim.ui.select
   local pick = 2
   vim.ui.select = function(items, opts, on_choice)
-    shown = vim.tbl_map(opts.format_item, items)
+    shown = vim.tbl_map(function(item)
+      local text = opts.format_item(item)
+      eq(table.concat(vim.tbl_map(function(part) return part[1] end, opts.format_item(item, true))), text)
+      return text
+    end, items)
     on_choice(items[pick])
   end
   vim.cmd("Review")
@@ -266,9 +270,9 @@ test("picks from the open merge requests", function()
     return vim.fn.search("line ten", "nw") > 0
   end)
   eq(shown, {
-    "!7   ✓ reviewed   ready                  Other  (Ann)",
-    "!5   to review    draft, 2 open threads  Better cart  (Bo)",
-    "!12  new commits  ready                  Third  (Bo)",
+    "!7   ✓ reviewed     ✓ ready               Other  (Ann)",
+    "!5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
+    "!12  ● new commits  ✓ ready               Third  (Bo)",
   })
   keys("q")
 
@@ -1270,14 +1274,14 @@ test("what keeps a merge request from being merged", function()
   local function lines(state, open)
     return vim.tbl_map(function(l) return l[1] end, require("review.merge").lines(vim.tbl_extend("keep", state, { state = "opened" }), open or 0))
   end
-  eq(lines({ status = "mergeable", pipeline = "manual" }), { "ready" })
-  eq(lines({ status = "mergeable" }, 1), { "1 open thread" })
-  eq(lines({ status = "draft_status", draft = true, conflicts = true, pipeline = "failed" }, 2), { "draft", "conflicts", "pipeline failed", "2 open threads" })
-  eq(lines({ status = "ci_must_pass", pipeline = "failed" }), { "pipeline failed" })
-  eq(lines({ status = "ci_must_pass" }), { "pipeline must pass" })
-  eq(lines({ status = "not_approved" }), { "approval missing" })
-  eq(lines({ status = "locked_paths" }), { "locked paths" })
-  eq(lines({ status = "not_open", state = "merged" }, 3), { "merged" })
+  eq(lines({ status = "mergeable", pipeline = "manual" }), { "✓ ready" })
+  eq(lines({ status = "mergeable" }, 1), { "◆ 1 thread" })
+  eq(lines({ status = "draft_status", draft = true, conflicts = true, pipeline = "failed" }, 2), { "◌ draft", "✗ conflicts", "✗ pipeline failed", "◆ 2 threads" })
+  eq(lines({ status = "ci_must_pass", pipeline = "failed" }), { "✗ pipeline failed" })
+  eq(lines({ status = "ci_must_pass" }), { "● pipeline must pass" })
+  eq(lines({ status = "not_approved" }), { "● approval missing" })
+  eq(lines({ status = "locked_paths" }), { "● locked paths" })
+  eq(lines({ status = "not_open", state = "merged" }, 3), { "◌ merged" })
 end)
 
 test("x resolves a comment on GitLab and folds it, again opens it", function()
@@ -1294,12 +1298,12 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   discussion(false, true)
   open("5")
   wait("comment", function() return has("│  why?") end)
-  assert(list_text():find("merge: 1 open thread", 1, true), list_text())
+  assert(list_text():find("merge: ◆ 1 thread", 1, true), list_text())
   local before = #posts()
   discussion(true, true)
   keys("gg/why<CR>x")
   eq(line(), "✓ Ann: why?") -- at once, and the cursor stays on it
-  assert(list_text():find("merge: ready", 1, true), list_text())
+  assert(list_text():find("merge: ✓ ready", 1, true), list_text())
   keys("x")
   assert(said("Still telling GitLab"))
   wait("told", function() return #posts() == before + 1 end)

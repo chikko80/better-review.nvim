@@ -142,9 +142,9 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 ### Can it be merged?
 
-Above the file list, `merge:` says `ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens; only the open threads change along with `x`.
+Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens; only the open threads change along with `x`.
 
-The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, `new commits` (since your last review) or `to review`. Type to filter it: with the picker of snacks.nvim, `ready` shows what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts.
+The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. Type the words to filter it: with the picker of snacks.nvim, `ready` shows what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts.
 
 ## Known limits
 
