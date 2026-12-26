@@ -16,7 +16,9 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 - Next and previous file or change, always landing at the same place on the screen
 - Show only some of the commits: pick them in a box above the code, or step through them one by one
 - Mark files as reviewed: they fold up, and stay marked until new commits change them
-- Write comments on one or more lines and answer others; post each one at once, or start a review and send them together, or copy them as text for an AI agent
+- Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
+- Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
+- Ask Claude about the selected lines, the answer comes in a floating window (`V`, then `a`)
 - Approve
 - See the comments on GitLab below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Only one file at a time (`zo`), if the long scroll is too much
@@ -71,9 +73,28 @@ A link also works from another project, if the linked one is checked out next to
 - Files count as they are on disk: save them first. `:Review local` again shows what changed since.
 - In the box with the commits, the first line is what is not committed.
 - `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes.
-- `c` writes comments that stay on this computer, one list per folder and branch. `Y` copies them for an AI agent, `S` can also delete them all. Sending, approving, resolving and the description need a merge request, and say so.
+- `c` writes comments that stay on this computer, one list per folder and branch. `S` gives them to an agent or deletes them all, `x` resolves one, see [Agents](#agents). Sending, approving and the description need a merge request, and say so.
 - `gd` works right in your checkout.
 - The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim.
+
+## Agents
+
+`S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. In a merge request there are three ways:
+
+- **Keep them here, tell an agent**: nothing goes to GitLab. The agent answers below your comments, only you see that.
+- **Post them to GitLab, tell an agent**: the agent is told about those that GitLab took, and answers there. It posts with your login, so its answers start with `CLAUDE: `.
+- **Post them to GitLab**: no agent.
+
+If comments of yours are open on GitLab already, `S` can also tell an agent about those. For local changes there is only the first way.
+
+Then you pick the session. Those in the folder of the review come first, then those in other folders of the repository. It gets one line that names a file with the instructions: fix or answer every comment, push the fixes if it is a merge request, never resolve anything. That is up to you, with `x`.
+
+- Only an idle session gets the message: anywhere else the text could answer a question of Claude's. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
+- If it does not work, your comments are still there.
+- Comments that are only here work like those on GitLab: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
+- The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
+
+`V`, then `a` asks Claude something about the selected lines. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it.
 
 ## What happens on open
 
@@ -84,7 +105,7 @@ A link also works from another project, if the linked one is checked out next to
 
 ## Keys
 
-They only exist inside the review. Everything else is normal vim: moving, `/`, visual mode, yank.
+They only exist inside the review. Everything else is normal vim: moving, `/`, visual mode, yank. In visual mode `a` is taken, so `ap` and the like do not work there.
 
 | Key | |
 |---|---|
@@ -97,12 +118,11 @@ They only exist inside the review. Everything else is normal vim: moving, `/`, v
 | `r` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed |
 | `]n` `[n` | next, previous comment, also in a closed file: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `c` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text |
-| `a` | answer a comment, also your own |
+| `a` | answer a comment, also your own; with lines selected: ask Claude about them |
 | `d` | delete your comment, also if it is on GitLab; asks first, `Enter` is yes |
-| `x` | the comment is resolved, on GitLab too: folds it to one line; again: open. Resolved ones are folded when you open a review |
-| `Y` | copy your unsent comments as text, for an AI agent |
+| `x` | the comment is resolved, on GitLab too if it is there: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `R` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
-| `S` | menu: send the comments of your review, copy or delete them, approve |
+| `S` | menu: give your comments to an agent, post them to GitLab, or both; approve; delete them |
 | `zf` | close the file to one line, or open it; also in the file list and on the description |
 | `zg` | unfolded code: grey, or normal syntax colors; remembered |
 | `zs` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
@@ -138,6 +158,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | `vim.g.review_description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
 | `vim.g.review_ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `zw` switches it, and from then on its last choice counts. |
 | `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
+| `vim.g.review_claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
 Colors can be set too, see [Colors](#colors).
@@ -177,14 +198,14 @@ The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol),
 - A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
 - What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
 - With the description on top, side by side it goes over both halves, so `/` and copying see only the half they are in; in the floating window (`D`) they see all of it. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
-- Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
+- Drafts written on the GitLab website are not shown. New comments of others, and answers of agents on GitLab, show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.
 - With `zw`, added or removed empty lines still show, and `+` and `-` count what is shown. Comments are still sent for the real change.
 - `zs`, `zw`, `zg`, `zo` and `zf` hide vim's own keys of that name in the review.
 - Generated files are recognized by their name (`*.lock`, `*-lock.json`, `go.sum`) or by "@generated", "DO NOT EDIT" or "automatically generated by" in their first 10 lines. GitLab's own list of them is not asked for.
 
-Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.dev) (`wt`) for `gd` when no matching worktree exists. Colors need the treesitter parser of the language.
+Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.dev) (`wt`) for `gd` when no matching worktree exists. Agents need `claude`, and `rex` to reach a running session. Colors need the treesitter parser of the language.
 
 ## Colors
 

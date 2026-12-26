@@ -2876,6 +2876,41 @@ esac
   keys("gg")
 end)
 
+test("a asks Claude about the selected lines", function()
+  open("5")
+  vim.wait(300) -- it was open already, and looks for the folder again
+  local view = vim.api.nvim_get_current_win()
+  local function ask(script)
+    write(temp .. "/bin/claude", "#!/bin/sh\n" .. script, true)
+    wait("folder", function() return list_text():find("folder: ready", 1, true) or list_text():find("another commit", 1, true) end)
+    vim.api.nvim_set_current_win(view)
+    keys("gg/^line 50 changed<CR>Vja")
+    eq(vim.bo.filetype, "markdown")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "what is it?" })
+    keys("<CR>")
+    wait("window", function() return vim.api.nvim_get_current_win() ~= view and vim.bo.filetype == "" end)
+  end
+  local function shown() return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n") end
+  ask(("echo \"$@\" > %s/ask.args; cat > %s/ask.in; echo 'It is **a line**'\n"):format(temp, temp))
+  assert(shown():find("Claude is reading", 1, true), shown())
+  wait("answer", function() return shown():find("It is a line", 1, true) end)
+  local prompt, args = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n"), vim.fn.readfile(temp .. "/ask.args")[1]
+  assert(prompt:find("src/cart.lua:5", 1, true) and prompt:find("```\nline 50 changed\n", 1, true) and prompt:find("what is it?", 1, true), prompt)
+  assert(args:find("--tools Read,Grep,Glob ", 1, true) and args:find("--safe-mode", 1, true), args)
+  keys("q")
+  eq(vim.api.nvim_get_current_win(), view)
+  ask("echo 'no credit' >&2; exit 1\n")
+  wait("error", function() return shown():find("No answer: no credit", 1, true) end)
+  keys("q")
+  ask(("echo $$ > %s/ask.pid; exec sleep 30\n"):format(temp))
+  wait("started", function() return vim.uv.fs_stat(temp .. "/ask.pid") end)
+  local pid = tonumber(vim.fn.readfile(temp .. "/ask.pid")[1])
+  keys("q")
+  wait("stopped", function() return vim.uv.kill(pid, 0) ~= 0 end)
+  os.remove(temp .. "/bin/claude")
+  keys("gg")
+end)
+
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"

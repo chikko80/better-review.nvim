@@ -664,6 +664,27 @@ function Review:finish()
   end)
 end
 
+---Asks Claude about the selected lines. It can only read, and is gone with the window of the answer.
+function Review:ask()
+  local about = self.view:commented()
+  if not about or about.thread then
+    return warn("Select lines of code first")
+  elseif not self.folder.path then
+    return warn(self.folder.err or "The folder is still being prepared, try again in a second")
+  end
+  local where = ("%s:%s"):format(about.file.path, require("review.threads").lines(about))
+  require("review.input").open({
+    title = "Ask about " .. where, enter = "ask",
+    save = function(question)
+      if question ~= "" then
+        vim.schedule(function() -- the window of the question closes first
+          require("review.ask")(self.folder.path, where, about, self.view.title, question)
+        end)
+      end
+    end,
+  })
+end
+
 ---Asks again while GitLab is still checking whether it can be merged
 ---@param tries integer
 function Review:watch_merge(tries)
@@ -954,6 +975,9 @@ keys = {
   { "n", "x", function(view)
     view.review:toggle_resolved()
   end, "comment is resolved (folds it) / open again" },
+  { "x", "a", function(view)
+    view.review:ask()
+  end, "ask Claude about the selected lines" },
   { "n", "R", function(view)
     view.review:toggle_reviewing()
   end, "start a review: comments wait until S; again: end it" },

@@ -35,15 +35,11 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 34: Switch a merge request between draft and ready, in the list (`Ctrl-Shift-d`)
 - Merge one that is ready, in the list (`Ctrl-Shift-m`), not in tuicr's list
 - 3: Review local changes without a merge request (`:Review local`): all that is not in the default branch, committed or not
-- 35: Copy all comments as text for an AI agent
+- 35, 36: Give comments to a running agent, which fixes them and answers (`S`). Copying them as text is gone, this replaces it
+- Ask about the selected lines (`V`, `a`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list
 - 30, one half: Jump to the next comment
-
-## Later, in this order
-
-1. Comments and approve. One way of writing comments, two places to send them: merge requests from other people get them on GitLab; merge requests from my own agents get them sent to an AI agent, which fixes them. How they reach the agent (clipboard, a file, or straight into its terminal pane) is not decided.
-   - 36: Let scripts and agents read or add comments
 
 ## Not planned
 
