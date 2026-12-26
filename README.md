@@ -1,12 +1,14 @@
 # review.nvim
 
-Review GitLab merge requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
+Review GitLab merge requests and GitHub pull requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
 ![The list of merge requests with what is ready to merge and what is reviewed, then one of them: next change, file reviewed, next file, one column](https://github.com/user-attachments/assets/a657b8e4-c902-4a88-99cb-e86134e27131)
 
 The list says what is ready to merge, and what you have reviewed. The project in these recordings is made up, waiting is cut short, and the yellow captions are only there.
 
-What comes later is in [FEATURES.md](FEATURES.md). Only GitLab is supported for now. GitHub support can be added if there is a need for it. Handing comments to a running agent only works in the Rex terminal so far, everything else works in any terminal. Pull requests for both are welcome.
+What comes later is in [FEATURES.md](FEATURES.md). Handing comments to a running agent only works in the Rex terminal so far, everything else works in any terminal. Pull requests for others are welcome.
+
+Everything works the same on GitLab and GitHub: which one it is comes from the remote of your checkout. The recordings show GitLab, and "merge request" on this page means pull request too. What is different behind the scenes is in [GitLab and GitHub](#gitlab-and-github).
 
 ## LSP support
 
@@ -23,7 +25,7 @@ There is nothing to set up here: it asks the language servers of your own config
 
 ![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](https://github.com/user-attachments/assets/3f1c64e5-5041-47fe-b317-4613642bd73a)
 
-A comment is posted on GitLab right away, or, in a review (`R`), kept here until you send them all together (`S`).
+A comment is posted right away, or, in a review (`R`), kept here until you send them all together (`S`).
 
 ## Features
 
@@ -43,7 +45,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines, the answer comes in a floating window (`V`, then `a`)
 - Approve
-- See the comments on GitLab below their lines; resolved ones are one line. `(2)` in the file list: two open ones
+- See the comments of others below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Only one file at a time (`\o`), if the long scroll is too much
 - Reviewed files with open threads stay open, also when you open the review again
 - Close a file to one line (`za`); it still says how many changed lines and comments are in there. Generated files start closed
@@ -59,7 +61,9 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 You need:
 
 - Neovim 0.13 or newer (0.12 crashes)
-- `git`, and [`glab`](https://gitlab.com/gitlab-org/cli), logged in with `glab auth login`
+- `git`
+- for GitLab: [`glab`](https://gitlab.com/gitlab-org/cli), logged in with `glab auth login`
+- for GitHub: [`gh`](https://cli.github.com), logged in with `gh auth login`
 - the treesitter parser of your languages, for colors
 
 Optional:
@@ -94,6 +98,7 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 :Review
 :Review 90
 :Review https://gitlab.com/group/project/-/merge_requests/90
+:Review https://github.com/owner/project/pull/90
 :Review local
 :Review files
 ```
@@ -116,7 +121,7 @@ A link also works from another project, if the linked one is checked out next to
 
 `C` comments on everything, `c` on the name of a file comments on that file, `A` lists the comments.
 
-`:Review local` shows what the checkout you are in has that the default branch has not: your commits, what is not committed, and new files (ignored ones not). It needs no GitLab, and no remote.
+`:Review local` shows what the checkout you are in has that the default branch has not: your commits, what is not committed, and new files (ignored ones not). It needs no GitLab or GitHub, and no remote.
 
 - It compares with the commit where your branch left the default branch: `origin/HEAD`, or else `origin/main`, `origin/master`, `main` or `master`. The file list says which. On the default branch itself you see what is not pushed.
 - Files count as they are on disk: save them first. Coming back to the terminal tab with the review (if it tells nvim about that), or `:Review local` again, looks for changes. Your line stays where it is, and nothing happens while you write a comment.
@@ -133,17 +138,17 @@ A link also works from another project, if the linked one is checked out next to
 
 `S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. This part needs Rex; without it, `S` does not offer it. Pull requests for other terminals or tmux are welcome: all that talks to Rex is in `lua/review/agents.lua`. In a merge request there are three ways:
 
-- **Keep them here, tell an agent**: nothing goes to GitLab. The agent answers below your comments, only you see that.
-- **Post them to GitLab, tell an agent**: the agent is told about those that GitLab took, and answers there. It posts with your login, so its answers start with `CLAUDE: `.
-- **Post them to GitLab**: no agent.
+- **Keep them here, tell an agent**: nothing is posted. The agent answers below your comments, only you see that.
+- **Post them to GitLab** (or GitHub)**, tell an agent**: the agent is told about those that were posted, and answers there. It posts with your login, so its answers start with `CLAUDE: `.
+- **Post them to GitLab** (or GitHub): no agent.
 
-If comments of yours are open on GitLab already, `S` can also tell an agent about those. For local changes there is only the first way.
+If comments of yours are posted and open already, `S` can also tell an agent about those. For local changes there is only the first way.
 
 Then you pick the session. Those in the folder of the review come first, then those in other folders of the repository. It gets one line that names a file with the instructions: fix or answer every comment, push the fixes if it is a merge request, never resolve anything. That is up to you, with `x`.
 
 - Only an idle session gets the message: anywhere else the text could answer a question of Claude's. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
 - If it does not work, your comments are still there.
-- Comments that are only here work like those on GitLab: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
+- Comments that are only here work like posted ones: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
 
 ![A question about four selected lines, and Claude's answer in a floating window](https://github.com/user-attachments/assets/5d4cea25-d3e2-481e-8cbc-e48370350aaa)
@@ -152,9 +157,9 @@ Then you pick the session. Those in the folder of the review come first, then th
 
 ## What happens on open
 
-- The diff comes from local git. The first time, `glab` is asked for the commits, which takes about a second. After that they are remembered, so the diff is there at once and GitLab is only asked whether something changed.
+- The diff comes from local git. The first time, `glab` or `gh` is asked for the commits, which takes about a second. After that they are remembered, so the diff is there at once and they are only asked whether something changed.
 - Missing commits are downloaded without changing any branch.
-- In the background, the folder for `gd` is prepared: a worktree that is at the merge request's commit, or else a new one from `wt switch mr:<number>`. The file list shows how that goes. An existing folder is never updated by the plugin; if it is on another commit, you get a warning.
+- In the background, the folder for `gd` is prepared: a worktree that is at the merge request's commit, or else a new one from `wt switch mr:<number>` (`pr:<number>` on GitHub). The file list shows how that goes. An existing folder is never updated by the plugin; if it is on another commit, you get a warning.
 - The language server starts at the first `gd`, not on open.
 
 ## Keys
@@ -174,16 +179,16 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
 | `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
-| `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab does not know them |
-| `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
+| `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab and GitHub do not know them |
+| `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
 | `a` | `answer` | answer a comment, also your own |
 | `a` with lines selected | `ask` | ask Claude about them. So `ap` and the like do not work in visual mode, unless you change this key |
-| `dd` | `delete_comment` | delete your comment, also if it is on GitLab; asks first, `Enter` is yes |
-| `x` | `resolve` | the comment is resolved, on GitLab too if it is there: folds it to one line; again: open. Resolved ones are folded when you open a review |
+| `dd` | `delete_comment` | delete your comment, also if it is posted; asks first, `Enter` is yes |
+| `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |
-| `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
-| `S` | `send` | menu: post your comments to GitLab, give them to an agent (in Rex), or both; approve; delete them |
+| `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What could not be posted stays, to try again. Again: end it. It stays on when you close nvim |
+| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; approve; delete them |
 | `gd` | `definition` | go to definition, on unchanged and added lines. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Ctrl-o` | `back` | back, also from a definition |
 | `D` | `description` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
@@ -240,7 +245,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | `vim.g.review_keys` | not set | Your own keys, see [Change the keys](#change-the-keys). |
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
 | `vim.g.review_only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). In local changes: what changed since you told an agent. `false`: always all. |
-| `vim.g.review_notify` | `true` | Everything that changes something on GitLab (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red. `false`: only errors, and sending a review, approving and merging. |
+| `vim.g.review_notify` | `true` | Everything that changes something on GitLab or GitHub (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red. `false`: only errors, and sending a review, approving and merging. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `\g` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
 | `vim.g.review_hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
@@ -275,9 +280,23 @@ Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, co
 
 The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. Type the words to filter it: with the picker of snacks.nvim, `ready` shows what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts.
 
-With that picker there are three keys in the list: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready on GitLab, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then GitLab is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request.
+With that picker there are three keys in the list: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
+
+## GitLab and GitHub
+
+The same keys do the same things. Where GitHub has no such thing, the plugin does what comes closest, and it also makes sense on the website:
+
+| | GitLab | GitHub |
+|---|---|---|
+| Comment on a line far from any change | on the line | GitHub does not allow that. It is a comment on the file that starts with a link to the line; the plugin shows it on its line, also after new commits |
+| Answer to a comment on the whole merge request | below it | another comment that starts with "Answer to" and a link; the plugin shows it below |
+| Resolve such a comment | resolved | hidden as "resolved". Nobody has to, so open ones do not count in `merge:` |
+| Delete the text somebody wrote when submitting a review | there is no such text | not possible, only changing or resolving it |
+| Approve your own | if the project allows it | not possible |
+
+A project is on GitHub if its host is `github.com`, or starts with `github.` (GitHub Enterprise). If a checkout has a remote `upstream` on GitHub, its pull requests are used, because `origin` is your fork then. A review you started on the GitHub website and did not submit blocks new comments until you submit or discard it.
 
 ## Colors
 

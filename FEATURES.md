@@ -1,5 +1,7 @@
 # Feature list
 
+Everything here works on GitLab and on GitHub; "merge request" means pull request too.
+
 Source: the docs of tuicr 0.31.0 (https://github.com/agavra/tuicr), written down 2026-12-25. The numbers are the ones of that list.
 
 ## First version (decided)
@@ -44,6 +46,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list
 - 38: Changeable keys (`vim.g.review_keys`)
+- 39: GitLab and GitHub, with the same features
 - 30: Jump to the next comment, list of all comments (`A`)
 
 ## Not planned
@@ -57,4 +60,4 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 33: Request changes
 - 37: Open the file in the editor (nvim: already there)
 - 38: 24 themes (nvim: already there)
-- 39: GitHub, 4 more hosts, jj and Mercurial
+- 39: 4 more hosts, jj and Mercurial
