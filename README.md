@@ -2,6 +2,10 @@
 
 Read a GitLab merge request in Neovim: all changes in one long scroll, side by side or in one column, like [tuicr](https://github.com/agavra/tuicr), but with go to definition.
 
+![Picking a merge request from the list, going through its changes, marking a file as reviewed, then one column](assets/open.gif)
+
+`:Review` lists the merge requests, `)` next change, `r` reviewed, `}` next file, `zs` one column.
+
 A comment is posted on GitLab right away, or, in a review (`R`), kept here until you submit them all together (`S`). What comes later is in [FEATURES.md](FEATURES.md).
 
 Only GitLab is supported for now. GitHub support can be added if there is a need for it, pull requests are welcome.
@@ -78,6 +82,10 @@ A link also works from another project, if the linked one is checked out next to
 
 ## Local changes
 
+![Local changes with a comment on all of them, one on a file, and the list of both](assets/local.gif)
+
+`C` comments on everything, `c` on the name of a file comments on that file, `A` lists the comments.
+
 `:Review local` shows what the checkout you are in has that the default branch has not: your commits, what is not committed, and new files (ignored ones not). It needs no GitLab, and no remote.
 
 - It compares with the commit where your branch left the default branch: `origin/HEAD`, or else `origin/main`, `origin/master`, `main` or `master`. The file list says which. On the default branch itself you see what is not pushed.
@@ -90,6 +98,10 @@ A link also works from another project, if the linked one is checked out next to
 - The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim. Only when you tell an agent, it is kept in `~/.local/state/nvim/review.nvim/states`, readable by you alone: the last 10 times, and nothing over 20 MB.
 
 ## Agents
+
+![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](assets/agent.gif)
+
+`c` comment, `S` give it to an agent, `x` resolve. The waiting is cut short in these recordings.
 
 `S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. In a merge request there are three ways:
 
@@ -105,6 +117,8 @@ Then you pick the session. Those in the folder of the review come first, then th
 - If it does not work, your comments are still there.
 - Comments that are only here work like those on GitLab: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
+
+![A question about four selected lines, and Claude's answer in a floating window](assets/ask.gif)
 
 `V`, then `a` asks Claude something about the selected lines. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it.
 
