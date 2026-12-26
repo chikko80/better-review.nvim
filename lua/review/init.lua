@@ -40,7 +40,7 @@ function Review:show_info()
   self.view.info = {
     { self.view.title, "ReviewPath" },
     { self.against and "not in " .. self.against or "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
-    { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted" },
+    { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted", counts = true },
     { "", "ReviewMuted" },
   }
   if self.elsewhere > 0 then
@@ -74,6 +74,7 @@ function Review:toggle_reviewed()
     return warn("There is no file here")
   end
   marks.set(self.id, file, not file.reviewed)
+  self.view.revealed[file.path] = nil
   if vim.iter(self.view.files):all(function(other)
     return other.reviewed
   end) then
@@ -81,10 +82,10 @@ function Review:toggle_reviewed()
   end
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   self:show_info()
-  self.view:marked(file)
   if win == self.view.win.files then
-    vim.api.nvim_win_set_cursor(win, cursor)
+    vim.api.nvim_win_set_cursor(win, { math.min(cursor[1], vim.api.nvim_buf_line_count(0)), cursor[2] })
   end
+  self.view:marked(file)
 end
 
 function Review:fail(err)
@@ -1042,6 +1043,8 @@ box_keys = {
 keys = {
   { { "n", "x" }, "}", view_key("jump", "file", 1), "next file" },
   { { "n", "x" }, "{", view_key("jump", "file", -1), "previous file" },
+  { { "n", "x" }, "]r", view_key("jump", "to_review", 1), "next file that is not reviewed" },
+  { { "n", "x" }, "[r", view_key("jump", "to_review", -1), "previous file that is not reviewed" },
   { { "n", "x" }, ")", view_key("jump", "change", 1), "next change" },
   { { "n", "x" }, "(", view_key("jump", "change", -1), "previous change" },
   { { "n", "x" }, "]n", view_key("jump", "comment", 1), "next comment" },
@@ -1096,6 +1099,10 @@ keys = {
     view:toggle_one_file()
     set("one_file", view.one_file)
   end, "only this file / all files in one long scroll" },
+  { "n", "zr", function(view)
+    view:toggle_hide_reviewed()
+    set("hide_reviewed", view.hide_reviewed)
+  end, "hide reviewed files / show them" },
   { "n", "gd", function(view)
     view.review:definition()
   end, "go to definition, Ctrl-o comes back" },

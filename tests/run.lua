@@ -1102,6 +1102,74 @@ test("zo shows one file, and every jump goes on in the others", function()
   open("5") -- it was behind this one
 end)
 
+test("reviewed files can be hidden, and nothing gets stuck on them", function()
+  local view = require("review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
+  local function file(path)
+    return { path = path, old_path = path, status = "A", added = 1, removed = 0, old_lines = {}, new_lines = { "in " .. path },
+      hunks = { { old = 1, old_n = 0, new = 1, new_n = 1 } }, changes = { { old = 1, old_n = 0, new = 1, new_n = 1 } } }
+  end
+  local list = { file("1.lua"), file("2.lua"), file("3.lua"), file("4.lua") }
+  local function shown()
+    local paths = {}
+    for _, item in pairs(view.items) do
+      paths[#paths + 1] = item.file.path:sub(1, 1)
+    end
+    table.sort(paths)
+    return table.concat(paths)
+  end
+  local function mark(f, on)
+    f.reviewed, view.revealed[f.path] = on, nil
+    view:render_files()
+    view:marked(f)
+  end
+  view.info = { { "reviewed", "ReviewMuted", counts = true } }
+  view:show(list)
+  mark(list[2], true)
+  eq({ line(), shown() }, { "3.lua [A]", "1234" })
+  view:jump("to_review", -1) -- not to 2
+  eq(line(), "1.lua [A]")
+  view:jump("file", 1)
+  view:toggle_hide_reviewed() -- the cursor was on it
+  eq({ line(), shown() }, { "3.lua [A]", "134" })
+  eq(vim.api.nvim_buf_get_lines(view.buf.files, 0, 1, false), { " reviewed, 1 hidden" })
+  view:jump("file", 1)
+  mark(list[4], true) -- the last one: goes on with the first
+  eq({ line(), shown() }, { "1.lua [A]", "13" })
+
+  view:set_threads({ { id = "t", path = "2.lua", side = "new", line = 1, notes = { { author = "me", at = "", body = "text" } } } })
+  eq({ line(), shown() }, { "1.lua [A]", "123" }) -- there is something to do in it
+  view:set_threads({})
+  eq(shown(), "13")
+  assert(view:go_to_line("2.lua", 1, 0, "in 2.lua")) -- as gd does
+  eq({ line(), shown() }, { "in 2.lua", "123" })
+  mark(list[2], true)
+  eq({ line(), shown() }, { "3.lua [A]", "13" })
+
+  view:toggle_one_file()
+  assert(view:badges():find("file 2 of 2", 1, true), view:badges())
+  view:jump("file", -1)
+  mark(list[1], true)
+  eq({ line(), shown(), view:only_file().path }, { "3.lua [A]", "3", "3.lua" })
+  keys("<C-o>") -- back to where it was before 1.lua
+  eq(line(), "3.lua [A]")
+
+  vim.api.nvim_set_current_win(view.win.files)
+  vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(0), 0 })
+  mark(list[3], true) -- in the file list, and it was the last one
+  eq(shown(), "")
+  vim.api.nvim_set_current_win(view.win.new)
+  assert(line():find("All files are reviewed and hidden", 1, true), line())
+  view:jump("file", 1)
+  eq(view:place(), nil)
+  view:go_to_place({ path = "3.lua" })
+  view:toggle_one_file()
+  view:toggle_one_column()
+  view:toggle_hide_reviewed()
+  eq(shown(), "1234")
+  view:close()
+  open("5") -- it was behind this one
+end)
+
 test("generated files start closed, one opened by hand stays open", function()
   local is_generated = diff.is_generated
   diff.is_generated = function(file)

@@ -366,7 +366,7 @@ end
 ---What the top line says about the whole review
 function View:badges()
   local _, i = self:only_file()
-  return (i and ("%%#ReviewMuted# file %d of %d "):format(i, #self.files) or "")
+  return (i and ("%%#ReviewMuted# file %d of %d "):format(i, #self.visible) or "")
     .. (self.ignore_space and "%#ReviewPart# spaces ignored " or "") .. (self.part and "%#ReviewPart# " .. self.part .. " " or "") .. (self.mode and "%#ReviewBadge# " .. self.mode .. " " or "")
 end
 
@@ -498,16 +498,56 @@ function View:open_threads()
   return open
 end
 
+---Reviewed files are not shown if the user wants that, unless there is still an open thread or the user went to it
+function View:is_hidden(file, open)
+  return self.hide_reviewed and file.reviewed and not self.revealed[file.path] and not (open or self:open_threads())[file.path]
+end
+
+---The file itself if it is shown, else the next one that is, or the last
+function View:closest(file)
+  local passed, last
+  for _, other in ipairs(self.files) do
+    passed = passed or other.path == file.path
+    if vim.tbl_contains(self.visible, other) then
+      if passed then
+        return other
+      end
+      last = other
+    end
+  end
+  return last
+end
+
+---Shows a hidden file from the next render() on
+function View:reveal(file)
+  if self:is_hidden(file) then
+    self.revealed[file.path] = true
+    self:render_files()
+  end
+end
+
+function View:toggle_hide_reviewed()
+  self:save_position()
+  local before = self.rows[self.saved.lnum]
+  self.hide_reviewed, self.revealed = not self.hide_reviewed, {}
+  self:render_files()
+  self:render(before)
+end
+
 function View:render_files()
   vim.b[self.buf.new].winbuf_name = self.title
   local buf, lines, marks = self.buf.files, {}, {}
   self.items = {}
   local open = self:open_threads()
+  self.visible = vim.tbl_filter(function(file)
+    return not self:is_hidden(file, open)
+  end, self.files)
+  local hidden = #self.files - #self.visible
   for _, info in ipairs(self.info) do
-    table.insert(lines, " " .. info[1])
-    table.insert(marks, { #lines - 1, 0, #info[1] + 1, info[2] })
+    table.insert(lines, " " .. info[1] .. (info.counts and hidden > 0 and (", %d hidden"):format(hidden) or ""))
+    table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
   end
-  for _, item in ipairs(tree_items(self.files, self.closed_dirs)) do
+  for _, item in ipairs(tree_items(self.visible, self.closed_dirs)) do
     local indent = " " .. ("  "):rep(item.depth)
     local lnum = #lines
     self.items[lnum + 1] = item
@@ -848,16 +888,26 @@ function View:render(before)
   local view = self.saved or { lnum = 1, topline = 1, col = 0 }
   local at_top = not before and view.lnum == 1 and view.topline == 1 -- stays there, also if comments come above the first file
   before = before or self.rows[view.lnum]
+  local file = before and before.file
+  local closest = file and self:closest(file)
+  if closest and closest.path ~= file.path and vim.iter(self.files):any(function(f)
+    return f.path == file.path
+  end) then -- it is hidden now
+    before, at_top = { kind = "header", file = closest }, false
+    self.only = closest.path
+  end
   local at, width = threads.index(self.threads, self.files), self:comment_width()
   self.wrapped = self:widths()
   local about = self:about_rows(width)
-  self.all = rows.build(self.files, self.unfolded, self.folded, function(...)
+  self.all = rows.build(self.visible, self.unfolded, self.folded, function(...)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
   end, self.one_column, about, self.ignore_space)
   if self.message then
     self.all = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
+  elseif #self.visible == 0 and #self.files > 0 then
+    table.insert(self.all, { kind = "note", text = "  All files are reviewed and hidden (zr shows them)" })
   end
   local count = {}
   for _, thread in ipairs(self.threads) do
@@ -878,15 +928,15 @@ end
 ---@return table? file
 ---@return integer? index
 function View:only_file()
-  if not self.one_file or #self.files == 0 then
+  if not self.one_file or #self.visible == 0 then
     return
   end
-  for i, file in ipairs(self.files) do
+  for i, file in ipairs(self.visible) do
     if file.path == self.only then
       return file, i
     end
   end
-  return self.files[1], 1 -- also if the picked commits do not have it
+  return self.visible[1], 1 -- also if the picked commits do not have it
 end
 
 ---Puts the rows into the buffers: all, or those of one file. What is above the first file belongs to that one.
@@ -896,7 +946,7 @@ function View:fill()
   if only then
     self.rows = {}
     for i, row in ipairs(self.all) do
-      if (row.file or self.files[1]) == only then
+      if (row.file or self.visible[1]) == only then
         self.offset = #self.rows == 0 and i - 1 or self.offset
         table.insert(self.rows, row)
       end
@@ -923,7 +973,7 @@ end
 ---@param i integer in self.all
 ---@param mark boolean? Ctrl-o comes back from there; from another file it always does
 function View:reach(i, top, col, mark)
-  local file, only = self.all[i].file or self.files[1], self:only_file()
+  local file, only = self.all[i].file or self.visible[1], self:only_file()
   if only and file ~= only then
     if api.nvim_get_mode().mode:find("^[vV\22]") then
       vim.cmd("normal! \27") -- its lines are gone
@@ -947,8 +997,15 @@ function View:go_back()
     return api.nvim_feedkeys(vim.v.count1 .. vim.keycode("<C-o>"), "n", false)
   end
   self.back[#self.back] = nil
+  local file = last.row.file and vim.iter(self.files):find(function(f)
+    return f.path == last.row.file.path
+  end)
+  if file and self:is_hidden(file) then
+    self:reveal(file)
+    self:render()
+  end
   local i = rows.find(self.all, last.row) or 1
-  self.only = (self.all[i].file or self.files[1]).path
+  self.only = (self.all[i].file or self.visible[1] or {}).path
   self:fill()
   self:go(i - self.offset, math.max(1, i - self.offset - last.above), last.col)
 end
@@ -977,6 +1034,10 @@ local function is_header(list, i)
   return list[i].kind == "header"
 end
 
+local function is_to_review(list, i)
+  return list[i].kind == "header" and not list[i].file.reviewed
+end
+
 local function is_change(list, i)
   local before = i - 1
   while list[before] and list[before].kind == "comment" do
@@ -989,9 +1050,9 @@ local function is_comment(list, i)
   return list[i].thread and not (list[i - 1] and list[i - 1].thread == list[i].thread)
 end
 
-local jumps = { file = is_header, change = is_change, comment = is_comment }
+local jumps = { file = is_header, to_review = is_to_review, change = is_change, comment = is_comment }
 
----@param what "file"|"change"|"comment"
+---@param what "file"|"to_review"|"change"|"comment"
 ---@param step 1|-1
 function View:jump(what, step)
   local matches = jumps[what]
@@ -1036,6 +1097,16 @@ function View:file()
   return row and row.file or item and item.file or nil
 end
 
+---Goes to the line above a file that is shown
+---@param mark boolean? see reach()
+function View:go_to_file(file, mark)
+  for lnum, row in ipairs(self.all) do
+    if row.kind == "header" and row.file == file then
+      return self:reach(lnum, lnum, nil, mark)
+    end
+  end
+end
+
 ---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
 function View:marked(file)
   if not file.reviewed then
@@ -1044,14 +1115,25 @@ function View:marked(file)
     self.folded[file.path] = "auto"
   end
   self:render()
-  if not file.reviewed or api.nvim_get_current_win() == self.win.files then
+  if not file.reviewed then
     return
   end
-  local found
-  for lnum, row in ipairs(self.all) do
-    found = found or row.file == file
-    if found and row.kind == "header" and not row.file.reviewed then
-      return self:reach(lnum, lnum, nil, true)
+  local hidden = self:is_hidden(file)
+  local first, following, passed
+  for _, other in ipairs(self.files) do
+    passed = passed or other == file
+    if not other.reviewed then
+      first = first or other
+      following = following or passed and other or nil
+    end
+  end
+  local target = following or hidden and first or nil
+  if api.nvim_get_current_win() ~= self.win.files then
+    return target and self:go_to_file(target, true)
+  end
+  for lnum, item in pairs(hidden and self.items or {}) do -- the line under the cursor is gone
+    if target and item.file == target then
+      api.nvim_win_set_cursor(0, { lnum, 0 })
     end
   end
 end
@@ -1168,12 +1250,8 @@ function View:toggle()
     self:render_files()
     api.nvim_win_set_cursor(0, cursor)
   elseif item then
-    for lnum, r in ipairs(self.all) do
-      if r.kind == "header" and r.file == item.file then
-        api.nvim_set_current_win(self.win.new)
-        return self:reach(lnum, lnum)
-      end
-    end
+    api.nvim_set_current_win(self.win.new)
+    self:go_to_file(item.file)
   end
 end
 
@@ -1288,7 +1366,8 @@ function View:go_to_line(path, line, col, text)
   line = file and file.new_lines and require("review.lsp").find_line(file.new_lines, line, text)
   if not line then
     return false
-  elseif self.folded[path] then
+  elseif self.folded[path] or self:is_hidden(file) then
+    self:reveal(file)
     self.folded[path] = false
     self:render()
   end
@@ -1372,6 +1451,10 @@ function View:go_to_place(place)
   local file = vim.iter(self.files):find(function(f)
     return f.path == place.path
   end)
+  local closest = file and self:closest(file)
+  if closest ~= file then
+    file, place = closest, { path = closest and closest.path, left = place.left }
+  end
   if self.one_file then
     self.only = file and file.path
     self:fill()
@@ -1795,8 +1878,9 @@ end
 function M.open(title, keys, box_keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
+    hide_reviewed = vim.g.review_hide_reviewed == true,
     ignore_space = vim.g.review_ignore_space ~= false,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do
