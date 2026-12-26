@@ -33,7 +33,7 @@ end
 
 local function title()
   local hidden = vim.g.review_hide_drafts == true
-  return ("Open merge requests%s · Ctrl-d %s drafts · Ctrl-t draft/ready"):format(hidden and ", no drafts" or "", hidden and "show" or "hide")
+  return ("Open merge requests%s · Ctrl-d %s drafts · Ctrl-Shift-d draft/ready"):format(hidden and ", no drafts" or "", hidden and "show" or "hide")
 end
 
 ---Switches one between draft and ready on GitLab, after asking
@@ -75,7 +75,7 @@ function M.show(repo, mrs, on)
       picker:refresh()
     end
   end
-  local keys = { ["<c-d>"] = { "review_hide_drafts", mode = { "n", "i" } }, ["<c-t>"] = { "review_toggle_draft", mode = { "n", "i" } } }
+  local keys = { ["<c-d>"] = { "review_hide_drafts", mode = { "n", "i" } }, ["<c-s-d>"] = { "review_toggle_draft", mode = { "n", "i" } } }
   local has_keys = package.loaded.snacks ~= nil
   vim.ui.select(mrs, {
     prompt = has_keys and title() or "Open merge requests",

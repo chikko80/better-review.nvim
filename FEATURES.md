@@ -32,7 +32,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 26: Comment on a line or several lines
 - 29: See the team's comments
 - 32: Send comments at once or together as a review, approve
-- 34: Switch a merge request between draft and ready, in the list (`Ctrl-t`)
+- 34: Switch a merge request between draft and ready, in the list (`Ctrl-Shift-d`)
 - 35: Copy all comments as text for an AI agent
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list

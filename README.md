@@ -147,7 +147,7 @@ Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, co
 
 The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. Type the words to filter it: with the picker of snacks.nvim, `ready` shows what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts.
 
-With that picker there are two keys in the list: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-t` makes the merge request under the cursor ready on GitLab, or a draft again; it asks first, `Enter` is yes.
+With that picker there are two keys in the list: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready on GitLab, or a draft again; it asks first, `Enter` is yes. The terminal has to tell the two keys apart (kitty keyboard protocol), else both hide the drafts.
 
 ## Known limits
 
