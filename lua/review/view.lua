@@ -1410,8 +1410,12 @@ function View:go_to_thread(id)
   if not thread then
     return false
   end
-  if thread.path and self.folded[thread.path] then
-    self.folded[thread.path] = false
+  local file = vim.iter(self.files):find(function(f)
+    return f.path == thread.path
+  end)
+  if file then
+    self:reveal(file)
+    self.folded[file.path] = false
   end
   self.closed_threads[id] = false
   self:render()

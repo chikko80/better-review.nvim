@@ -1492,6 +1492,14 @@ test("the list of all comments: open ones first, and going to one", function()
   assert(vim.api.nvim_buf_get_name(0):find("review://old/", 1, true) and line():find("Ann", 1, true), line())
   keys("<Tab><Tab><Tab>")
   while not vim.api.nvim_buf_get_name(0):find("review://new/", 1, true) do keys("<Tab>") end
+  write(temp .. "/discussions.json", vim.json.encode({ note("t1", "hidden one", { old_line = 30, new_line = 30 }, true) }))
+  open("5")
+  wait("only the resolved one", function() return not list_text():find("1 thread", 1, true) end)
+  keys("gg/^src.cart.lua<CR>rzr")
+  eq(vim.fn.search("^src.cart.lua", "nw"), 0)
+  pick(1) -- in a file that is hidden
+  eq(vim.fn.getline(vim.fn.line(".") + 1), "│  hidden one")
+  keys("zrgg/^src.cart.lua<CR>r") -- as it was
   write(temp .. "/discussions.json", "[]")
   open("5")
   wait("no comments", function() return not list_text():find("cart.lua (1)", 1, true) end)
