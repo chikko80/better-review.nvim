@@ -45,6 +45,7 @@ function M.setup()
     ReviewCommentBorder = { fg = accent },
     ReviewCommentAuthor = { fg = mix(dark and 0xffffff or 0, text, 0.35), bold = true },
     ReviewGreen = { fg = green },
+    ReviewBlue = { fg = color({ "DiagnosticInfo", "Function" }, "fg", "#61afef") },
     ReviewRed = { fg = red },
     ReviewYellow = { fg = yellow },
     ReviewBadge = { fg = base, bg = yellow, bold = true },

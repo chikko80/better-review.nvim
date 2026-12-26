@@ -2,11 +2,12 @@
 local M = {}
 
 ---@param id string the same one replaces the notification
+---@param group string? highlight group of the frame, instead of the one of the level
 ---@param stay boolean? until it is replaced
-local function show(on, id, message, level, stay)
+local function show(on, id, message, level, group, stay)
   local snacks = on and rawget(_G, "Snacks")
   if snacks and snacks.config.notifier.enabled then -- directly: noice.nvim would make two out of it
-    local opts = { id = id, title = "GitLab" }
+    local opts = { id = id, title = "GitLab", hl = group and { title = group, icon = group, border = group, footer = group } }
     if stay then
       opts.timeout = false
     end
@@ -22,11 +23,11 @@ end
 function M.start(doing, always)
   local on, id = vim.g.review_notify ~= false, "review-" .. vim.uv.hrtime()
   if on or always then
-    show(on, id, doing, vim.log.levels.INFO, true)
+    show(on, id, doing, vim.log.levels.INFO, "ReviewBlue", true)
   end
   return function(message, level, always_too)
     if on or level or always_too then
-      show(on, id, message, level or vim.log.levels.INFO)
+      show(on, id, message, level or vim.log.levels.INFO, not level and "ReviewGreen" or nil)
     end
   end
 end
