@@ -8,7 +8,9 @@ The list says what is ready to merge, and what you have reviewed. The project in
 
 What comes later is in [FEATURES.md](FEATURES.md). Handing comments to a running agent only works in the Rex terminal so far, everything else works in any terminal. Pull requests for others are welcome.
 
-Everything works the same on GitLab and GitHub: which one it is comes from the remote of your checkout. The recordings show GitLab, and "merge request" on this page means pull request too. What is different behind the scenes is in [GitLab and GitHub](#gitlab-and-github).
+> **GitHub support is new and untested in daily use.** It was only tried on a small test project so far. If something is wrong, please open an issue.
+
+The same keys and menus work on GitLab and GitHub: which one it is comes from the remote of your checkout. The recordings show GitLab, and "merge request" on this page means pull request too. What is different behind the scenes is in [GitLab and GitHub](#gitlab-and-github).
 
 ## LSP support
 
