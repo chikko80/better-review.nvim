@@ -1,5 +1,6 @@
 -- Everything asked from local git. Reads only, except for fetching missing commits (no refs are changed).
--- What is not committed is written as git objects too, but into a folder of this nvim (see M.snapshot).
+-- What is not committed is written as git objects too, but into a folder of this nvim (see M.snapshot), and
+-- kept in one of the plugin if an agent was told about it (see M.keep).
 local diff = require("review.diff")
 local run = require("review.run")
 local M = {}
@@ -15,11 +16,14 @@ local function line(dir, ...)
 end
 
 local objects ---@type string? the folder with what is not committed; nvim deletes it when it closes
+local kept = {} ---@type string[] folders of M.keep that are in use
+local KEEP, KEEP_BYTES = 10, 20 * 1024 * 1024 -- so many states, each at most this big
 
----So that git finds what is in there
-local function with_objects()
-  local set = vim.env.GIT_ALTERNATE_OBJECT_DIRECTORIES
-  return objects and { GIT_ALTERNATE_OBJECT_DIRECTORIES = objects .. (set and ":" .. set or "") } or nil
+---So that git finds what is in these folders too
+local function with_objects(folders)
+  folders = vim.list_extend({}, folders or vim.list_extend({ objects }, kept))
+  table.insert(folders, vim.env.GIT_ALTERNATE_OBJECT_DIRECTORIES)
+  return #folders > 0 and { GIT_ALTERNATE_OBJECT_DIRECTORIES = table.concat(folders, ":") } or nil
 end
 
 ---Root of the checkout, and GitLab's host and project path from its origin.
@@ -60,7 +64,7 @@ end
 
 ---The code in the folder as it is now, with new files, but without ignored ones. The repository stays as it is: git
 ---works on a copy of its index, and writes the changed files into a folder of this nvim.
----@param cb fun(err: string?, mr: { base: string, start: string, head: string, commit: string }?) head: a tree, or the last commit if all is committed
+---@param cb fun(err: string?, mr: { base: string, start: string, head: string, commit: string, tree: string }?) head: a tree, or the last commit if all is committed
 function M.snapshot(root, against, cb)
   local commit, base = line(root, "rev-parse", "HEAD"), line(root, "merge-base", against, "HEAD")
   if not commit or not base then
@@ -79,13 +83,14 @@ function M.snapshot(root, against, cb)
   vim.fn.mkdir(objects, "p")
   local env = {
     GIT_INDEX_FILE = copy, GIT_OBJECT_DIRECTORY = objects,
-    GIT_ALTERNATE_OBJECT_DIRECTORIES = with_objects().GIT_ALTERNATE_OBJECT_DIRECTORIES .. ":" .. real,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES = with_objects({ objects, real }).GIT_ALTERNATE_OBJECT_DIRECTORIES, -- not those of M.keep: they may be deleted
   }
   -- These would run programs of the user, write next to the real index, or refuse a file
   local quiet = { "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.safecrlf=false" }
   local function done(err, tree)
     vim.uv.fs_unlink(copy)
-    cb(err, tree and { base = base, start = base, head = tree, commit = commit })
+    local head = tree and tree == line(root, "rev-parse", commit .. "^{tree}") and commit or tree
+    cb(err, tree and { base = base, start = base, head = head, commit = commit, tree = tree })
   end
   git(root, vim.list_extend(vim.list_slice(quiet), { "add", "--all", "--", "." }), function(err)
     if err then
@@ -95,10 +100,68 @@ function M.snapshot(root, against, cb)
       if tree_err then
         return done(tree_err)
       end
-      tree = vim.trim(tree)
-      done(nil, tree == line(root, "rev-parse", commit .. "^{tree}") and commit or tree)
+      done(nil, vim.trim(tree))
     end, nil, env)
   end, nil, env)
+end
+
+local function kept_folder(tree)
+  return vim.fs.joinpath(vim.fn.stdpath("state"), "review.nvim", "states", tree)
+end
+
+---Whether all files of a tree can still be read, also from what M.keep kept
+function M.whole(root, tree)
+  local folder = kept_folder(tree)
+  if vim.uv.fs_stat(folder) and not vim.tbl_contains(kept, folder) then
+    table.insert(kept, folder)
+  end
+  return vim.system({ "git", "-C", root, "rev-list", "--objects", "--quiet", tree }, { env = with_objects() }):wait().code == 0
+end
+
+---Keeps the code of a snapshot for a later nvim: the part of it that is not in the repository
+---@return boolean whether that worked
+function M.keep(root, tree)
+  local listed = vim.system({ "git", "-C", root, "ls-tree", "-rtz", "--full-tree", tree }, { env = with_objects() }):wait()
+  if listed.code ~= 0 then
+    return false
+  end
+  local shas, size, files = { [tree] = true }, 0, {}
+  for sha in listed.stdout:gmatch("%d+ %a+ (%x+)\t[^%z]*%z") do
+    shas[sha] = true
+  end
+  for path, kind in vim.fs.dir(objects, { depth = 2 }) do
+    if kind == "file" and shas[(path:gsub("/", ""))] then
+      size = size + vim.uv.fs_stat(objects .. "/" .. path).size
+      table.insert(files, path)
+    end
+  end
+  local folder = kept_folder(tree)
+  local all = vim.fs.dirname(folder)
+  if size > KEEP_BYTES then
+    return false
+  elseif #files > 0 then
+    vim.fn.mkdir(all, "p", tonumber("700", 8)) -- it is the user's code
+    vim.fn.mkdir(folder, "p", tonumber("700", 8))
+    for _, path in ipairs(files) do
+      vim.fn.mkdir(vim.fs.dirname(folder .. "/" .. path), "p")
+      if not vim.uv.fs_stat(folder .. "/" .. path) and not vim.uv.fs_copyfile(objects .. "/" .. path, folder .. "/" .. path) then
+        vim.fs.rm(folder, { recursive = true, force = true })
+        return false
+      end
+    end
+    local now = os.time()
+    vim.uv.fs_utime(folder, now, now)
+    local folders = vim.tbl_map(function(name)
+      return { path = all .. "/" .. name, at = name == tree and math.huge or vim.uv.fs_stat(all .. "/" .. name).mtime.sec }
+    end, vim.fn.readdir(all))
+    table.sort(folders, function(a, b)
+      return a.at > b.at
+    end)
+    for i = KEEP + 1, #folders do
+      vim.fs.rm(folders[i].path, { recursive = true, force = true })
+    end
+  end
+  return M.whole(root, tree)
 end
 
 ---Makes sure both commits are here; downloads the merge request's commits if not.

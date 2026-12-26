@@ -1315,13 +1315,15 @@ end
 
 ---Where the user is, for go_to_place() of a later nvim. The number of the row would not do: comments come and go.
 ---@return { path: string, side: string?, line: integer?, text: string?, left: boolean? }? nil at the top
-function View:place()
+---@param now boolean? for this nvim: also how far down in the window it is
+function View:place(now)
   self:save_position()
   local lnum = self.saved and self.saved.lnum or 1
   local row = self.rows[lnum]
   if lnum + self.offset == 1 or not (row and row.file) then
     return
   end
+  local above = now and lnum - self.saved.topline or nil
   local left = self.win.old ~= nil and api.nvim_get_current_win() == self.win.old
   local side, line = "new", nil
   if row.thread then
@@ -1333,12 +1335,12 @@ function View:place()
       row = self.rows[lnum]
     end
     if not row or row.file ~= file then
-      return { path = file.path, side = side, line = #(file.new_lines or {}), left = left or nil }
+      return { path = file.path, side = side, line = #(file.new_lines or {}), left = left or nil, above = above }
     end
     side = row.change and row.old and (left or not row.new) and "old" or "new"
     line = row[side]
   end
-  return { path = row.file.path, side = side, line = line, text = line and row.file[side .. "_lines"][line], left = left or nil }
+  return { path = row.file.path, side = side, line = line, text = line and row.file[side .. "_lines"][line], left = left or nil, above = above }
 end
 
 ---Puts the cursor there, or on the closest line that is left; without a file, at the top
@@ -1366,7 +1368,7 @@ function View:go_to_place(place)
     end
   end
   local lnum = rows.find(self.rows, wanted)
-  self:go(lnum, math.max(1, lnum - math.floor(vim.o.lines / 3)))
+  self:go(lnum, math.max(1, lnum - (place.above or math.floor(vim.o.lines / 3))))
   if place.left and self.win.old and api.nvim_get_current_win() == self.win.new then
     api.nvim_set_current_win(self.win.old)
   end

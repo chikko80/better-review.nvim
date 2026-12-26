@@ -103,6 +103,23 @@ function Review:note_reviewed(shown)
   end
 end
 
+---What there is to pick from in local changes, and what was there when an agent was told
+---@return table[] list
+---@return integer? seen see commits.since
+function Review:since_told(list)
+  local told = store.read(self.id, "told")
+  if vim.g.review_only_new == false or not told.head or told.tree == self.mr.tree then
+    return list
+  end
+  local with, seen = commits.since(list, self.mr, told)
+  if with and git.whole(self.repo.root, told.tree) then
+    return with, seen
+  end
+  store.write(self.id, "told", vim.empty_dict())
+  vim.notify("What was there when you told an agent is gone (a rebase?), so all is shown")
+  return list
+end
+
 ---@param opening boolean? the user just opened it: if there are commits since their last review, shows only those
 function Review:load(opening)
   local mr, root = self.mr, self.repo.root
@@ -128,16 +145,34 @@ function Review:load(opening)
         table.insert(list, 1, { sha = mr.head, parent = mr.commit, short = "now", title = "not committed" })
       end
       git.diff(root, mr.base, mr.head, step(function(files)
-        local last = opening and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
+        local last = opening and not self.against and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
         local seen = last and commits.index(list, last)
         if last and not seen then
           vim.notify("The commits of your last review are gone (a rebase?), so all are shown")
+        end
+        local before = self.new
+        local all = before and not self.picked -- the user wanted to see all of it
+        if self.against then
+          list, seen = self:since_told(list)
+          self.new = seen and { 1, seen - 1 }
+        end
+        if seen and seen > 1 or last and not seen then
+          -- says so itself
         elseif self.picked and not opening then
           vim.notify(self.against and "The code has changed, so all of it is shown again" or "There are new commits, so all are shown again")
         end
         self.commits, self.full, self.picked = list, files, nil
         self.view:set_commits(list, seen)
-        if seen and seen > 1 then
+        if self.against and not opening then
+          self.start = self.start or self.view:place(true)
+        end
+        if self.new and not all then
+          if not before then
+            vim.notify("Only what changed since you told an agent is shown. All: gc, then a")
+          end
+          self.start = opening and {} or self.start
+          return self:pick(self.new)
+        elseif not self.against and seen and seen > 1 then
           vim.notify(("%d new commit%s since your last review, the rest is hidden. All: gc, then a"):format(seen - 1, seen == 2 and "" or "s"))
           self.start = {}
           return self:pick({ 1, seen - 1 })
@@ -161,7 +196,7 @@ function Review:show_files(files, version)
     end
   end
   local picked = version.picked
-  self.view.part = picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
+  self.view.part = version.new and "new since you told an agent" or picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
   self.view:show(files, #files == 0 and (self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
   if self.start and #files > 0 then
     self.view:go_to_place(self.start)
@@ -184,6 +219,7 @@ function Review:pick(picked)
   self.picked = picked
   self.view:set_picked(picked)
   local version, mr = commits.version(self.mr, self.commits, picked), self.mr
+  version.new = picked and self.new and vim.deep_equal(picked, self.new) or nil -- what came after an agent was told
   local function show(files)
     for path, lines in pairs(self.view.unfolded) do
       self.view.unfolded[path] = lines == true or nil -- the numbers of single lines are others now
@@ -513,12 +549,21 @@ end
 ---@param on_gitlab boolean where they are, and where the answers go
 function Review:tell_agent(items, on_gitlab)
   local agents = require("review.agents")
-  local folder = self.folder.path or self.repo.root
+  local folder, mr = self.folder.path or self.repo.root, self.mr
   agents.tell(self.repo.root, folder, agents.text(items, {
     title = self.view.title, folder = folder, push = not self.against,
     link = self.iid and ("https://%s/%s/-/merge_requests/%d"):format(self.repo.host, self.repo.path, self.iid) or nil,
     answer = on_gitlab and agents.answer_on_gitlab(self.repo, self.iid) or agents.answer_here(drafts.file(self.id)),
-  }))
+  }), self.against and function()
+    -- What was on screen, not what is on disk now: the agent may have started, and the user has not seen that
+    self.new = nil
+    if git.keep(self.repo.root, mr.tree) then
+      store.write(self.id, "told", { base = mr.base, commit = mr.commit, head = mr.head, tree = mr.tree })
+    else
+      store.write(self.id, "told", vim.empty_dict())
+      warn("Could not remember the code as it is now (too big?), so the next time all changes are shown")
+    end
+  end or nil)
 end
 
 ---The user's comments that are only here, for tell_agent
@@ -705,12 +750,18 @@ function Review:watch_merge(tries)
   end, 2000)
 end
 
+---Whether the user is in the review and not in the middle of something, like writing a comment
+function Review:is_idle()
+  return vim.api.nvim_get_mode().mode == "n" and vim.tbl_contains(vim.tbl_values(self.view.win), vim.api.nvim_get_current_win())
+end
+
 ---Looks at the folder again
-function Review:fetch_local()
+---@param by_itself boolean? the user did not ask for it, so it must not disturb
+function Review:fetch_local(by_itself)
   self.reads = (self.reads or 0) + 1
   local number = self.reads
   git.snapshot(self.repo.root, self.against, function(err, mr)
-    if self.view.closed or number ~= self.reads then
+    if self.view.closed or number ~= self.reads or by_itself and (err or not self:is_idle()) then
       return
     elseif err then
       return self:fail(err)
@@ -718,10 +769,18 @@ function Review:fetch_local()
     local before = self.mr
     if not before or before.base ~= mr.base or before.head ~= mr.head or before.commit ~= mr.commit or not self.full then
       self.mr = mr
-      self:load()
+      self:load(not before)
     end
   end)
 end
+
+vim.api.nvim_create_autocmd("FocusGained", { group = vim.api.nvim_create_augroup("review.focus", {}), callback = function()
+  for _, review in pairs(reviews) do
+    if review.against and not review.view.closed and review.full and review:is_idle() then
+      review:fetch_local(true)
+    end
+  end
+end })
 
 ---Asks GitLab for the current commits. The diff is already on screen if they were known from last time.
 function Review:fetch()

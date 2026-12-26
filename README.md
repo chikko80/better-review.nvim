@@ -72,12 +72,13 @@ A link also works from another project, if the linked one is checked out next to
 `:Review local` shows what the checkout you are in has that the default branch has not: your commits, what is not committed, and new files (ignored ones not). It needs no GitLab, and no remote.
 
 - It compares with the commit where your branch left the default branch: `origin/HEAD`, or else `origin/main`, `origin/master`, `main` or `master`. The file list says which. On the default branch itself you see what is not pushed.
-- Files count as they are on disk: save them first. `:Review local` again shows what changed since.
+- Files count as they are on disk: save them first. Coming back to the terminal tab with the review (if it tells nvim about that), or `:Review local` again, looks for changes. Your line stays where it is, and nothing happens while you write a comment.
+- After `S` gave your comments to an agent, only what changed since is shown (`new since you told an agent`), committed or not, also in a later nvim. Your comments on lines that were changed are on the left, where those lines are. `gc`, then `a` shows everything again. It counts from what was on screen when you told the agent the last time. If that is gone, for example after a rebase, you see everything. `vim.g.review_only_new = false` turns this off.
 - In the box with the commits, the first line is what is not committed.
 - `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes.
 - `c` writes comments that stay on this computer, one list per folder and branch. `S` gives them to an agent or deletes them all, `x` resolves one, see [Agents](#agents). Sending, approving and the description need a merge request, and say so.
 - `gd` works right in your checkout.
-- The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim.
+- The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim. Only when you tell an agent, it is kept in `~/.local/state/nvim/review.nvim/states`, readable by you alone: the last 10 times, and nothing over 20 MB.
 
 ## Agents
 
@@ -152,7 +153,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | Setting | Default | |
 |---|---|---|
 | `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
-| `vim.g.review_only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). `false`: always all. |
+| `vim.g.review_only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). In local changes: what changed since you told an agent. `false`: always all. |
 | `vim.g.review_notify` | `true` | Everything that changes something on GitLab (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red. `false`: only errors, and sending a review, approving and merging. |
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `zg` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_file` | `false` | `true`: reviews show one file at a time. `zo` switches it, and from then on its last choice counts. |

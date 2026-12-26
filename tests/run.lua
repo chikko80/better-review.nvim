@@ -2692,7 +2692,135 @@ test("local changes are compared to the default branch on the remote", function(
     mr = result
   end)
   wait("snapshot", function() return mr end)
-  eq(mr, { base = sh(clone, "git", "rev-parse", "origin/main"), start = mr.base, head = last, commit = last })
+  eq(mr, { base = sh(clone, "git", "rev-parse", "origin/main"), start = mr.base, head = last, commit = last, tree = sh(clone, "git", "rev-parse", "HEAD^{tree}") })
+end)
+
+test("what came after an agent was told, in the list of local commits", function()
+  local since = require("review.commits").since
+  local function shas(list, seen)
+    return list and { seen, vim.tbl_map(function(c) return c.parent .. ">" .. c.sha end, list) }
+  end
+  local list = { { sha = "now", parent = "c2" }, { sha = "c2", parent = "c1" }, { sha = "c1", parent = "base" } }
+  local mr = { base = "base", head = "now" }
+  -- All was committed then: the new commits stay as they are
+  eq(shas(since(list, mr, { base = "base", commit = "c1", head = "c1" })), { 3, { "c2>now", "c1>c2", "base>c1" } })
+  -- Not all was
+  eq(shas(since(list, mr, { base = "base", commit = "c1", head = "tree" })), { 2, { "tree>now", "c1>tree", "base>c1" } })
+  eq(shas(since(list, mr, { base = "base", commit = "base", head = "tree" })), { 2, { "tree>now", "base>tree" } })
+  -- Amended, rebased, nothing there yet
+  eq(shas(since(list, mr, { base = "base", commit = "gone", head = "tree" })), { 2, { "tree>now", "base>tree" } })
+  eq(since(list, mr, { base = "other", commit = "gone", head = "tree" }), nil)
+  eq(select("#", since(list, mr, { base = "base", commit = "base", head = "base" })), 2)
+  eq(select(2, since(list, mr, { base = "base", commit = "base", head = "base" })), nil)
+end)
+
+test("shows only what changed in local changes since an agent was told", function()
+  local dir, store, agents = vim.uv.fs_realpath(temp) .. "/told", require("review.store"), require("review.agents")
+  local id, tell, now = "local:" .. dir .. "!feat/x", agents.tell, true
+  local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
+  local function objects() return sh(dir, "sh", "-c", "find .git/objects -type f | sort | cksum; cksum .git/index; git for-each-ref") end
+  agents.tell = function(_, _, _, done) if now then done() end end
+  local function hand_over()
+    local ui_select = vim.ui.select
+    vim.ui.select = function(items, _, cb) cb(items[1]) end
+    keys("S")
+    vim.ui.select = ui_select
+  end
+  local function refresh() vim.api.nvim_exec_autocmds("FocusGained", {}) end
+  local function comment(text)
+    keys("c")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+    wait("comment", function() return has(text) end)
+  end
+  vim.fn.mkdir(dir)
+  sh(dir, "git", "init", "-qb", "main")
+  write(dir .. "/a.lua", numbered(60))
+  write(dir .. "/gone.lua", "x\n")
+  commit(dir, "base")
+  sh(dir, "git", "checkout", "-qb", "feat/x")
+  write(dir .. "/a.lua", numbered(60, { [10] = "mine ten" }))
+  commit(dir, "first step")
+  write(dir .. "/a.lua", numbered(60, { [10] = "mine ten", [40] = "mine forty" }))
+  write(dir .. "/mine.lua", "not committed\n")
+  vim.g.review_only_new = true
+  vim.cmd.cd(dir)
+  vim.cmd("Review local")
+  wait("all", function() return has("mine forty") end)
+  vim.fn.search("mine forty")
+  comment("why forty?")
+
+  now = false -- it was not told
+  hand_over()
+  eq(store.read(id, "told"), {})
+  now = true
+  hand_over()
+  local told = store.read(id, "told")
+  local states = vim.fn.stdpath("state") .. "/review.nvim/states"
+  eq({ vim.fn.getfperm(states), vim.fn.readdir(states) }, { "rwx------", { told.tree } })
+
+  -- Commits some of it, with what the user had not committed, and leaves the rest
+  write(dir .. "/a.lua", numbered(60, { [10] = "mine ten", [40] = "fixed forty" }))
+  commit(dir, "a fix")
+  write(dir .. "/new.lua", "from the agent\n")
+  os.remove(dir .. "/gone.lua")
+  local before = objects()
+  keys("c")
+  refresh() -- not while something is written
+  vim.wait(300)
+  keys("<Esc>")
+  if vim.api.nvim_win_get_config(0).relative ~= "" then keys("q") end
+  assert(not has("fixed forty"))
+  messages = {}
+  refresh()
+  wait("new", function() return has("fixed forty") end)
+  eq({ has("from the agent"), has("not committed"), has("mine ten") }, { true, false, false })
+  assert(said("Only what changed since"))
+  local list = list_text()
+  assert(list:find("gone.lua", 1, true) and not list:find("mine.lua", 1, true), list)
+  wait("the comment, on the line it was about", function()
+    return vim.iter(vim.api.nvim_list_wins()):any(function(win)
+      return vim.api.nvim_win_call(win, function() return has("why forty?") end)
+    end)
+  end)
+  local box = vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://commits/"), 0, -1, false)
+  eq({ #box, box[1]:find("✓ new  since you told", 1, true) ~= nil, box[2]:find("not committed", 1, true) ~= nil, box[3]:find("first step", 1, true) ~= nil }, { 3, true, true, true })
+
+  -- A later nvim: the folder with the loose objects is another one then. The user's choice to see all is kept.
+  keys("q")
+  vim.cmd("Review local")
+  wait("new again", function() return has("fixed forty") and not has("mine ten") end)
+  keys("[g")
+  keys("[g")
+  keys("[g")
+  wait("all", function() return has("mine ten") and has("fixed forty") end)
+  write(dir .. "/new.lua", "from the agent\nand more\n")
+  refresh()
+  wait("still all", function() return has("and more") and has("mine ten") end)
+
+  -- Told again: from there on
+  vim.fn.search("and more")
+  comment("one more")
+  hand_over()
+  write(dir .. "/new.lua", "from the agent\nand more\nand last\n")
+  refresh()
+  wait("newer", function() return has("and last") and not has("fixed forty") end)
+  eq(objects(), before)
+
+  -- Its state is gone
+  keys("q")
+  vim.fs.rm(states, { recursive = true })
+  local folder = store.read(id, "told").tree
+  store.write(id, "told", vim.tbl_extend("force", store.read(id, "told"), { tree = ("1"):rep(#folder) }))
+  messages = {}
+  vim.cmd("Review local")
+  wait("all of it", function() return has("mine ten") and has("and last") end)
+  assert(said("is gone"))
+  eq(store.read(id, "told"), {})
+  keys("q")
+  agents.tell = tell
+  vim.g.review_only_new = false
+  vim.cmd.cd(repo)
 end)
 
 test("comments that are only here: answers of agents, resolving, and what goes to GitLab", function()

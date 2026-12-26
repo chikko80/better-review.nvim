@@ -65,6 +65,30 @@ function M.index(commits, sha)
   end
 end
 
+---The commits of local changes, so that what came after an agent was told can be shown alone. If not all was
+---committed then, its commits have the user's changes in them too, so all that came after is one entry.
+---@param list { sha: string, parent: string, short: string, title: string }[]
+---@param mr { base: string, head: string } what is there now, and it is not the same
+---@param told { base: string, commit: string, head: string } what was there then, see git.snapshot
+---@return table[]? list nil if that cannot be told apart any more
+---@return integer? seen where in the list that is what was there then
+function M.since(list, mr, told)
+  local at = M.index(list, told.head)
+  if at or told.head == mr.base then
+    return list, at
+  end
+  at = M.index(list, told.commit)
+  if not at and told.base ~= mr.base then
+    return nil
+  end
+  local out = {
+    { sha = mr.head, parent = told.head, short = "new", title = "since you told an agent" },
+    -- Its commit may be gone (amended): then there is one entry for all before
+    { sha = told.head, parent = at and told.commit or mr.base, short = "old", title = "what was there before" .. (at and ", not committed" or "") },
+  }
+  return vim.list_extend(out, list, at or #list + 1), 2
+end
+
 ---The newest commit the user has reviewed, after they did something while `shown` was on screen. With only some
 ---commits shown that needs those before them to be reviewed already: what was skipped would look reviewed too.
 ---@param reviewed string? the newest one until now
@@ -146,7 +170,12 @@ function M.place(threads, full, files, version)
     local side = thread.side or "new"
     local origin, sha = thread.origin or {}, side == "new" and "head" or "base"
     local line, from, first
-    if not thread.path or not thread.line then
+    local draft, file = version.new and thread.notes and thread.notes[1].draft, thread.outdated and side == "new" and find_file(files, thread.path)
+    -- Its line was changed since an agent was told about it: then that is on the left
+    local gone = draft and draft.text and file and require("review.lsp").find_line(file.old_lines, origin.line, draft.text)
+    if gone then
+      line, from, side = gone, origin.from and gone + origin.from - origin.line, "old"
+    elseif not thread.path or not thread.line then
       line = not thread.path or find_file(files, thread.path) ~= nil
     elseif origin[sha] == version[sha] then
       line, from = find_file(files, thread.path) and origin.line, origin.from
@@ -157,7 +186,7 @@ function M.place(threads, full, files, version)
       from = line and thread.from and map(thread.from)
     end
     if line then
-      local copy = vim.tbl_extend("force", thread, { outdated = false })
+      local copy = vim.tbl_extend("force", thread, { outdated = false, side = thread.side and side })
       copy.line, copy.from, copy.first = line ~= true and line or nil, from or nil, first
       out[#out + 1] = copy
     else
