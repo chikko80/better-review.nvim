@@ -6,7 +6,7 @@ Review GitLab merge requests in Neovim **with LSP support**: go to definition wo
 
 The list says what is ready to merge, and what you have reviewed. The project in these recordings is made up, waiting is cut short, and the yellow captions are only there.
 
-What comes later is in [FEATURES.md](FEATURES.md). Only GitLab is supported for now. GitHub support can be added if there is a need for it, pull requests are welcome.
+What comes later is in [FEATURES.md](FEATURES.md). Only GitLab is supported for now. GitHub support can be added if there is a need for it. Handing comments to a running agent only works in the Rex terminal so far, everything else works in any terminal. Pull requests for both are welcome.
 
 ## LSP support
 
@@ -55,6 +55,20 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 - [All keys can be changed](#change-the-keys)
 
 ## Install
+
+You need:
+
+- Neovim 0.13 or newer (0.12 crashes)
+- `git`, and [`glab`](https://gitlab.com/gitlab-org/cli), logged in with `glab auth login`
+- the treesitter parser of your languages, for colors
+
+Optional:
+
+- [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
+- [Claude Code](https://claude.com/claude-code): answers questions about selected lines
+- the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents)
+
+`:checkhealth review` says what is missing.
 
 With lazy.nvim:
 
@@ -117,7 +131,7 @@ A link also works from another project, if the linked one is checked out next to
 
 ![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](https://github.com/user-attachments/assets/e6fb83a6-8346-421d-9c71-e0333597e89c)
 
-`S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. In a merge request there are three ways:
+`S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. This part needs Rex; without it, `S` does not offer it. Pull requests for other terminals or tmux are welcome: all that talks to Rex is in `lua/review/agents.lua`. In a merge request there are three ways:
 
 - **Keep them here, tell an agent**: nothing goes to GitLab. The agent answers below your comments, only you see that.
 - **Post them to GitLab, tell an agent**: the agent is told about those that GitLab took, and answers there. It posts with your login, so its answers start with `CLAUDE: `.
@@ -145,7 +159,7 @@ Then you pick the session. Those in the folder of the review come first, then th
 
 ## Keys
 
-They only exist inside the review. Everything else is normal vim: moving, `/`, visual mode, yank. All of them [can be changed](#change-the-keys).
+They only exist inside the review. Everything else is normal vim: moving, `/`, visual mode, yank. `/` finds what is shown, not hidden lines or closed files. All of them [can be changed](#change-the-keys).
 
 The recordings on this page were made with other keys for some things, like `)` and `}`. What counts is this table.
 
@@ -160,7 +174,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
 | `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
-| `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed |
+| `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab does not know them |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is on GitLab, it is changed there right away); on another one: answer it. `Enter` posts it on GitLab, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
 | `a` | `answer` | answer a comment, also your own |
@@ -169,8 +183,8 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `x` | `resolve` | the comment is resolved, on GitLab too if it is there: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |
 | `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What GitLab does not take stays, to try again. Again: end it. It stays on when you close nvim |
-| `S` | `send` | menu: give your comments to an agent, post them to GitLab, or both; approve; delete them |
-| `gd` | `definition` | go to definition. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
+| `S` | `send` | menu: post your comments to GitLab, give them to an agent (in Rex), or both; approve; delete them |
+| `gd` | `definition` | go to definition, on unchanged and added lines. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Ctrl-o` | `back` | back, also from a definition |
 | `D` | `description` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
 | `gc` | `commits` | go to the box with the commits (`Tab` gets there too) |
@@ -180,7 +194,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd`, `Ctrl-o` or `:Review files` leads to comes back until you mark it again |
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; the top line says "spaces ignored"; remembered |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
-| `Tab` | `switch_window` | file list, old half, new half (in one column: file list, code) |
+| `Tab` | `switch_window` | file list, old half, new half (in one column: file list, code). `Ctrl-i` is the same key in many terminals, so it does not jump forward in here |
 | `q` | `close` | close |
 | `g?` | `help` | help, with your keys |
 
@@ -264,25 +278,6 @@ The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, 
 With that picker there are three keys in the list: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready on GitLab, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then GitLab is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
-
-## Known limits
-
-- `/` searches the shown text of the half the cursor is in. Hidden lines are not searched (`Enter` shows them), closed files neither (`za` opens them), and removed text is in the left half (`Tab`), or in one column (`\s`) in the same window. With only one file shown (`\o`), it finds only what is in that one.
-- `Tab` is taken, so `Ctrl-i` does not work inside the review, unless you change `switch_window`.
-- Yanking over several rows also takes the empty rows that keep both halves aligned.
-- Reviewed marks are kept on this computer only (in `stdpath("state")`), GitLab does not know them.
-- Comments that are not sent are kept on this computer too, and follow their line to newer commits. If the line is gone, they are shown at the top of the file, and sent for the version they were written on.
-- With only some commits shown, comments on lines that are not in them are left out, the file list says how many. A comment written there is sent for these commits, and GitLab moves it to its place in the whole merge request. If a later commit changed that line, it is shown at the top of the file, "on an older version".
-- A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
-- What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
-- With the description on top, side by side it goes over both halves, so `/` and copying see only the half they are in; in the floating window (`D`) they see all of it. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
-- Drafts written on the GitLab website are not shown. New comments of others, and answers of agents on GitLab, show up when you open the review again (`:Review 90`).
-- `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
-- In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.
-- With spaces ignored (`\w`), added or removed empty lines still show, and `+` and `-` count what is shown. Comments are still sent for the real change.
-- Generated files are recognized by their name (`*.lock`, `*-lock.json`, `go.sum`) or by "@generated", "DO NOT EDIT" or "automatically generated by" in their first 10 lines. GitLab's own list of them is not asked for.
-
-Needs Neovim 0.13, `git`, `glab` (logged in), and [worktrunk](https://worktrunk.dev) (`wt`) for `gd` when no matching worktree exists. Agents need `claude`, and `rex` to reach a running session. Colors need the treesitter parser of the language.
 
 ## Colors
 

@@ -5,6 +5,11 @@ local M = {}
 local PLUGIN = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2)))))
 M.SIGN = "CLAUDE: " -- before its answers on GitLab: they are posted as the user
 
+---@return boolean whether there can be a session to tell
+function M.can_tell()
+  return vim.fn.executable("rex") == 1 and vim.fn.executable("claude") == 1
+end
+
 ---@param items { id: string, thread: table, draft: table? }[] see Review:open_items
 ---@param about { title: string, folder: string, link: string?, answer: string, push: boolean }
 function M.text(items, about)

@@ -392,7 +392,7 @@ end
 ---Starts a review, or ends it
 function Review:toggle_reviewing()
   if self.against then
-    return warn("Without a merge request your comments always stay here. " .. keymap.show("send") .. " gives them to an agent")
+    return warn("Without a merge request your comments always stay here")
   end
   if #drafts.open(self.id) > 0 then
     return self:finish()
@@ -682,25 +682,27 @@ end
 
 function Review:finish()
   local all, open = #drafts.all(self.id), #drafts.open(self.id)
-  local posted = self:open_on_gitlab()
+  local posted, can_tell = self:open_on_gitlab(), require("review.agents").can_tell()
   local choices = {}
   local function offer(text, action)
     table.insert(choices, { text, action })
   end
-  if open > 0 then
+  if open > 0 and can_tell then
     offer(self.against and "Tell an agent" or "Keep them here, tell an agent", function()
       self:tell_agent(self:open_items(drafts.open(self.id)), false)
     end)
   end
   if open > 0 and not self.against then
-    offer("Post them to GitLab, tell an agent", function()
-      self:send_comments(true)
-    end)
+    if can_tell then
+      offer("Post them to GitLab, tell an agent", function()
+        self:send_comments(true)
+      end)
+    end
     offer("Post them to GitLab", function()
       self:send_comments()
     end)
   end
-  if #posted > 0 then
+  if #posted > 0 and can_tell then
     offer(("Tell an agent about your %d open comment%s on GitLab"):format(#posted, #posted == 1 and "" or "s"), function()
       self:tell_agent(posted, true)
     end)

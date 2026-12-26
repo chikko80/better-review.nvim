@@ -12,6 +12,7 @@ local own_keys = {
   toggle_reviewed_files = "zr", toggle_spaces = "zw", toggle_grey = "zg", toggle_commits = "zc",
 }
 vim.g.review_keys = own_keys
+require("review.agents").can_tell = function() return true end -- also where there is no Rex
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
@@ -3203,6 +3204,13 @@ esac
   eq(sent(), "")
   rex("")
   eq(#drafts.open(id), 1)
+
+  local agents = require("review.agents")
+  local can_tell = agents.can_tell
+  agents.can_tell = function() return false end
+  choose("nothing")
+  eq(choices, { "Post them to GitLab", "Approve", "Delete them" })
+  agents.can_tell = can_tell
 
   choose("Post them to GitLab, tell an agent")
   wait("told", function() return said("helper has your comments") end)

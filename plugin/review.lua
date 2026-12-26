@@ -1,3 +1,10 @@
+if vim.fn.has("nvim-0.13") == 0 then -- 0.12 crashes while it draws a review
+  vim.api.nvim_create_user_command("Review", function()
+    vim.notify("review.nvim needs Neovim 0.13 or newer, this is " .. tostring(vim.version()), vim.log.levels.ERROR)
+  end, { nargs = "?" })
+  return
+end
+
 vim.api.nvim_create_user_command("Review", function(args)
   require("review").command(args.args)
 end, { nargs = "?", desc = "Review a GitLab merge request: pick one, or give a number or link; or `local` changes; `files` goes to one of the open review" })
