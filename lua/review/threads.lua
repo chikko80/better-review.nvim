@@ -82,6 +82,7 @@ function M.rows(thread, width, closed, style)
     if vim.fn.strdisplaywidth(text) > width then
       text = vim.fn.strcharpart(text, 0, width - 1) .. "…"
     end
+    note = first -- the one that is shown: c and d are about it
     push(text, "ReviewMuted", 0, 0)
     return rows
   end
