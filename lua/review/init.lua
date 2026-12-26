@@ -944,16 +944,6 @@ local function open(repo, iid)
   end
 end
 
-local function text_of(parts)
-  return table.concat(vim.tbl_map(function(part)
-    return part[1]
-  end, parts))
-end
-
-local function width_of(parts)
-  return vim.fn.strdisplaywidth(text_of(parts)) + 2 * (#parts - 1)
-end
-
 local function select(repo)
   vim.notify("Getting the open merge requests…")
   gitlab.open_mrs(repo, function(err, mrs)
@@ -962,41 +952,17 @@ local function select(repo)
     elseif #mrs == 0 then
       return vim.notify("No open merge requests in " .. repo.path)
     end
-    require("review.colors").setup()
-    local wide = { 0, 0, 0 }
-    for _, mr in ipairs(mrs) do
-      local last = store.read(id_of(repo, mr.iid), "reviewed").head
-      mr.columns = { -- each has parts: text and highlight group
-        { { "!" .. mr.iid } },
-        { not last and { "○ to review", "ReviewMuted" } or last == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } },
-        require("review.merge").lines(mr.merge, mr.open),
-      }
-      for i, parts in ipairs(mr.columns) do
-        wide[i] = math.max(wide[i], width_of(parts))
-      end
-    end
-    vim.ui.select(mrs, {
-      prompt = "Open merge requests",
-      snacks = {
-        matcher = { fuzzy = false }, -- typing "ready" is a filter: not also what has these letters somewhere
-        layout = { layout = { width = 0.8, max_width = 160 } },
-      },
-      format_item = function(mr, with_colors) -- snacks.nvim takes parts too
-        local out = {}
-        for i, parts in ipairs(mr.columns) do
-          for _, part in ipairs(parts) do
-            vim.list_extend(out, { part, { "  " } })
-          end
-          table.insert(out, { (" "):rep(wide[i] - width_of(parts)) })
-        end
-        table.insert(out, { ("%s  (%s)"):format((mr.title:gsub("^Draft: ", "")), mr.author) }) -- the column says draft
-        return with_colors and out or text_of(out)
+    require("review.list").show(repo, mrs, {
+      last = function(mr)
+        return store.read(id_of(repo, mr.iid), "reviewed").head
       end,
-    }, function(mr)
-      if mr then
+      hide_drafts = function(on)
+        set("hide_drafts", on)
+      end,
+      open = function(mr)
         open(repo, mr.iid)
-      end
-    end)
+      end,
+    })
   end)
 end
 

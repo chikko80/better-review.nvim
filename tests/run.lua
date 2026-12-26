@@ -209,7 +209,7 @@ end)
 local function mr_json(head_sha)
   return vim.json.encode({ title = "Better cart", diff_refs = { base_sha = base, start_sha = base, head_sha = head_sha } })
 end
-write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *graphql*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp), true)
+write(temp .. "/bin/glab", ("#!/bin/sh\necho \"$@\" >> %s/glab.log\ncase \"$*\" in \"api user\") echo '{\"id\":7}';; *POST*|*PUT*|*DELETE*) in=$(cat); echo \"$in\" >> %s/posts.log; case \"$in\" in *refused*) exit 1;; esac; echo '{}';; *mutation*) cat %s/draft.json;; *graphql*) cat %s/list.json;; *discussions*) cat %s/discussions.json;; *) cat %s/mr.json;; esac\n"):format(temp, temp, temp, temp, temp, temp), true)
 write(temp .. "/discussions.json", "[]")
 write(temp .. "/mr.json", mr_json(head))
 local function fake_wt(script)
@@ -275,6 +275,48 @@ test("picks from the open merge requests", function()
     "!12  ● new commits  ✓ ready               Third  (Bo)",
   })
   keys("q")
+
+  -- The keys of the list, with a stand-in for the picker of snacks.nvim
+  local opts, items
+  vim.ui.select = function(list, o) items, opts = list, o end
+  vim.cmd("Review")
+  wait("list", function() return opts end)
+  local refreshed = 0
+  local picker = { update_titles = function() end, refresh = function() refreshed = refreshed + 1 end }
+  local function visible()
+    return vim.iter(items):filter(function(mr) return opts.snacks.transform({ item = mr }) end):map(function(mr) return mr.iid end):totable()
+  end
+  eq(visible(), { 7, 5, 12 })
+  opts.snacks.actions.review_hide_drafts(picker)
+  eq({ visible(), store.read("settings").hide_drafts }, { { 7, 12 }, true })
+  opts.snacks.actions.review_hide_drafts(picker)
+  eq({ visible(), refreshed }, { { 7, 5, 12 }, 2 })
+  local confirm, yes = vim.fn.confirm, 2
+  vim.fn.confirm = function() return yes end
+  local function toggle(result)
+    write(temp .. "/draft.json", vim.json.encode(result))
+    opts.snacks.actions.review_toggle_draft(picker, { item = items[2] })
+  end
+  local function mutations()
+    return #vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  toggle({})
+  vim.wait(50)
+  eq(mutations(), 0) -- said no
+  yes = 1
+  toggle({ data = { mergeRequestSetDraft = vim.NIL }, errors = { { message = "not allowed" } } })
+  wait("refusal", function() return said("GitLab did not change !5: not allowed") end)
+  answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE", draft = false } })
+  toggle({ data = { mergeRequestSetDraft = { errors = {} } } })
+  wait("changed", function() return refreshed == 3 end)
+  vim.fn.confirm = confirm
+  eq(vim.trim(opts.format_item(items[2])), "!5   ○ to review    ✓ ready  Better cart  (Bo)")
+  local calls = vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  assert(vim.endswith(calls[#calls], "-f path=acme/web/shop -f iid=5 -F draft=false"), calls[#calls])
+  vim.ui.select = function(list, o, on_choice)
+    shown = vim.tbl_map(o.format_item, list)
+    on_choice(list[pick])
+  end
 
   shown, pick = nil, 4 -- cancelled
   vim.cmd("Review")
@@ -729,6 +771,11 @@ test("r marks a file as reviewed, folds it and goes on", function()
   eq(line(), "▶ src/cart.lua [M] ✓ · 7 changed lines")
   keys("<CR>") -- looks into it, still reviewed
   assert(vim.fn.search("line ten", "nw") > 0)
+  keys("<CR>") -- and closes it again
+  eq({ line(), vim.fn.search("line ten", "nw") }, { "▶ src/cart.lua [M] ✓ · 7 changed lines", 0 })
+  keys("<CR>/line ten<CR><CR>") -- in the code: the whole file
+  eq({ line(), vim.fn.search("^line 30$", "nw") > 0 }, { "line ten", true })
+  keys("<CR>{")
   keys("r")
   eq(line(), "src/cart.lua [M]")
   eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), all)
@@ -1576,7 +1623,7 @@ test("zs switches to one column and back, on the same line", function()
 
   -- Remembered, next to the other setting
   keys("zgzszg")
-  eq(store.read("settings"), { grey_unfolded = true, one_column = true })
+  eq(store.read("settings"), { grey_unfolded = true, one_column = true, hide_drafts = false })
   keys("q")
   open("5")
   becomes("files new")
@@ -2388,13 +2435,14 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
-test("only reads from GitLab, but for sending, changing, deleting and resolving comments, and approving", function()
+test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
     assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
-      or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query("), call)
+      or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")
+      or vim.startswith(call, "api graphql -f query=mutation(") and call:find("mergeRequestSetDraft", 1, true), call)
   end
 end)
 

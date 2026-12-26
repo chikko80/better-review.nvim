@@ -173,7 +173,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft and M.approve are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?)
 function M.send(repo, iid, comment, cb)
@@ -199,6 +199,25 @@ end
 ---@param cb fun(err: string?)
 function M.resolve(repo, iid, id, resolved, cb)
   post(repo, endpoint_of(repo, iid, "/discussions/" .. id), { resolved = resolved }, cb, "PUT")
+end
+
+local SET_DRAFT = "mutation($path: ID!, $iid: String!, $draft: Boolean!) { "
+  .. "mergeRequestSetDraft(input: { projectPath: $path, iid: $iid, draft: $draft }) { errors } }"
+
+---@param cb fun(err: string?)
+function M.set_draft(repo, iid, draft, cb)
+  run({ "glab", "api", "graphql", "-f", "query=" .. SET_DRAFT, "-f", "path=" .. repo.path, "-f", "iid=" .. iid, "-F", "draft=" .. tostring(draft) },
+    { cwd = repo.root }, function(err, out)
+      if err then
+        return cb(err)
+      end
+      local ok, answer = pcall(vim.json.decode, out, { luanil = { object = true } })
+      local errors = ok and vim.tbl_get(answer, "data", "mergeRequestSetDraft", "errors")
+      if not errors then -- not allowed: no data, and why is next to it
+        return cb(ok and vim.tbl_get(answer, "errors", 1, "message") or "no answer")
+      end
+      cb(errors[1])
+    end)
 end
 
 ---@param head string GitLab refuses if there are newer commits than this one
