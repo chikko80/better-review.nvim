@@ -7,6 +7,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 ## Features
 
 - Pick from the open merge requests, or open one by number or link
+- Review your local changes, before there is a merge request (`:Review local`)
 - All files in one long scroll, side by side (both halves always move together) or in one column
 - The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
 - Syntax colors from treesitter, changed words stand out
@@ -53,6 +54,7 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 :Review
 :Review 90
 :Review https://gitlab.com/group/project/-/merge_requests/90
+:Review local
 ```
 
 `:Review` alone lists the open merge requests (the 100 last changed) to pick from.
@@ -60,6 +62,18 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 A link also works from another project, if the linked one is checked out next to it.
 
 (`--cmd 'set rtp^=...'` does not work with LazyVim: it resets the runtime path.)
+
+## Local changes
+
+`:Review local` shows what the checkout you are in has that the default branch has not: your commits, what is not committed, and new files (ignored ones not). It needs no GitLab, and no remote.
+
+- It compares with the commit where your branch left the default branch: `origin/HEAD`, or else `origin/main`, `origin/master`, `main` or `master`. The file list says which. On the default branch itself you see what is not pushed.
+- Files count as they are on disk: save them first. `:Review local` again shows what changed since.
+- In the box with the commits, the first line is what is not committed.
+- `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes.
+- `c` writes comments that stay on this computer, one list per folder and branch. `Y` copies them for an AI agent, `S` can also delete them all. Sending, approving, resolving and the description need a merge request, and say so.
+- `gd` works right in your checkout.
+- The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim.
 
 ## What happens on open
 

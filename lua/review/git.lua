@@ -1,20 +1,31 @@
 -- Everything asked from local git. Reads only, except for fetching missing commits (no refs are changed).
+-- What is not committed is written as git objects too, but into a folder of this nvim (see M.snapshot).
 local diff = require("review.diff")
 local run = require("review.run")
 local M = {}
 
-local function git(repo, args, cb, stdin)
-  run(vim.list_extend({ "git", "-C", repo }, args), { stdin = stdin }, cb)
+local function git(repo, args, cb, stdin, env)
+  run(vim.list_extend({ "git", "-C", repo }, args), { stdin = stdin, env = env }, cb)
+end
+
+---Waits for one line of output; nil if git fails
+local function line(dir, ...)
+  local result = vim.system({ "git", "-C", dir, ... }):wait()
+  return result.code == 0 and vim.trim(result.stdout) or nil
+end
+
+local objects ---@type string? the folder with what is not committed; nvim deletes it when it closes
+
+---So that git finds what is in there
+local function with_objects()
+  local set = vim.env.GIT_ALTERNATE_OBJECT_DIRECTORIES
+  return objects and { GIT_ALTERNATE_OBJECT_DIRECTORIES = objects .. (set and ":" .. set or "") } or nil
 end
 
 ---Root of the checkout, and GitLab's host and project path from its origin.
 function M.repo(dir)
-  local function line(...)
-    local result = vim.system({ "git", "-C", dir, ... }):wait()
-    return result.code == 0 and vim.trim(result.stdout) or nil
-  end
-  local root = line("rev-parse", "--show-toplevel")
-  local url = root and line("remote", "get-url", "origin")
+  local root = line(dir, "rev-parse", "--show-toplevel")
+  local url = root and line(dir, "remote", "get-url", "origin")
   if not url then
     return
   end
@@ -26,6 +37,68 @@ function M.repo(dir)
     return
   end
   return { root = root, host = host, path = (path:gsub("/$", ""):gsub("%.git$", "")) }
+end
+
+---The checkout for a review without a merge request, and the default branch it is compared to.
+---@return { root: string, branch: string, against: string }?
+---@return string? err
+function M.checkout(dir)
+  local root = line(dir, "rev-parse", "--show-toplevel")
+  if not root then
+    return nil, "This folder is not a git checkout"
+  elseif not line(root, "rev-parse", "--verify", "--quiet", "HEAD") then
+    return nil, "There are no commits yet to compare with"
+  end
+  local default = line(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+  for _, name in ipairs({ default or "origin/main", "origin/main", "origin/master", "main", "master" }) do
+    if line(root, "rev-parse", "--verify", "--quiet", name .. "^{commit}") then
+      return { root = root, branch = line(root, "symbolic-ref", "--quiet", "--short", "HEAD") or "no branch", against = name }
+    end
+  end
+  return nil, "No default branch found to compare with (origin/HEAD, main or master)"
+end
+
+---The code in the folder as it is now, with new files, but without ignored ones. The repository stays as it is: git
+---works on a copy of its index, and writes the changed files into a folder of this nvim.
+---@param cb fun(err: string?, mr: { base: string, start: string, head: string, commit: string }?) head: a tree, or the last commit if all is committed
+function M.snapshot(root, against, cb)
+  local commit, base = line(root, "rev-parse", "HEAD"), line(root, "merge-base", against, "HEAD")
+  if not commit or not base then
+    return cb(("This branch has nothing in common with %s"):format(against))
+  end
+  local index = line(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+  local real = line(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+  local copy = vim.fn.tempname()
+  if vim.uv.fs_stat(index) then
+    local ok, err = vim.uv.fs_copyfile(index, copy) -- git then knows which files it need not read
+    if not ok then
+      return cb(err)
+    end
+  end
+  objects = objects or vim.fn.tempname()
+  vim.fn.mkdir(objects, "p")
+  local env = {
+    GIT_INDEX_FILE = copy, GIT_OBJECT_DIRECTORY = objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES = with_objects().GIT_ALTERNATE_OBJECT_DIRECTORIES .. ":" .. real,
+  }
+  -- These would run programs of the user, write next to the real index, or refuse a file
+  local quiet = { "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "core.safecrlf=false" }
+  local function done(err, tree)
+    vim.uv.fs_unlink(copy)
+    cb(err, tree and { base = base, start = base, head = tree, commit = commit })
+  end
+  git(root, vim.list_extend(vim.list_slice(quiet), { "add", "--all", "--", "." }), function(err)
+    if err then
+      return done(err)
+    end
+    git(root, vim.list_extend(quiet, { "write-tree" }), function(tree_err, tree)
+      if tree_err then
+        return done(tree_err)
+      end
+      tree = vim.trim(tree)
+      done(nil, tree == line(root, "rev-parse", commit .. "^{tree}") and commit or tree)
+    end, nil, env)
+  end, nil, env)
 end
 
 ---Makes sure both commits are here; downloads the merge request's commits if not.
@@ -119,8 +192,8 @@ function M.diff(repo, from, to, cb)
         end
       end
       cb(nil, files)
-    end, table.concat(shas, "\n") .. "\n")
-  end)
+    end, table.concat(shas, "\n") .. "\n", with_objects())
+  end, nil, with_objects())
 end
 
 ---The folder with the code at the merge request's head: an existing worktree, or one made by worktrunk.

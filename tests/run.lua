@@ -2574,6 +2574,135 @@ test("downloads missing commits without touching refs", function()
   eq(sh(clone, "git", "for-each-ref"), refs)
 end)
 
+test("reviews local changes without a merge request, and leaves the repository alone", function()
+  local dir, store = vim.uv.fs_realpath(temp) .. "/local one", require("review.store")
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  local function review(text)
+    messages = {}
+    vim.cmd("Review local")
+    wait(text, function() return has(text) end)
+  end
+  vim.fn.mkdir(dir)
+  vim.cmd.cd(dir)
+  messages = {}
+  vim.cmd("Review local")
+  assert(said("not a git checkout"))
+  sh(dir, "git", "init", "-qb", "main")
+  vim.cmd("Review local")
+  assert(said("no commits yet"))
+
+  write(dir .. "/.gitignore", "*.log\n")
+  write(dir .. "/edited.lua", numbered(30))
+  write(dir .. "/gone.lua", "a\nb\n")
+  write(dir .. "/before.lua", numbered(20))
+  commit(dir, "base")
+  review("Nothing here that is not in main") -- on the default branch, without a remote
+  keys("q")
+
+  sh(dir, "git", "checkout", "-qb", "feat/x")
+  write(dir .. "/committed.lua", "in a commit\n")
+  commit(dir, "first step")
+  write(dir .. "/edited.lua", numbered(30, { [10] = "staged ten" }))
+  sh(dir, "git", "add", "edited.lua")
+  write(dir .. "/edited.lua", numbered(30, { [10] = "on disk ten" }))
+  os.remove(dir .. "/gone.lua")
+  os.rename(dir .. "/before.lua", dir .. "/after.lua")
+  write(dir .. "/new dir/untracked.lua", "nobody knows me\n")
+  write(dir .. "/noise.log", "ignored\n")
+  write(dir .. "/.git/hooks/post-index-change", "#!/bin/sh\ntouch " .. temp .. "/hook\n", true)
+  local function state()
+    local out = {}
+    for path, kind in vim.fs.dir(dir, { depth = 20 }) do
+      out[path] = kind == "file" and vim.fn.sha256(vim.fn.readblob(dir .. "/" .. path)) or kind
+    end
+    return out
+  end
+  local before, calls = state(), #vim.fn.readfile(temp .. "/glab.log")
+
+  vim.g.review_only_new = true
+  store.write("local:" .. dir .. "!feat/x", "place", vim.empty_dict())
+  review("on disk ten")
+  eq({ has("nobody knows me"), has("in a commit"), has("ignored"), has("staged ten") }, { true, true, false, false })
+  local list = list_text()
+  for _, text in ipairs({ "not in main", "reviewed: 0 of 5", "committed.lua", "untracked.lua", "gone.lua", "after.lua" }) do
+    assert(list:find(text, 1, true), text .. "\n" .. list)
+  end
+  assert(not list:find("before.lua", 1, true), list) -- a rename is one file
+  local box = vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://commits/"), 0, -1, false)
+  eq({ #box, box[1]:find("not committed", 1, true) ~= nil, box[2]:find("first step", 1, true) ~= nil }, { 2, true, true })
+  keys("[g")
+  wait("only what is not committed", function() return has("on disk ten") and not has("in a commit") end)
+  keys("[g")
+  wait("one commit", function() return not has("on disk ten") and has("in a commit") end)
+  keys("[g")
+  wait("all", function() return has("on disk ten") and has("in a commit") end)
+
+  -- Nothing for GitLab, but comments stay here
+  for key, message in pairs({ S = "nothing to submit or approve", R = "always stay here", D = "no description", x = "nothing to resolve", Y = "no comments" }) do
+    messages = {}
+    keys(key)
+    assert(said(message), key .. vim.inspect(messages))
+  end
+  vim.fn.search("on disk ten")
+  keys("c")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "why ten?" })
+  keys("<CR>")
+  wait("comment", function() return has("why ten?") end)
+  keys("Y")
+  assert(vim.g.copied:find("edited.lua:10", 1, true), vim.g.copied)
+  local choices
+  local ui_select = vim.ui.select
+  vim.ui.select = function(items, opts) choices = vim.tbl_map(opts.format_item, items) end
+  keys("S")
+  vim.ui.select = ui_select
+  eq(choices, { "Copy as text for an AI agent", "Delete them" })
+
+  -- After :restart
+  local link = vim.g.ReviewOpen
+  assert(not link:find(" ", 1, true), link)
+  vim.fn.search("on disk ten")
+  keys("r")
+  assert(list_text():find("reviewed: 1 of 5", 1, true))
+  eq(state(), before)
+  eq(vim.uv.fs_stat(temp .. "/hook"), nil)
+  keys("q")
+  vim.g.ReviewOpen = link
+  require("review").reopen()
+  wait("again", function() return has("in a commit") end)
+
+  -- Marks stay when the same code is committed, and go when it changes. The comment moves along.
+  commit(dir, "second step")
+  review("nobody knows me")
+  wait("reviewed", function() return list_text():find("reviewed: 1 of 5", 1, true) end)
+  write(dir .. "/edited.lua", "new first line\n" .. numbered(30, { [10] = "on disk ten" }))
+  review("new first line")
+  assert(list_text():find("reviewed: 0 of 5", 1, true))
+  assert(has("why ten?"))
+  keys("q")
+  eq(#vim.fn.readfile(temp .. "/glab.log"), calls)
+  vim.g.review_only_new = false
+  vim.cmd.cd(repo)
+end)
+
+test("local changes are compared to the default branch on the remote", function()
+  local server, clone = temp .. "/server2.git", temp .. "/clone2"
+  sh(temp, "git", "clone", "-q", "--bare", repo, server)
+  sh(temp, "git", "clone", "-q", server, clone)
+  write(clone .. "/not_pushed.txt", "x\n")
+  local last = commit(clone, "not pushed")
+  local checkout = git.checkout(clone)
+  eq({ checkout.branch, checkout.against }, { "main", "origin/main" })
+  local mr
+  git.snapshot(clone, checkout.against, function(err, result)
+    assert(not err, err)
+    mr = result
+  end)
+  wait("snapshot", function() return mr end)
+  eq(mr, { base = sh(clone, "git", "rev-parse", "origin/main"), start = mr.base, head = last, commit = last })
+end)
+
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"

@@ -1,4 +1,5 @@
 -- Ties it together: opens a merge request, prepares its folder, and does what the keys say.
+-- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab.
 local commits = require("review.commits")
 local drafts = require("review.drafts")
 local git = require("review.git")
@@ -21,7 +22,7 @@ end
 
 local reviews = {} ---@type table<string, table> by merge request
 
-local USAGE = "Use :Review, :Review 90 or :Review <link to a merge request>"
+local USAGE = "Use :Review, :Review 90, :Review <link to a merge request> or :Review local"
 
 local function warn(message)
   vim.notify(message, vim.log.levels.WARN)
@@ -38,7 +39,7 @@ function Review:show_info()
   end, files)
   self.view.info = {
     { self.view.title, "ReviewPath" },
-    { "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
+    { self.against and "not in " .. self.against or "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
     { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted" },
     { "", "ReviewMuted" },
   }
@@ -88,7 +89,7 @@ end
 
 function Review:fail(err)
   if #self.view.files == 0 then
-    self.view:show({}, "Cannot show this merge request: " .. err)
+    self.view:show({}, (self.against and "Cannot show the local changes: " or "Cannot show this merge request: ") .. err)
   end
   vim.notify(err, vim.log.levels.ERROR)
 end
@@ -96,7 +97,7 @@ end
 ---Notes up to which commit the user has reviewed. Called when all files are marked, and for an approval.
 ---@param shown table? what was on screen then, see commits.version
 function Review:note_reviewed(shown)
-  local sha = shown and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
+  local sha = shown and not self.against and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
   if sha then
     store.write(self.id, "reviewed", { head = sha })
   end
@@ -115,15 +116,24 @@ function Review:load(opening)
       fn(result)
     end
   end
-  git.ensure(root, self.iid, { mr.base, mr.head }, step(function()
-    git.commits(root, mr.base, mr.head, step(function(list)
+  local function ensure(cb)
+    if self.against then
+      return cb()
+    end
+    git.ensure(root, self.iid, { mr.base, mr.head }, cb)
+  end
+  ensure(step(function()
+    git.commits(root, mr.base, mr.commit or mr.head, step(function(list)
+      if mr.commit and mr.commit ~= mr.head then
+        table.insert(list, 1, { sha = mr.head, parent = mr.commit, short = "now", title = "not committed" })
+      end
       git.diff(root, mr.base, mr.head, step(function(files)
         local last = opening and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
         local seen = last and commits.index(list, last)
         if last and not seen then
           vim.notify("The commits of your last review are gone (a rebase?), so all are shown")
         elseif self.picked and not opening then
-          vim.notify("There are new commits, so all are shown again")
+          vim.notify(self.against and "The code has changed, so all of it is shown again" or "There are new commits, so all are shown again")
         end
         self.commits, self.full, self.picked = list, files, nil
         self.view:set_commits(list, seen)
@@ -152,7 +162,7 @@ function Review:show_files(files, version)
   end
   local picked = version.picked
   self.view.part = picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
-  self.view:show(files, #files == 0 and "No changes" or nil)
+  self.view:show(files, #files == 0 and (self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
   if self.start and #files > 0 then
     self.view:go_to_place(self.start)
     self.start = nil
@@ -199,7 +209,7 @@ end
 ---Whether there are commits to pick from; says so if not
 function Review:has_commits()
   if #self.commits < 2 then
-    warn(self.full and "This merge request has only one commit" or "The commits are not loaded")
+    warn(self.full and (self.against and "There is nothing to pick from" or "This merge request has only one commit") or "The commits are not loaded")
   end
   return #self.commits > 1
 end
@@ -318,8 +328,9 @@ end
 vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("review.leave", {}), callback = finish_changes })
 
 ---In a review, comments wait here until they are sent together. Else each one is posted at once.
+---Without a merge request they always stay here.
 function Review:reviewing()
-  return store.read(self.id, "mode").review == true or #drafts.all(self.id) > 0
+  return self.against ~= nil or store.read(self.id, "mode").review == true or #drafts.all(self.id) > 0
 end
 
 function Review:set_reviewing(on)
@@ -328,11 +339,18 @@ function Review:set_reviewing(on)
 end
 
 function Review:show_mode()
+  if self.against then
+    local count = #drafts.all(self.id)
+    return self.view:set_mode(count > 0 and ("%d comment%s"):format(count, count == 1 and "" or "s") or nil)
+  end
   self.view:set_mode(self:reviewing() and ("REVIEW · %d not sent"):format(#drafts.all(self.id)) or nil)
 end
 
 ---Starts a review, or ends it
 function Review:toggle_reviewing()
+  if self.against then
+    return warn("Without a merge request your comments always stay here. Y copies them for an AI agent")
+  end
   if #drafts.all(self.id) > 0 then
     return self:finish()
   end
@@ -466,7 +484,9 @@ end
 function Review:toggle_resolved()
   local row = self.view:row()
   local thread = row and row.thread
-  if not thread then
+  if self.against then
+    return warn("Without a merge request there is nothing to resolve. d deletes your comment")
+  elseif not thread then
     return warn("Go to a comment first")
   elseif not thread.resolvable then
     return warn("GitLab cannot resolve this comment")
@@ -486,7 +506,7 @@ end
 
 function Review:copy_comments()
   if #drafts.all(self.id) == 0 then
-    return warn("You have no comments that are not sent. Start a review with R, then write some with c")
+    return warn("You have no comments that are not sent. " .. (self.against and "Write some with c" or "Start a review with R, then write some with c"))
   end
   vim.fn.setreg("+", drafts.text(self.all_threads, self.view.title))
   vim.notify(("Copied %d of your comments"):format(#drafts.all(self.id)))
@@ -537,6 +557,9 @@ end
 
 function Review:finish()
   local count = #drafts.all(self.id)
+  if self.against and count == 0 then
+    return warn("Without a merge request there is nothing to submit or approve")
+  end
   local choices = { { "Approve", function()
     local mr, finish = self.mr, status.start(("Approving !%d…"):format(self.iid))
     gitlab.approve(self.repo, self.iid, mr.head, function(err)
@@ -568,6 +591,9 @@ function Review:finish()
         end
       end },
     }
+  end
+  if self.against then
+    choices = { choices[1], choices[4] } -- the two that do not need GitLab
   end
   vim.ui.select(choices, {
     prompt = count == 0 and "No unsent comments" or ("Your %d unsent comments"):format(count),
@@ -601,8 +627,29 @@ function Review:watch_merge(tries)
   end, 2000)
 end
 
+---Looks at the folder again
+function Review:fetch_local()
+  self.reads = (self.reads or 0) + 1
+  local number = self.reads
+  git.snapshot(self.repo.root, self.against, function(err, mr)
+    if self.view.closed or number ~= self.reads then
+      return
+    elseif err then
+      return self:fail(err)
+    end
+    local before = self.mr
+    if not before or before.base ~= mr.base or before.head ~= mr.head or before.commit ~= mr.commit or not self.full then
+      self.mr = mr
+      self:load()
+    end
+  end)
+end
+
 ---Asks GitLab for the current commits. The diff is already on screen if they were known from last time.
 function Review:fetch()
+  if self.against then
+    return self:fetch_local()
+  end
   gitlab.mr(self.repo, self.iid, function(err, mr)
     if self.view.closed then
       return
@@ -783,6 +830,9 @@ end
 local close_key = { "n", "q", view_key("close"), "close the review" }
 local window_key = { "n", "<Tab>", view_key("switch_window"), "file list / old half / new half (or one column) / commits" }
 local description_key = { "n", "D", function(view)
+  if view.review.against then
+    return warn("Local changes have no description")
+  end
   require("review.description").float(view.description, view.title)
 end, "description in a floating window / close it" }
 local help_key = { "n", "?", help, "this help" }
@@ -892,7 +942,7 @@ local function remember()
   local links = {}
   for _, review in pairs(reviews) do
     if not review.view.closed then
-      links[#links + 1] = ("https://%s/%s/-/merge_requests/%d"):format(review.repo.host, review.repo.path, review.iid)
+      links[#links + 1] = review.against and vim.uri_from_fname(review.repo.root) or ("https://%s/%s/-/merge_requests/%d"):format(review.repo.host, review.repo.path, review.iid)
     end
   end
   vim.g.ReviewOpen = #links > 0 and table.concat(links, " ") or nil
@@ -914,7 +964,11 @@ end
 ---Opens the reviews again that were open before `:restart`.
 function M.reopen()
   for link in (vim.g.ReviewOpen or ""):gmatch("%S+") do
-    M.command(link)
+    if vim.startswith(link, "file:") then
+      M.open_local(vim.uri_to_fname(link))
+    else
+      M.command(link)
+    end
   end
 end
 
@@ -922,18 +976,24 @@ local function id_of(repo, iid)
   return ("%s/%s!%d"):format(repo.host, repo.path, iid)
 end
 
-local function open(repo, iid)
-  local id = id_of(repo, iid)
+---Goes to an open review and looks for what is new
+---@return boolean whether there is one
+local function focus(id)
   local review = reviews[id]
-  if review and not review.view.closed then
-    review.view:focus()
-    return review:fetch()
+  if not review or review.view.closed then
+    return false
   end
-  local mr = gitlab.cached(repo, iid)
-  local view = view_module.open(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, keys, vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
-  review = setmetatable({ id = id, threads = {}, changes = {}, commits = {}, elsewhere = 0, repo = repo, iid = iid, mr = mr, view = view }, Review)
-  view.review, reviews[id] = review, review
-  review.start = store.read(id, "place")
+  review.view:focus()
+  review:fetch()
+  return true
+end
+
+---@param fields table of the review: id, repo, and what it is about
+local function create(title, fields)
+  local view = view_module.open(title, keys, vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys)))
+  local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, elsewhere = 0, view = view }, fields), Review)
+  view.review, reviews[review.id] = review, review
+  review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
   view.on_close = function()
     review:save_place()
@@ -942,12 +1002,37 @@ local function open(repo, iid)
   remember()
   view:show({}, "Loading…")
   review:show_mode()
+  return review
+end
+
+local function open(repo, iid)
+  local id = id_of(repo, iid)
+  if focus(id) then
+    return
+  end
+  local mr = gitlab.cached(repo, iid)
+  local review = create(mr and ("!%d %s"):format(iid, mr.title) or "!" .. iid, { id = id, repo = repo, iid = iid, mr = mr })
   review:set_folder({ text = "waiting for GitLab" })
   review:fetch()
   if mr then
     review:set_description(mr)
     review:load(true)
   end
+end
+
+---Reviews what the checkout has that the default branch has not, committed or not
+function M.open_local(dir)
+  local checkout, err = git.checkout(dir)
+  if not checkout then
+    return warn(err)
+  end
+  local id = ("local:%s!%s"):format(checkout.root, checkout.branch)
+  if focus(id) then
+    return
+  end
+  local review = create("Local changes: " .. checkout.branch, { id = id, repo = { root = checkout.root }, against = checkout.against })
+  review:set_folder({ text = "ready", path = checkout.root })
+  review:fetch()
 end
 
 local function select(repo)
@@ -988,9 +1073,12 @@ local function checkout_of(here, host, path)
   end
 end
 
----@param arg string number, link, or empty to pick one
+---@param arg string number, link, "local", or empty to pick one
 function M.command(arg)
   arg = vim.trim(arg)
+  if arg == "local" then
+    return M.open_local(vim.fn.getcwd())
+  end
   local repo = git.repo(vim.fn.getcwd())
   local host, path, iid = arg:match("^https?://([^/]+)/(.-)/%-/merge_requests/(%d+)")
   if host then
