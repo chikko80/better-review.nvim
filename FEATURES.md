@@ -25,7 +25,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 6: Continue a saved review: at the line where I stopped
 - 11: Fold files; generated files start folded
 - 12: Show only one file at a time
-- 13: Description on top, and in a floating window (`D`)
+- 13: Description in a floating window (`D`), or also on top (a setting)
 - 14: Ignore whitespace changes (`zw`)
 - 22: Mark a file as reviewed
 - 24: Marks are saved, and stay on unchanged files after new commits

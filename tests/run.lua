@@ -805,6 +805,7 @@ test("the description: a little markdown, wrapped", function()
 end)
 
 test("the description is above everything, and nothing jumps when it comes", function()
+  vim.g.review_description_on_top = true
   keys("q")
   open("5")
   vim.fn.search("line ten")
@@ -877,6 +878,14 @@ test("the description is above everything, and nothing jumps when it comes", fun
   end)
   vim.o.columns = 160
   vim.cmd("doautocmd WinResized")
+  vim.g.review_description_on_top = nil -- the default: only in the floating window
+  view:render()
+  eq(longest(), 0)
+  keys("D")
+  eq(vim.api.nvim_win_get_config(0).relative, "editor")
+  keys("D")
+  vim.g.review_description_on_top = true
+  view:render()
   write(temp .. "/mr.json", mr_json(head))
   vim.cmd("Review 5")
   wait("no description", function()
@@ -885,6 +894,7 @@ test("the description is above everything, and nothing jumps when it comes", fun
   messages = {}
   keys("D")
   assert(said("no description"))
+  vim.g.review_description_on_top = nil
 end)
 
 test("zo shows one file, and every jump goes on in the others", function()

@@ -8,7 +8,7 @@ A comment is posted on GitLab right away, or, in a review (`R`), kept here until
 
 - Pick from the open merge requests, or open one by number or link
 - All files in one long scroll, side by side (both halves always move together) or in one column
-- The description of the merge request on top: headings, lists, code and links are readable, a long one starts short
+- The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
 - Syntax colors from treesitter, changed words stand out
 - One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
 - File list with folders; click a file to go to it
@@ -118,6 +118,7 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `zg` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_file` | `false` | `true`: reviews show one file at a time. `zo` switches it, and from then on its last choice counts. |
 | `vim.g.review_one_column` | `false` | `true`: reviews open in one column. `zs` switches it, and from then on its last choice counts. |
+| `vim.g.review_description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
 | `vim.g.review_ignore_space` | `false` | `true`: lines that differ only in spaces and tabs look unchanged. `zw` switches it, and from then on its last choice counts. |
 | `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
@@ -148,7 +149,7 @@ One marked file or one comment is enough: it counts for all commits up to the ne
 - With only some commits shown, comments on lines that are not in them are left out, the file list says how many. A comment written there is sent for these commits, and GitLab moves it to its place in the whole merge request. If a later commit changed that line, it is shown at the top of the file, "on an older version".
 - A file marked as reviewed in some commits is not reviewed as a whole, unless the other commits do not touch it.
 - What was merged into the branch is one commit in the box. Shown alone, it has everything that came in with it.
-- Side by side the description goes over both halves, so `/` and copying see only the half they are in; in the floating window (`D`) they see all of it. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
+- With the description on top, side by side it goes over both halves, so `/` and copying see only the half they are in; in the floating window (`D`) they see all of it. Tables in it are shown as they are written, pictures as a link (`gx` opens links). It cannot be changed or commented here.
 - Comments cannot be resolved. Drafts written on the GitLab website are not shown. New comments of others show up when you open the review again (`:Review 90`).
 - `gd` works on unchanged and added lines, not on removed ones. While older commits are shown, it does not work on lines that newer ones changed.
 - In one column a comment belongs to the old file if its last line is a removed one, else to the new file. A selection may start in removed lines and end in added ones.

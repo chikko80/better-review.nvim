@@ -774,6 +774,9 @@ end
 
 ---The rows of the description. Side by side it goes over both halves.
 function View:about_rows(width)
+  if not vim.g.review_description_on_top then
+    return {}
+  end
   local old = not self.one_column and self.win.old
   if not (old and api.nvim_win_is_valid(old)) then
     return description.rows(self.description, width, self.description_open)
