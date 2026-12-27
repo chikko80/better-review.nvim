@@ -57,6 +57,9 @@ local function read(path, lines)
         end
         table.insert(code, "\n")
         last_comment = end_col == 0 and end_row - 1 or end_row -- some have their line end in them
+        if source:sub(from + 1, from + 2) == "#!" then -- what is below it is a normal comment
+          last_comment = nil
+        end
       end
       pos = to + 1
     end
