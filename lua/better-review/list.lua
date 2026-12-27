@@ -68,15 +68,11 @@ local function entries_of(projects, hide_drafts)
   return entries, wide
 end
 
----Switches one between draft and ready, after asking
+---Switches one between draft and ready
 local function toggle_draft(row)
   local mr, repo = row.mr, row.project.repo
   local draft, forge = not mr.merge.draft, forge_of(repo)
   local name = forge.sign .. mr.iid
-  local question = (draft and "Make this a draft on %s?" or "Mark this as ready on %s, for everyone?"):format(forge.name)
-  if vim.fn.confirm(("%s\n%s %s"):format(question, name, mr.title), "&Yes\n&No", 1) ~= 1 then
-    return
-  end
   local finish = status.start((draft and "Making %s a draft…" or "Marking %s as ready…"):format(name), false, forge.name)
   forge.set_draft(repo, mr.iid, draft, function(err)
     if err then

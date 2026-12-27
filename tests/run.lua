@@ -304,8 +304,8 @@ test("picks from the open merge requests", function()
   eq({ #rows(), store.read("settings").hide_drafts }, { 2, true })
   keys("<C-d>")
   eq(#rows(), 3)
-  local confirm, yes = vim.fn.confirm, 2
-  vim.fn.confirm = function() return yes end
+  local confirm, yes = vim.fn.confirm, 1
+  vim.fn.confirm = function() error("changing the draft asks nothing") end
   local function toggle(result)
     write(temp .. "/draft.json", vim.json.encode(result))
     vim.fn.search("!5")
@@ -314,10 +314,7 @@ test("picks from the open merge requests", function()
   local function mutations()
     return #vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   end
-  toggle({})
-  vim.wait(50)
-  eq(mutations(), 0) -- said no
-  yes = 1
+  eq(mutations(), 0)
   toggle({ data = { mergeRequestSetDraft = vim.NIL }, errors = { { message = "not allowed" } } })
   wait("refusal", function() return said("GitLab did not change !5: not allowed") end)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE", draft = false } })

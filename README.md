@@ -359,7 +359,7 @@ The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` 
 
 `/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
 
-`S` opens a menu for the merge request under the cursor: approve it, merge it, make it ready or a draft again, go to its Claude Code session. What is not possible yet says why, and is grey with the picker of snacks.nvim: approving needs that you have reviewed all of it. Changing the draft asks first, `Enter` is yes. Two of them also have a key: `Ctrl-Shift-d` is draft or ready, `Ctrl-Shift-m` is merge. `Ctrl-d` hides all drafts, or shows them again (remembered, `hide_drafts`).
+`S` opens a menu for the merge request under the cursor: approve it, merge it, make it ready or a draft again, go to its Claude Code session. What is not possible yet says why, and is grey with the picker of snacks.nvim: approving needs that you have reviewed all of it. Two of them also have a key: `Ctrl-Shift-d` is draft or ready, `Ctrl-Shift-m` is merge. `Ctrl-d` hides all drafts, or shows them again (remembered, `hide_drafts`).
 
 Inside a review, merging is in the menu of `S`, which also says why it is not ready. Both ways only merge what is `✓ ready`. They ask first, say if you have not reviewed all of it, and here `Enter` is no. Then it is checked once more that it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
