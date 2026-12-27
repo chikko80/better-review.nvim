@@ -2,11 +2,17 @@
 
 Review GitLab merge requests and GitHub pull requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
+**Even better in the [Rex](https://www.superlogical.com/rex) terminal**, where it knows your tabs:
+
+- one popup with the merge requests of [all projects you have open](#all-projects); `Enter` goes to the tab of that project, or opens one
+- `S` hands your comments to a [Claude Code session](#agents) in another tab, and its answers show up below them
+- `gs` goes to the session that made the merge request
+
 ![The open merge requests below the Claude Code session that made them, filtered by what is ready, then one of them: next change, file reviewed, one column, and back to the list](https://github.com/user-attachments/assets/cc3639d9-3ab8-4c37-a8b5-6246b9ee0002)
 
 The [overview](#overview) says what is ready to merge, what you have reviewed, and which [Claude Code](https://claude.com/claude-code) session made it. There is also one of [all your projects](#all-projects). The projects in these recordings are made up, waiting is cut short, and the yellow captions are only there.
 
-What comes later is in [FEATURES.md](FEATURES.md). Handing comments to a running agent only works in the Rex terminal so far, everything else works in any terminal. Pull requests for others are welcome.
+What comes later is in [FEATURES.md](FEATURES.md). Rex is optional: only what is listed above needs it, everything else works in any terminal. Pull requests that bring it to other terminals are welcome.
 
 > **GitHub support is new and untested in daily use.** It was only tried on a small test project so far. If something is wrong, please open an issue.
 
