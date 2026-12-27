@@ -3574,6 +3574,37 @@ test("a asks Claude about the selected lines", function()
   keys("gg")
 end)
 
+test("setup: the same settings, but not over what was toggled, and it knows typos", function()
+  local store = require("review.store")
+  local before, style = store.read("settings"), vim.g.review_comment_style
+  store.write("settings", nil, { one_file = false })
+  local one_file = vim.g.review_one_file
+  messages = {}
+  require("review").setup()
+  require("review").setup({ comment_style = "box", one_file = "not this", one_fil = true })
+  eq({ vim.g.review_comment_style, vim.g.review_one_file, #messages }, { "box", one_file, 1 })
+  assert(said("there is no setting `one_fil`"))
+  store.write("settings", nil, next(before) and before or vim.empty_dict())
+  vim.g.review_comment_style = style
+  -- The README has each one that the code reads
+  local readme = table.concat(vim.fn.readfile(root .. "/README.md"), "\n")
+  messages = {}
+  local all = {}
+  for _, path in ipairs(vim.fn.glob(root .. "/lua/review/*.lua", false, true)) do
+    for name in table.concat(vim.fn.readfile(path), "\n"):gmatch("vim%.g%.review_([a-z_]+)") do
+      all[name] = { vim.g["review_" .. name] }
+      assert(readme:find("`" .. name .. "`", 1, true), name)
+    end
+  end
+  local names = vim.tbl_keys(all)
+  assert(#names > 15, #names)
+  for _, name in ipairs(names) do
+    require("review").setup({ [name] = "x" })
+    vim.g["review_" .. name] = all[name][1]
+  end
+  eq(messages, {})
+end)
+
 test("keys: the defaults, own ones, turned off, and one that was a default of something else", function()
   local function reopen(own)
     vim.g.review_keys = own

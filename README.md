@@ -84,6 +84,7 @@ return {
   "chikko80/review.nvim",
   cmd = "Review",
   event = "SessionLoadPost", -- to come back after :restart
+  opts = {}, -- see Settings
   keys = { { "<leader>gr", "<cmd>Review<cr>", desc = "Review merge request" } },
 }
 ```
@@ -135,14 +136,14 @@ To start with it where there is no session of nvim yet, call `vim.cmd("Review")`
 
 Which projects:
 
-- the folders in `vim.g.review_projects`
-- in the [Rex](https://www.superlogical.com/rex) terminal also those that are open in one of its tabs, whatever runs there. `vim.g.review_rex_tabs = "nvim"`: only where nvim runs. `false`: not at all
+- the folders in `projects`
+- in the [Rex](https://www.superlogical.com/rex) terminal also those that are open in one of its tabs, whatever runs there. `rex_tabs = "nvim"`: only where nvim runs. `false`: not at all
 
 ```lua
-vim.g.review_projects = { "~/code/shop", "~/code/blog" }
+projects = { "~/code/shop", "~/code/blog" }, -- in the settings
 ```
 
-`Enter` opens a merge request in this nvim. In Rex it goes to the tab where nvim runs in that project, and opens it there. If there is none, it opens a new tab, in the Rex session `vim.g.review_rex_session`.
+`Enter` opens a merge request in this nvim. In Rex it goes to the tab where nvim runs in that project, and opens it there. If there is none, it opens a new tab, in the Rex session `rex_session`.
 
 `:Review! all` is for a popup: `q` and `Esc` close nvim, and so does opening a merge request in another tab. As a popup in Rex, in its `init.lua`:
 
@@ -174,7 +175,7 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 
 - It compares with the commit where your branch left the default branch: `origin/HEAD`, or else `origin/main`, `origin/master`, `main` or `master`. The file list says which. On the default branch itself you see what is not pushed.
 - Files count as they are on disk: save them first. Coming back to the terminal tab with the review (if it tells nvim about that), or `:Review local` again, looks for changes. Your line stays where it is, and nothing happens while you write a comment.
-- After `S` gave your comments to an agent, only what changed since is shown (`new since you told an agent`), committed or not, also in a later nvim. Your comments on lines that were changed are on the left, where those lines are. `gc`, then `a` shows everything again. It counts from what was on screen when you told the agent the last time. If that is gone, for example after a rebase, you see everything. `vim.g.review_only_new = false` turns this off.
+- After `S` gave your comments to an agent, only what changed since is shown (`new since you told an agent`), committed or not, also in a later nvim. Your comments on lines that were changed are on the left, where those lines are. `gc`, then `a` shows everything again. It counts from what was on screen when you told the agent the last time. If that is gone, for example after a rebase, you see everything. `only_new = false` turns this off.
 - In the box with the commits, the first line is what is not committed.
 - `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes.
 - `c` writes comments that stay on this computer, one list per folder and branch. `S` gives them to an agent or deletes them all, `x` resolves one, see [Agents](#agents). Sending, approving and the description need a merge request, and say so.
@@ -276,42 +277,52 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 
 ### Change the keys
 
-With the names from above: one key, several, or `false` for none. What you leave out keeps its default. Set it before opening a review.
+With the names from above, in the [setting](#settings) `keys`: one key, several, or `false` for none. What you leave out keeps its default.
 
 ```lua
-vim.g.review_keys = {
+keys = {
   next_file = "}",
   prev_file = "{",
   next_change = { ")", "]c" },
   toggle_one_column = "<leader>us",
   ask = false,
-}
+},
 ```
 
 If your key is the default of something else, yours wins, and the other one needs a new key. The help and the hints show your keys. Fixed are only `Esc` in floating windows, `Enter` in the one of `gd`, and `Enter` and `Shift-Enter` where you write a comment.
 
 ## Settings
 
-Set them before opening a review, in LazyVim for example in `lua/config/options.lua`.
+With lazy.nvim in `opts`, else with `require("review").setup({ … })`:
+
+```lua
+opts = {
+  comment_style = "box",
+  keys = { next_file = "}", prev_file = "{" },
+},
+```
+
+You do not have to call `setup`. Each setting is also a variable, for example `vim.g.review_comment_style`: that way you can change it later, and most show with the next review you open.
 
 | Setting | Default | |
 |---|---|---|
-| `vim.g.review_keys` | not set | Your own keys, see [Change the keys](#change-the-keys). |
-| `vim.g.review_adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
-| `vim.g.review_only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). In local changes: what changed since you told an agent. `false`: always all. |
-| `vim.g.review_notify` | `true` | Everything that changes something on GitLab or GitHub (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red. `false`: only errors, and sending a review, approving and merging. |
-| `vim.g.review_grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `\g` switches it, and from then on its last choice counts. |
-| `vim.g.review_one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
-| `vim.g.review_hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
-| `vim.g.review_one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
-| `vim.g.review_description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
-| `vim.g.review_ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
-| `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
-| `vim.g.review_claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
-| `vim.g.review_projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
-| `vim.g.review_rex_tabs` | `"all"` | Which Rex tabs make a project one of `:Review all`: `"all"`, or `"nvim"`: only those where nvim runs. `false`: `:Review all` does not use Rex, also not to open one. |
-| `vim.g.review_rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
-| `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
+| `keys` | not set | Your own keys, see [Change the keys](#change-the-keys). |
+| `adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
+| `only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). In local changes: what changed since you told an agent. `false`: always all. |
+| `notify` | `true` | Everything that changes something on GitLab or GitHub (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red. `false`: only errors, and sending a review, approving and merging. |
+| `grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `\g` switches it, and from then on its last choice counts. |
+| `one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
+| `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
+| `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |
+| `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
+| `description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
+| `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
+| `comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
+| `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
+| `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
+| `rex_tabs` | `"all"` | Which Rex tabs make a project one of `:Review all`: `"all"`, or `"nvim"`: only those where nvim runs. `false`: `:Review all` does not use Rex, also not to open one. |
+| `rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
+| `own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
 Colors can be set too, see [Colors](#colors).
 
@@ -339,7 +350,7 @@ The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` 
 
 `/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
 
-There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
+There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 

@@ -21,6 +21,24 @@ local function set(name, value)
   store.write("settings", nil, vim.tbl_extend("force", store.read("settings"), { [name] = value }))
 end
 
+local SETTINGS = {
+  "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "hide_drafts", "hide_commits",
+}
+
+---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
+---@param opts table<string, any>? see "Settings" in the README
+function M.setup(opts)
+  local toggled = store.read("settings")
+  for name, value in pairs(opts or {}) do
+    if not vim.tbl_contains(SETTINGS, name) then
+      vim.notify(("review.nvim: there is no setting `%s`"):format(name), vim.log.levels.WARN)
+    elseif toggled[name] == nil then
+      vim.g["review_" .. name] = value
+    end
+  end
+end
+
 local reviews = {} ---@type table<string, table> by merge request
 
 local USAGE = "Use :Review, :Review 90, :Review <link to a merge or pull request>, :Review all, :Review local or, inside a review, :Review files"
@@ -1184,7 +1202,7 @@ end
 local function create(title, fields)
   local unknown = keymap.unknown()
   if #unknown > 0 then
-    warn("vim.g.review_keys: there is no " .. table.concat(unknown, ", "))
+    warn("review.nvim, keys: there is no " .. table.concat(unknown, ", "))
   end
   local in_box = vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys))
   local view = view_module.open(title, keymap.resolve(keys), keymap.resolve(in_box))
