@@ -16,7 +16,7 @@ local function query_of(lang)
   if queries[lang] == nil then
     local found, has_comments = {}, false
     for name, named in pairs(vim.treesitter.language.inspect(lang).symbols) do
-      local comment = name:find("comment")
+      local comment = name:lower():find("comment") -- XML says Comment
       if named and not name:find("^_") and (comment or name:find("string") or name:find("heredoc") or name:find("scalar")) then
         has_comments = has_comments or comment ~= nil
         local capture = ("(%s) @%s"):format(name, comment and "comment" or "string")
