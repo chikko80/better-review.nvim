@@ -581,6 +581,24 @@ esac
   end
   assert(line():find("Five", 1, true), line())
 
+  -- A row above the window that comes later does not push the first lines out
+  vim.cmd("bwipeout")
+  local scrolloff = vim.o.scrolloff
+  vim.o.scrolloff = 4
+  vim.cmd("Review all")
+  wait("the first one", function() return line():find("Five", 1, true) end)
+  vim.fn.winrestview({ topline = 3 }) -- as nvim does it on a real screen with 'splitkeep'
+  assert(line():find("Five", 1, true), "it does not move the cursor")
+  eq(vim.fn.line("w0"), 3)
+  vim.api.nvim_exec_autocmds("WinResized", {})
+  eq(vim.fn.line("w0"), 1)
+  assert(line():find("Five", 1, true), line())
+  vim.api.nvim_win_set_cursor(0, { 4, 0 }) -- on the name of the project: pushed there by a tiny window
+  vim.api.nvim_exec_autocmds("VimResized", {})
+  assert(line():find("Five", 1, true), line())
+  vim.o.scrolloff = scrolloff
+  wait("all", function() return text():find("font  1", 1, true) end)
+
   -- The same number in two projects: the cursor stays on its own
   vim.fn.search("Five")
   keys("<C-d>")
@@ -598,7 +616,7 @@ esac
   vim.fn.search("One")
   keys("<CR>")
   wait("new tab", function() return vim.fn.filereadable(temp .. "/rex.log") == 1 and #vim.fn.readfile(temp .. "/rex.log") == 2 end)
-  local lines = told()
+  lines = told()
   assert(lines[1]:find("^do /.*/rex/new_tab.lua cwd=" .. vim.pesc(projects.font) .. " input=nvim '%+Review 1'$"), lines[1])
   eq(lines[2], "-C c1 do session.select session_id=session:1 window_id=window:new")
   vim.g.review_rex_session = "nobody"

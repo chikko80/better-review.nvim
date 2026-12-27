@@ -196,7 +196,8 @@ end
 
 ---@param back_to string? link of the one the cursor was on when the user left
 ---@param to_top boolean? cursor on the first one
-local function render(back_to, to_top)
+---@param scroll_up boolean? as far as the cursor allows it
+local function render(back_to, to_top, scroll_up)
   local buf = buffer()
   if not buf then
     return
@@ -323,7 +324,7 @@ local function render(back_to, to_top)
   local cursors = {}
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     local lnum = api.nvim_win_get_cursor(win)[1]
-    cursors[win] = { lnum = lnum, link = back_to or link_of(shown.rows[lnum]) }
+    cursors[win] = { lnum = lnum, link = back_to or link_of(shown.rows[lnum]), top = vim.fn.line("w0", win) }
   end
   local first = to_top or not next(shown.rows)
   shown.rows = rows
@@ -338,11 +339,15 @@ local function render(back_to, to_top)
     local at
     for lnum = 1, #lines do
       local link = link_of(rows[lnum])
-      if link and (first and not at or not first and link == cursor.link) then
+      local below = scroll_up and not cursor.link and lnum > cursor.lnum -- a tiny window has pushed it away
+      if link and ((first or below) and not at or not first and link == cursor.link) then
         at = lnum
       end
     end
-    api.nvim_win_set_cursor(win, { at or math.min(cursor.lnum, #lines), 0 })
+    at = at or math.min(cursor.lnum, #lines)
+    api.nvim_win_set_cursor(win, { at, 0 })
+    local up = (first or scroll_up) and at <= api.nvim_win_get_height(win)
+    api.nvim_win_call(win, function() vim.fn.winrestview({ topline = up and 1 or cursor.top }) end)
   end
 end
 
@@ -603,7 +608,8 @@ local function create()
   api.nvim_create_autocmd("BufLeave", { group = group, buffer = buf, callback = function()
     left = link_of(shown.rows[vim.fn.line(".")])
   end })
-  api.nvim_create_autocmd("VimResized", { group = group, callback = function() render() end })
+  -- A popup starts tiny and grows, and with 'splitkeep' a winbar or tabline that comes later pushes the first lines out
+  api.nvim_create_autocmd({ "VimResized", "WinResized" }, { group = group, callback = function() render(nil, nil, true) end })
   api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, { group = group, callback = function()
     if api.nvim_get_current_buf() == buf then
       enter()
@@ -626,7 +632,9 @@ function M.show(repo, on, popup)
       name_sessions(shown, links_of(shown.projects), render)
     end
   end
-  local buf = buffer() or create()
+  local buf = buffer()
+  local is_new = not buf
+  buf = buf or create()
   local win = vim.fn.win_findbuf(buf)[1]
   if not win then
     win = require("review.view").find_window()
@@ -634,6 +642,14 @@ function M.show(repo, on, popup)
   end
   api.nvim_set_current_win(win)
   api.nvim_win_set_buf(win, buf)
+  if is_new then -- while nvim starts the window may still move (see create), and that must not move the cursor
+    vim.wo[win][0].scrolloff = 0
+    vim.defer_fn(function()
+      if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+        vim.wo[win][0].scrolloff = -1 -- the global one
+      end
+    end, 1000)
+  end
   enter() -- also without BufEnter: while a session is loaded there are no events, and if the user is here already
 end
 
