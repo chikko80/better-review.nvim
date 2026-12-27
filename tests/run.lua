@@ -624,10 +624,21 @@ esac
 
   -- Next time the last list is there at once
   vim.cmd("bwipeout")
+  local store = require("review.store")
+  local saved = store.read("projects")
+  for _, project in ipairs(saved.list) do
+    project.at = project.mrs and os.time({ year = 2020, month = 5, day = 4, hour = 13, min = 7 })
+  end
+  store.write("projects", nil, saved)
   vim.cmd("Review")
   vim.cmd("Review all")
   assert(text():find("Seven", 1, true), text())
-  wait("loaded", function() return not vim.fn.getline(1):find("loading", 1, true) end)
+  assert(vim.fn.getline(1):find("↻ old list from 04 May 13:07, loading the new one…", 1, true), vim.fn.getline(1))
+  wait("one is missing", function() return vim.fn.getline(1):find("✗ not up to date, list from 04 May 13:07", 1, true) end)
+  list.p3 = mrs()
+  write(temp .. "/list.json", vim.json.encode({ data = list }))
+  vim.cmd("Review all")
+  wait("up to date", function() return vim.fn.getline(1):find("✓ up to date, %d+:%d+") end)
 
   -- Without Rex it opens here
   vim.env.REX_BLOCK = nil

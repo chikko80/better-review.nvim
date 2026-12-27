@@ -14,6 +14,8 @@ local ns = api.nvim_create_namespace("review.overview")
 ---@class review.Project
 ---@field repo table
 ---@field mrs table[]? nil: not loaded yet
+---@field at integer? when they were loaded
+---@field fresh boolean? by this nvim, so not only the list of the last time
 ---@field err string?
 ---@field loads integer?
 
@@ -166,6 +168,26 @@ local function matches(text, filter)
   end)
 end
 
+---Whether the list is old, and a new one is on its way
+---@return { [1]: string, [2]: string } text and highlight group
+local function freshness()
+  local oldest, failed, waiting = nil, false, shown.running > 0
+  for _, project in ipairs(shown.projects) do
+    failed = failed or project.err ~= nil
+    waiting = waiting or not project.fresh and not project.err -- it is asked for in a moment
+    if project.mrs then
+      oldest = math.min(oldest or math.huge, project.at or 0)
+    end
+  end
+  local time = oldest and os.date(os.date("%x", oldest) == os.date("%x") and "%H:%M" or "%d %b %H:%M", oldest)
+  if waiting then
+    return { time and ("↻ old list from %s, loading the new one…"):format(time) or "↻ loading…", "ReviewYellow" }
+  elseif failed or shown.err then
+    return { time and ("✗ not up to date, list from %s"):format(time) or "✗ not loaded", "ReviewRed" }
+  end
+  return { time and ("✓ up to date, %s"):format(time) or "", "ReviewGreen" }
+end
+
 ---@param row table? see shown.rows
 ---@return string?
 local function link_of(row)
@@ -198,9 +220,8 @@ local function render(back_to, to_top)
     add({ { " " .. (old and "Not up to date: " or "") .. err:gsub("%s*\n%s*", " "), "ReviewRed" } })
   end
 
-  add({ { (" Open %ss · %s"):format(what, shown.all and "all projects" or vim.fs.basename(projects[1].repo.path)), "ReviewPath" }, { hidden and "  no drafts" or "", "ReviewMuted" },
-    { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" },
-    { shown.all and shown.running > 0 and "  loading…" or "", "ReviewMuted" } })
+  add({ { (" Open %ss · %s"):format(what, shown.all and "all projects" or vim.fs.basename(projects[1].repo.path)), "ReviewPath" }, { "  " }, freshness(), { hidden and "  no drafts" or "", "ReviewMuted" },
+    { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" } })
   add({ { (" %s open · %s filter · %s go to the Claude session · %s %s drafts · %s draft/ready · %s merge"):format(keymap.show("list_open"), keymap.show("list_filter"), keymap.show("session"),
     keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge")), "ReviewMuted" } })
   if shown.err then
@@ -350,7 +371,7 @@ end
 ---So that the next one has something to show at once
 local function save()
   store.write("projects", nil, { list = vim.tbl_map(function(project)
-    return { repo = project.repo, mrs = project.mrs }
+    return { repo = project.repo, mrs = project.mrs, at = project.at }
   end, shown.projects) })
 end
 
@@ -380,7 +401,6 @@ function M.load(projects, done, tries)
     end
     this.running = this.running + 1
     forge_of(group[1].repo).open_mrs(vim.tbl_map(function(project) return project.repo end, group), function(answers)
-      this.running = this.running - 1
       if done then
         done(answers[1].err, answers[1].mrs)
       end
@@ -401,9 +421,13 @@ function M.load(projects, done, tries)
         again(2000, checking, (tries or 5) - 1)
       end
       local function show()
+        this.running = this.running - 1
         for i, project in ipairs(group) do
           if project.loads == numbers[i] then -- else a later one is on its way
             project.err, project.mrs = answers[i].err, answers[i].mrs or project.mrs
+            if answers[i].mrs then
+              project.at, project.fresh = os.time(), true
+            end
           end
         end
         if this == shown then
@@ -431,7 +455,8 @@ local function refresh()
   if this.running > 0 then
     return
   elseif not this.all then
-    return M.load(this.projects)
+    M.load(this.projects)
+    return render()
   end
   this.running = 1
   render()

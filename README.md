@@ -122,7 +122,7 @@ A link also works from another project, if the linked one is checked out next to
 
 ## Overview
 
-`:Review` shows the open merge requests of the project (the 100 last changed) in a buffer: what is ready to merge, and what you have reviewed. `Enter` opens one, and closing it with `q` comes back. It looks for news each time you come to it. A session of nvim (`:mksession`, `:restart`, persistence.nvim) brings it back if `'sessionoptions'` contains `globals`.
+`:Review` shows the open merge requests of the project (the 100 last changed) in a buffer: what is ready to merge, and what you have reviewed. `Enter` opens one, and closing it with `q` comes back. It looks for news each time you come to it. The first line says what you look at: `↻ old list from 14:02, loading the new one…`, then `✓ up to date, 14:05`, or `✗ not up to date`. A session of nvim (`:mksession`, `:restart`, persistence.nvim) brings it back if `'sessionoptions'` contains `globals`.
 
 They are grouped by the [Claude Code](https://claude.com/claude-code) session that made them, with what it is doing: `working`, `idle`, or `closed` if it is not running. If several worked on one, the last one counts. The review says it too, above the file list, and `S` offers that session first. `gs` goes to its tab in Rex.
 
