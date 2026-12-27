@@ -11,6 +11,7 @@ local STATUS = {
   ci_must_pass = "pipeline must pass",
   ci_still_running = "pipeline running",
   merge_request_blocked = "blocked by another one",
+  blocked_status = "blocked by another one", -- the same, in the list
 }
 local OWN_LINE = { mergeable = true, draft_status = true, conflict = true, discussions_not_resolved = true, not_open = true }
 local CHECKING = { unchecked = true, checking = true, preparing = true, approvals_syncing = true }

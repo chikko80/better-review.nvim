@@ -85,7 +85,21 @@ function Review:show_info()
       table.insert(self.view.info, #self.view.info, { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
     end
   end
+  if self.place then
+    local at, below = self.place, self.place.below
+    table.insert(self.view.info, 2, { ("stack: %d of %d%s"):format(at.at, #at.stack.mrs, below and (", on top of %s%d"):format(self.forge.sign, below.iid) or ""), "ReviewMuted" })
+  end
   self.view:render_files()
+end
+
+---Asks for the other open ones, to know which it builds on
+function Review:find_stack()
+  self.forge.open_mrs({ self.repo }, function(answers)
+    if not self.view.closed and answers[1].mrs then -- else it says that it does not know
+      self.place = require("better-review.stacks").of(answers[1].mrs)[self.iid] or false
+      self:show_info()
+    end
+  end)
 end
 
 ---Takes effect with the next render()
@@ -938,6 +952,7 @@ function Review:take(mr, by_itself)
   end
   if is_new or not by_itself then
     self:prepare_folder()
+    self:find_stack()
   end
   self:fetch_threads()
   local link = self.forge.link(self.repo, self.iid)
@@ -1077,6 +1092,7 @@ function Review:go_to(spot)
 end
 
 local keys, box_keys -- modes, action (its key is in keys.lua), what it does, description
+local open
 
 local function help()
   local lines = vim.list_extend(keymap.help(keys), { "", "  In the box with the commits:" })
@@ -1109,6 +1125,32 @@ local function step_commit(by)
     if review:has_commits() then
       review:pick(commits.step(review.picked, by, #review.commits))
     end
+  end
+end
+
+local function id_of(repo, iid)
+  return ("%s/%s!%d"):format(repo.host, repo.path, iid)
+end
+
+---Opens the next one of the stack in place of this one. `q` still goes back to where the first was opened from.
+local function step_in_stack(by)
+  return function(view)
+    local review = view.review
+    local place, what = review.place, review.forge.what
+    if review.against or place == false then
+      return warn(review.against and "Local changes are not in a stack" or ("This %s is not in a stack"):format(what))
+    elseif not place then
+      return warn("The stack is not known yet, try again in a moment")
+    end
+    local mr = place.stack.mrs[place.at + by]
+    if not mr then
+      return warn(("This is the %s %s of the stack"):format(by > 0 and "last" or "first", what))
+    end
+    local from = vim.b[view.buf.new].review_from
+    open(review.repo, mr.iid)
+    local buf = reviews[id_of(review.repo, mr.iid)].view.buf.new
+    vim.b[buf].review_from = vim.b[buf].review_from or from
+    view:close()
   end
 end
 
@@ -1225,6 +1267,8 @@ keys = {
     view:toggle_hide_reviewed()
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
+  { "n", "next_in_stack", step_in_stack(1), "next merge request of the stack, it builds on this one" },
+  { "n", "prev_in_stack", step_in_stack(-1), "the merge request before in the stack" },
   { "n", "definition", function(view)
     view.review:definition()
   end, "go to definition" },
@@ -1277,10 +1321,6 @@ function M.reopen()
   end
 end
 
-local function id_of(repo, iid)
-  return ("%s/%s!%d"):format(repo.host, repo.path, iid)
-end
-
 ---Goes to an open review and looks for what is new
 ---@return boolean whether there is one
 local function focus(id)
@@ -1322,7 +1362,7 @@ local function create(title, fields)
   return review
 end
 
-local function open(repo, iid)
+function open(repo, iid)
   local id = id_of(repo, iid)
   if focus(id) then
     return

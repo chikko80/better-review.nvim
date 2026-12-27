@@ -45,6 +45,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 
 ## Features
 
+- [Stacks](#stacks) stay together in the overview, and `]s` goes from one merge request of a stack to the next
 - An [overview](#overview) of the open merge requests, below the Claude Code session that made them; or open one by number or link
 - The same for [all your projects](#all-projects) at once, also as a popup in the Rex terminal. The last list is there at once, and the first line says when the new one has come
 - Review your local changes, before there is a merge request (`:Review local`)
@@ -146,6 +147,19 @@ That comes from the logs Claude Code writes on this computer, in `~/.claude` and
 
 To start with it where there is no session of nvim yet, call `vim.cmd("Review")` in your config.
 
+### Stacks
+
+Merge requests that build on each other (one goes into the branch of another) are kept together, the first one to review on top:
+
+```
+ Fast checkout  stack of 3 · 1 reviewed
+ 1 !20  ✓ reviewed   ✓ ready  [Fast checkout] Types  (Ann)
+ 2 !23  ○ to review  ✓ ready  [Fast checkout] Cart  (Ann)  ← start here
+ 3 !25  ○ to review  ✓ ready  [Fast checkout] Payment  (Ann)
+```
+
+The name is what all titles have in `[ ]`, or else the branch of the first one. If several build on the same one, they are indented below it. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
+
 ### All projects
 
 ![All projects: the list of the last time, then the new one, only what a session made, and a merge request of another project is opened](https://github.com/user-attachments/assets/b8683979-7301-4496-b0a5-0d3bc504f26f)
@@ -243,6 +257,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `]c` `[c` | `next_change` `prev_change` | next, previous change |
 | `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
+| `]s` `[s` | `next_in_stack` `prev_in_stack` | next, previous merge request of the [stack](#stacks), in place of this one |
 | `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab and GitHub do not know them |

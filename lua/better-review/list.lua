@@ -5,6 +5,7 @@ local agents = require("better-review.agents")
 local keymap = require("better-review.keys")
 local git = require("better-review.git")
 local status = require("better-review.status")
+local stacks = require("better-review.stacks")
 local store = require("better-review.store")
 local M = {}
 local api = vim.api
@@ -41,16 +42,56 @@ local function cut(text, wide)
   return vim.fn.strcharpart(text, 0, wide - 1) .. "…"
 end
 
+---Adds to a stack how many are `reviewed`, the `next` one to review, and whether not all are from the same session (`mixed`)
+local function look_at(stack, repo)
+  if stack.reviewed then
+    return -- done
+  end
+  stack.reviewed = 0
+  local first
+  for i, mr in ipairs(stack.mrs) do
+    if mr.head and shown.on.last(repo, mr) == mr.head then
+      stack.reviewed = stack.reviewed + 1
+    else
+      stack.next = stack.next or mr
+    end
+    local session = shown.sessions[forge_of(repo).link(repo, mr.iid)]
+    first = i == 1 and session or first
+    stack.mixed = stack.mixed or (session and session.name) ~= (first and first.name)
+  end
+end
+
+---Puts each stack together, where the newest change in it is
+local function in_stacks(entries)
+  local out, seen = {}, {}
+  for _, entry in ipairs(entries) do
+    local stack = entry.place and entry.place.stack
+    if not stack then
+      table.insert(out, entry)
+    elseif not seen[stack] then
+      seen[stack] = true
+      local own = vim.tbl_filter(function(other) return other.place and other.place.stack == stack end, entries)
+      table.sort(own, function(a, b) return a.place.at < b.place.at end)
+      vim.list_extend(out, own)
+    end
+  end
+  return out
+end
+
 ---The merge requests to show, with their `columns`. Each has parts: text and highlight group
----@return { mr: table, project: review.Project, session: table?, columns: table[] }[]
+---@return { mr: table, project: review.Project, session: table?, place: review.Place?, columns: table[] }[]
 ---@return integer[] wide
 local function entries_of(projects, hide_drafts)
   local wide, entries = { 0, 0, 0 }, {}
   for _, project in ipairs(projects) do
     local forge = forge_of(project.repo)
+    local places = stacks.of(project.mrs or {})
+    for _, place in pairs(places) do
+      look_at(place.stack, project.repo)
+    end
     for _, mr in ipairs(project.mrs or {}) do
       if not (hide_drafts and mr.merge.draft) then
-        table.insert(entries, { mr = mr, project = project, session = shown.sessions[forge.link(project.repo, mr.iid)] })
+        table.insert(entries, { mr = mr, project = project, session = shown.sessions[forge.link(project.repo, mr.iid)], place = places[mr.iid] })
       end
     end
   end
@@ -65,7 +106,18 @@ local function entries_of(projects, hide_drafts)
       wide[i] = math.max(wide[i], width_of(parts))
     end
   end
-  return entries, wide
+  return in_stacks(entries), wide
+end
+
+local function title_of(entry)
+  local depth = entry.place and entry.place.depth or 0
+  return (depth > 0 and ("  "):rep(depth - 1) .. "└ " or "") .. entry.mr.title:gsub("^Draft: ", "") -- the column says draft
+end
+
+---What is behind the title
+local function tail_of(entry)
+  local is_next = entry.place and entry.place.stack.next == entry.mr
+  return { { ("  (%s)"):format(entry.mr.author), "ReviewMuted" }, is_next and { "  ← start here", "ReviewYellow" } or nil }
 end
 
 ---Switches one between draft and ready
@@ -108,15 +160,18 @@ local function approve(row)
   end)
 end
 
----@return { session: table?, entries: table[] }[] in the order of the newest change, those without a session last
+---@return { session: table?, mixed: boolean?, entries: table[] }[] in the order of the newest change, those without a session last.
+---A stack that several sessions made is `mixed`, and has a group of its own
 local function by_session(entries)
   local out, by_name, rest = {}, {}, { entries = {} }
   for _, entry in ipairs(entries) do
     local session = entry.session
-    local group = session and by_name[session.name] or not session and rest
+    local stack = entry.place and entry.place.stack.mixed and entry.place.stack or nil
+    local key = stack or session and session.name
+    local group = not key and rest or by_name[key]
     if not group then
-      group = { session = session, entries = {} }
-      by_name[session.name] = group
+      group = { session = not stack and session or nil, mixed = stack ~= nil, entries = {} }
+      by_name[key] = group
       table.insert(out, group)
     end
     table.insert(group.entries, entry)
@@ -209,42 +264,63 @@ local function render(back_to, to_top, scroll_up)
     entries = vim.tbl_filter(function(entry)
       local session = entry.session
       local words = { entry.mr.title, entry.mr.author, session and session.name .. " " .. agents.status(session)[1] or "no Claude session",
-        shown.all and vim.fs.basename(entry.project.repo.path) or "" }
+        shown.all and vim.fs.basename(entry.project.repo.path) or "", entry.place and entry.place.stack.name or "" }
       return matches(table.concat(vim.list_extend(words, vim.tbl_map(text_of, entry.columns)), " "), shown.filter)
     end, entries)
   end
 
   ---@param title_wide integer? puts the session behind the title, which gets so much room
   local function add_entry(entry, title_wide)
-    local parts = { { "   " } }
+    local parts = { { entry.place and ("%2d "):format(entry.place.at) or "   ", "ReviewMuted" } }
     for i, column in ipairs(entry.columns) do
       for _, part in ipairs(column) do
         vim.list_extend(parts, { part, { "  " } })
       end
       table.insert(parts, { (" "):rep(wide[i] - width_of(column)) })
     end
-    local title, author = entry.mr.title:gsub("^Draft: ", ""), ("  (%s)"):format(entry.mr.author) -- the column says draft
+    local title, tail = title_of(entry), tail_of(entry)
     if title_wide then
-      title = cut(title, math.max(10, title_wide - vim.fn.strdisplaywidth(author)))
+      title = cut(title, math.max(10, title_wide - vim.fn.strdisplaywidth(text_of(tail))))
     end
-    vim.list_extend(parts, { { title }, { author, "ReviewMuted" } })
+    table.insert(parts, { title })
+    vim.list_extend(parts, tail)
     if title_wide and entry.session then
       local state = agents.status(entry.session)
-      vim.list_extend(parts, { { (" "):rep(title_wide - vim.fn.strdisplaywidth(title .. author) + 2) }, { entry.session.name, "ReviewHeader" }, { " · " .. state[1], state[2] } })
+      vim.list_extend(parts, { { (" "):rep(title_wide - vim.fn.strdisplaywidth(title .. text_of(tail)) + 2) }, { entry.session.name, "ReviewHeader" }, { " · " .. state[1], state[2] } })
     end
     add(parts, { mr = entry.mr, project = entry.project, session = entry.session })
   end
 
-  if shown.all then
-    -- The titles get the room that is left, so that the sessions are in one column and on the screen
-    local titles, sessions = 0, 0
-    for _, entry in ipairs(entries) do
-      titles = math.max(titles, vim.fn.strdisplaywidth(entry.mr.title:gsub("^Draft: ", "") .. entry.mr.author) + 4)
-      sessions = math.max(sessions, entry.session and vim.fn.strdisplaywidth(entry.session.name .. agents.status(entry.session)[1]) + 5 or 0)
+  -- With the sessions behind them, the titles get the room that is left, so that the sessions are in one column and on the screen
+  local titles, sessions = 0, 0
+  for _, entry in ipairs(entries) do
+    titles = math.max(titles, vim.fn.strdisplaywidth(title_of(entry) .. text_of(tail_of(entry))))
+    sessions = math.max(sessions, entry.session and vim.fn.strdisplaywidth(entry.session.name .. agents.status(entry.session)[1]) + 5 or 0)
+  end
+  local win = vim.fn.win_findbuf(buf)[1]
+  local room = (win and api.nvim_win_get_width(win) or vim.o.columns) - 3 - wide[1] - wide[2] - wide[3] - 6 - sessions - 1
+  titles = math.min(titles, math.max(30, room))
+
+  ---Below a heading, each stack with a line above it
+  ---@param title_wide integer? see add_entry
+  local function add_entries(list, title_wide)
+    local before
+    for i, entry in ipairs(list) do
+      local stack = entry.place and entry.place.stack
+      if stack ~= before then
+        if i > 1 then
+          add({ { "" } })
+        end
+        if stack then
+          add({ { " " .. stack.name, "ReviewHeader" }, { ("  stack of %d · %d reviewed"):format(#stack.mrs, stack.reviewed), "ReviewMuted" } })
+        end
+        before = stack
+      end
+      add_entry(entry, title_wide)
     end
-    local win = vim.fn.win_findbuf(buf)[1]
-    local room = (win and api.nvim_win_get_width(win) or vim.o.columns) - 3 - wide[1] - wide[2] - wide[3] - 6 - sessions - 1
-    titles = math.min(titles, math.max(30, room))
+  end
+
+  if shown.all then
     local none = {}
     for _, project in ipairs(projects) do
       local own = vim.tbl_filter(function(entry) return entry.project == project end, entries)
@@ -255,9 +331,7 @@ local function render(back_to, to_top, scroll_up)
         if project.err then
           add_error(project.err, project.mrs)
         end
-        for _, entry in ipairs(own) do
-          add_entry(entry, titles)
-        end
+        add_entries(own, titles)
       elseif project.mrs and not shown.filter then
         table.insert(none, name)
       end
@@ -282,12 +356,10 @@ local function render(back_to, to_top, scroll_up)
       add({ { "" } })
       if group.session then
         add({ { " " .. group.session.name, "ReviewHeader" }, { "  " }, agents.status(group.session) }, { session = group.session })
-      elseif next(shown.sessions) then
+      elseif not group.mixed and next(shown.sessions) then
         add({ { " no Claude session", "ReviewMuted" } })
       end
-      for _, entry in ipairs(group.entries) do
-        add_entry(entry)
-      end
+      add_entries(group.entries, group.mixed and titles or nil)
     end
   end
   if any and #entries == 0 then

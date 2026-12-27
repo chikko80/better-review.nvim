@@ -434,6 +434,83 @@ test("picks from the open merge requests", function()
   vim.cmd("bwipeout")
 end)
 
+test("stacks: what builds on what", function()
+  local stacks = require("better-review.stacks")
+  local function mr(iid, source, target, title)
+    return { iid = iid, source = source, target = target, title = title or "T" }
+  end
+  local function told(mrs)
+    local out = {}
+    for iid, place in pairs(stacks.of(mrs)) do
+      out[iid] = ("%s %d/%d %s %d"):format(place.stack.name, place.at, #place.stack.mrs, place.below and place.below.iid or "-", place.depth)
+    end
+    return out
+  end
+  -- In a row, in any order; the tag that all have is the name
+  eq(told({ mr(9, "c", "b", "[X-3] [Fast] C"), mr(2, "a", "main", "[X-1] [Fast] A"), mr(5, "b", "a", "[X-2] [Fast] B"), mr(1, "z", "main") }),
+    { [2] = "Fast 1/3 - 0", [5] = "Fast 2/3 2 0", [9] = "Fast 3/3 5 0" })
+  -- Several on the same one: each with all that is on top of it
+  eq(told({ mr(1, "me/a", "main"), mr(2, "b", "me/a"), mr(3, "c", "me/a"), mr(4, "d", "b") }), { "a 1/4 - 0", "a 2/4 1 1", "a 4/4 1 1", "a 3/4 2 1" })
+  -- GitHub: not from a fork, a protected branch, or the default one
+  local function source(extra)
+    local answer = vim.json.encode({ data = { repository = { viewerDefaultMergeMethod = "MERGE", defaultBranchRef = { name = "main" }, pullRequests = { nodes = {
+      vim.tbl_extend("force", { number = 1, title = "T", state = "OPEN", headRefName = "a", baseRefName = "b", reviewThreads = { nodes = {} } }, extra) } } } } })
+    write(temp .. "/bin/gh", "#!/bin/sh\ncat <<'E'\n" .. answer .. "\nE\n", true)
+    local got
+    require("better-review.github").open_mrs({ { host = "github.com", path = "acme/shop", root = repo } }, function(answers) got = answers[1] end)
+    wait("answer", function() return got end)
+    return got.mrs[1].source
+  end
+  eq({ source({}), source({ isCrossRepository = true }) or "-", source({ headRefName = "main" }) or "-", source({ headRef = { branchProtectionRule = { id = "x" } } }) or "-" }, { "a", "-", "-", "-" })
+  os.remove(temp .. "/bin/gh")
+  -- One branch into two others, a fork or a protected branch (no source), and a circle
+  eq(told({ mr(1, "a", "main"), mr(2, "a", "old"), mr(3, "b", "a") }), { "a 1/2 - 0", [3] = "a 2/2 1 0" })
+  eq(told({ mr(1, nil, "main"), mr(2, "a", "dev") }), {})
+  eq(told({ mr(1, "a", "b"), mr(2, "b", "a") }), {})
+end)
+
+test("a stack in the list, and from one to the next in a review", function()
+  fake_wt("exit 1\n")
+  local function answer(list)
+    write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = vim.tbl_map(function(mr)
+      return { iid = mr[1], sourceBranch = mr[2], targetBranch = mr[3], title = mr[4], sourceProjectId = 1, targetProjectId = mr[5] or 1, sourceBranchProtected = mr[6],
+        author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
+    end, list) } } } }))
+  end
+  local function shows(want)
+    wait(want, function() return table.concat(vim.api.nvim_buf_get_lines(0, 2, -1, false), "\n") == want end)
+  end
+  local id = "gitlab.example.com/acme/web/shop!"
+  require("better-review.store").write(id .. "30", "reviewed", { head = "abc" })
+  answer({ { "33", "c", "b", "[Go] C" }, { "34", "x", "main", "Alone" }, { "30", "a", "main", "[Go] A" }, { "31", "b", "a", "[Go] B" }, { "35", "main", "live", "Release", nil, true }, { "36", "x", "main", "Fork", 2 } })
+  vim.cmd("Review")
+  shows("\n Go  stack of 3 · 1 reviewed\n 1 !30  ✓ reviewed   ✓ ready  [Go] A  (Bo)\n 2 !31  ○ to review  ✓ ready  [Go] B  (Bo)  ← start here\n 3 !33  ○ to review  ✓ ready  [Go] C  (Bo)"
+    .. "\n\n   !34  ○ to review  ✓ ready  Alone  (Bo)\n   !35  ○ to review  ✓ ready  Release  (Bo)\n   !36  ○ to review  ✓ ready  Fork  (Bo)")
+  vim.fn.search("!31")
+  keys("<CR>")
+  local function at(want)
+    wait(want, function() return (list_text():find(want, 1, true)) end)
+    wait("diff on screen", function() return vim.fn.search("line ten", "nw") > 0 end)
+  end
+  at("stack: 2 of 3, on top of !30")
+  local windows = #vim.api.nvim_tabpage_list_wins(0)
+  keys("]s")
+  at("stack: 3 of 3, on top of !31")
+  eq(#vim.api.nvim_tabpage_list_wins(0), windows)
+  messages = {}
+  keys("]s")
+  assert(said("the last merge request of the stack"))
+  keys("[s")
+  at("stack: 2 of 3")
+  keys("[s")
+  at("stack: 1 of 3")
+  assert(not list_text():find("on top of", 1, true), list_text())
+  keys("q") -- to the list, not to one of the others
+  eq(vim.api.nvim_buf_get_name(0), "review://overview")
+  eq(#vim.tbl_filter(function(buf) return vim.api.nvim_buf_get_name(buf):find("review://new/", 1, true) ~= nil end, vim.api.nvim_list_bufs()), 0)
+  vim.cmd("bwipeout review://overview")
+end)
+
 test("the list: which Claude session made it", function()
   local logs = temp .. "/home/.claude-work/projects/shop/"
   vim.fn.mkdir(temp .. "/home/.claude-work/sessions", "p")
@@ -471,6 +548,19 @@ test("the list: which Claude session made it", function()
   vim.wait(100)
   handle:write(line_7:sub(31) .. "\n")
   handle:close()
+  vim.cmd("Review")
+  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+
+  -- A stack that is not all from one session has a group of its own, with the sessions at the end
+  write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = vim.tbl_map(function(mr)
+    return { iid = mr[1], title = mr[2], sourceBranch = mr[2], targetBranch = mr[3], author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE" }
+  end, { { "12", "c", "a" }, { "7", "b", "a" }, { "5", "a", "main" } }) } } } }))
+  vim.cmd("Review")
+  wait("mixed stack", function()
+    return table.concat(vim.api.nvim_buf_get_lines(0, 3, -1, false), "\n"):gsub("(!%d+) .-✓ ready  ", "%1 ") == " a  stack of 3 · 0 reviewed"
+      .. "\n 1 !5 a  (Bo)  ← start here  cart renamed · working\n 2 !7 └ b  (Bo)              cart renamed · working\n 3 !12 └ c  (Bo)"
+  end)
+  answer({ "12", "7", "5" })
   vim.cmd("Review")
   has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
 
@@ -4227,6 +4317,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
     local posted = call:match("^(.-) %-X POST")
     assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
+      or call:match("/merge_requests/3[0-3]$") or call:match("/merge_requests/3[0-3]/discussions%?per_page=100&page=1$") -- those in a stack
       or call == project .. "/6" or call == project .. "/6/discussions?per_page=100&page=1" -- the one after a rebase
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")
       or vim.startswith(call, "api graphql -f query=mutation(") and call:find("mergeRequestSetDraft", 1, true), call)

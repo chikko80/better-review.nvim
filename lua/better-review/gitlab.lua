@@ -39,13 +39,13 @@ function M.cache(repo, iid, mr)
 end
 
 local OPEN_MRS = "project(fullPath: $p%d) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
-  .. "iid title targetBranch draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
+  .. "iid title targetBranch sourceBranch sourceProjectId targetProjectId sourceBranchProtected draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
   .. "headPipeline { status } author { name } } } }"
 local AT_ONCE = 5 -- GitLab refuses to answer more than 6 such projects in one call
 
 ---The open merge requests of projects on the same host, last changed first.
 ---@param repos table[]
----@param cb fun(answers: { err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, merge: table, open: integer }[]? }[]) one for each project
+---@param cb fun(answers: { err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, source: string?, merge: table, open: integer }[]? }[]) one for each project
 function M.open_mrs(repos, cb)
   -- shortcut: the newest 100 of each only, read more pages once a project has more open ones
   local answers = {}
@@ -68,6 +68,8 @@ function M.open_mrs(repos, cb)
         answers[i] = not list and { err = err or "GitLab gave no list of merge requests" } or { mrs = vim.tbl_map(function(mr)
           return {
             iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha, target = mr.targetBranch,
+            -- nil: others cannot build on it. A fork has its own branches, and a protected one is like main
+            source = mr.sourceProjectId == mr.targetProjectId and not mr.sourceBranchProtected and mr.sourceBranch or nil,
             open = (mr.resolvableDiscussionsCount or 0) - (mr.resolvedDiscussionsCount or 0),
             merge = { -- see merge.lua
               state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
