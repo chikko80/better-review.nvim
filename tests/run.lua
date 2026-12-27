@@ -480,7 +480,7 @@ test("the list: which Claude session made it", function()
 case "$1" in
   ls) echo '{"sessions":[{"session_id":"s1"}]}';;
   block) case "$2" in ls) echo '{"blocks":[{"block_id":"block:a","window_id":"window:a"},{"block_id":"block:b-1","window_id":"window:b"}]}';; *) echo '{"foreground":{"pid":42}}';; esac;;
-  client) echo '{"clients":[{"client_id":"client:c0","info":{"kind":"other"}},{"client_id":"client:c1","info":{"kind":"app"}}]}';;
+  client) echo '{"clients":[{"client_id":"client:c0","info":{"kind":"other"}},{"client_id":"client:old","info":{"kind":"app"},"connection_state":"lost"},{"client_id":"client:c1","info":{"kind":"app"},"connection_state":"connected"}]}';;
   *) echo "$@" >> %s;;
 esac
 ]]):format(temp .. "/jump.log"), true)

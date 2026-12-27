@@ -48,7 +48,8 @@ function M.show(session, window, cb)
   run({ "rex", "client", "ls", "--json" }, { timeout = 5000 }, function(_, json)
     local ok, data = pcall(vim.json.decode, json)
     local app = ok and vim.iter(data.clients or {}):find(function(client)
-      return vim.tbl_get(client, "info", "kind") == "app"
+      -- Rex keeps a closed app in the list for a while, as "lost"
+      return vim.tbl_get(client, "info", "kind") == "app" and client.connection_state ~= "lost"
     end)
     if not app then
       return cb("Rex does not say which window it has")
