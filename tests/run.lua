@@ -324,6 +324,56 @@ test("picks from the open merge requests", function()
   toggle({ data = { mergeRequestSetDraft = { errors = {} } } })
   listed({ "   !5  ○ to review  ✓ ready  Better cart  (Bo)" }) -- the others are not open any more
 
+  -- The menu
+  local ui_select, offered, title = vim.ui.select, nil, nil
+  local function menu(pick)
+    vim.ui.select = function(items, opts, cb)
+      offered, title = vim.tbl_map(opts.format_item, items), opts.prompt
+      cb(items[pick])
+    end
+    vim.fn.search("!5")
+    keys("S")
+    vim.ui.select = ui_select
+  end
+  local before_menu = mutations()
+  local mr_abc = { iid = "5", title = "Better cart", author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
+  menu() -- closed without choosing
+  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft" } })
+  eq(mutations(), before_menu)
+  answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
+  menu(4)
+  listed({ "   !5  ○ to review  ◌ draft  Better cart  (Bo)" })
+  eq(mutations(), before_menu + 1)
+  menu()
+  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready" })
+  messages = {}
+  menu(3)
+  assert(said("not ready: ◌ draft"), vim.inspect(messages))
+  local function approvals()
+    return #vim.tbl_filter(function(l) return l:find("/approve", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  local before_approval = approvals()
+  menu(2)
+  assert(said("Not approved, !5: not reviewed yet"), vim.inspect(messages))
+  answer({ mr_abc })
+  store.write(id .. "5", "reviewed", { head = "old" })
+  menu(4)
+  listed({ "   !5  ● new commits  ✓ ready  Better cart  (Bo)" })
+  menu()
+  eq(offered[2], "Approve (new commits since your review)")
+  eq(approvals(), before_approval)
+  store.write(id .. "5", "reviewed", { head = "abc" })
+  menu(2)
+  eq(offered[2], "Approve")
+  wait("approved", function() return said("Approved !5") end)
+  eq(approvals(), before_approval + 1)
+  store.write(id .. "5", "reviewed", vim.empty_dict())
+  vim.fn.delete(temp .. "/posts.log")
+  menu(1)
+  wait("opened from the menu", function() return vim.fn.search("line ten", "nw") > 0 end)
+  keys("q")
+  wait("back in the list", function() return line():find("!5", 1, true) end)
+
   -- Merging
   local asked
   vim.fn.confirm = function(question) asked = question return yes end

@@ -734,13 +734,9 @@ function Review:finish()
   end
   if not self.against then
     offer("Approve", function()
-      local mr, finish = self.mr, status.start(("Approving %s%d…"):format(self.forge.sign, self.iid), false, self.forge.name)
-      self.forge.approve(self.repo, self.iid, mr.head, function(err)
-        if err then
-          return finish("Not approved: " .. err, vim.log.levels.ERROR)
-        end
+      local mr = self.mr
+      require("better-review.merge").approve(self.repo, self.iid, mr.head, function()
         self:note_reviewed(mr) -- all of it, also with only some commits shown
-        finish("Approved " .. self.forge.sign .. self.iid, nil, true)
       end)
     end)
     local known = self.merge and self.merge.status and self.shown_fetch

@@ -96,6 +96,21 @@ local function find(mrs, iid)
   end)
 end
 
+---@param head string the commit the user has seen
+---@param done fun() it is approved
+function M.approve(repo, iid, head, done)
+  local forge = forge_of(repo)
+  local name = forge.sign .. iid
+  local finish = status.start(("Approving %s…"):format(name), false, forge.name)
+  forge.approve(repo, iid, head, function(err)
+    if err then
+      return finish("Not approved: " .. err, vim.log.levels.ERROR)
+    end
+    done()
+    finish("Approved " .. name, nil, true)
+  end)
+end
+
 ---Merges one that is ready, after asking
 ---@param mr table one of forge.open_mrs
 ---@param reviewed boolean the user has seen all of it

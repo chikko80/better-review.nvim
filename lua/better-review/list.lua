@@ -96,6 +96,22 @@ local function merge(row)
   end)
 end
 
+---@return string? why it cannot be approved yet
+local function unseen(row)
+  local seen = shown.on.last(row.project.repo, row.mr)
+  return not seen and "not reviewed yet" or seen ~= row.mr.head and "new commits since your review" or nil
+end
+
+local function approve(row)
+  local repo, mr, why = row.project.repo, row.mr, unseen(row)
+  if why then
+    return vim.notify(("Not approved, %s%d: %s"):format(forge_of(repo).sign, mr.iid, why), vim.log.levels.WARN)
+  end
+  require("better-review.merge").approve(repo, mr.iid, mr.head, function()
+    M.load({ row.project })
+  end)
+end
+
 ---@return { session: table?, entries: table[] }[] in the order of the newest change, those without a session last
 local function by_session(entries)
   local out, by_name, rest = {}, {}, { entries = {} }
@@ -186,8 +202,8 @@ local function render(back_to, to_top, scroll_up)
 
   add({ { (" Open %ss · %s"):format(what, shown.all and "all projects" or vim.fs.basename(projects[1].repo.path)), "ReviewPath" }, { "  " }, freshness(), { hidden and "  no drafts" or "", "ReviewMuted" },
     { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" } })
-  add({ { (" %s open · %s filter · %s go to the Claude session · %s %s drafts · %s draft/ready · %s merge"):format(keymap.show("list_open"), keymap.show("list_filter"), keymap.show("session"),
-    keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge")), "ReviewMuted" } })
+  add({ { (" %s open · %s menu · %s filter · %s go to the Claude session · %s %s drafts"):format(keymap.show("list_open"), keymap.show("list_menu"),
+    keymap.show("list_filter"), keymap.show("session"), keymap.show("list_hide_drafts"), hidden and "show" or "hide"), "ReviewMuted" } })
   if shown.err then
     add_error(shown.err)
   end
@@ -495,6 +511,41 @@ local function filter()
   vim.cmd("startinsert!")
 end
 
+local function go_to_session(row)
+  agents.go_to(row.session, shown.popup and quit or nil)
+end
+
+local function open(row)
+  shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil)
+end
+
+---What can be done with the merge request under the cursor
+local function menu(row)
+  local mr = row.mr
+  local ready, why = require("better-review.merge").is_ready(mr.merge, mr.open)
+  local why_not = unseen(row)
+  local choices = { -- the third one: grey, it only says why not
+    { "Open the review", open },
+    { why_not and ("Approve (%s)"):format(why_not) or "Approve", approve, why_not ~= nil },
+    { ready and "Merge" or ("Merge (not ready: %s)"):format(why), merge, not ready },
+    { mr.merge.draft and "Mark as ready" or "Make it a draft", toggle_draft },
+  }
+  if row.session then
+    table.insert(choices, { "Go to the Claude session", go_to_session })
+  end
+  vim.ui.select(choices, {
+    prompt = ("%s%d %s"):format(forge_of(row.project.repo).sign, mr.iid, mr.title),
+    format_item = function(choice, colors) -- colors: only the picker of snacks.nvim can show them
+      return colors and { { choice[1], choice[3] and "ReviewMuted" or nil } } or choice[1]
+    end,
+    snacks = { win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } } }, -- else it takes two
+  }, function(choice)
+    if choice then
+      choice[2](row)
+    end
+  end)
+end
+
 local keys = {
   { "n", "list_filter", filter, "show only what matches" },
   { "n", "list_show_all", function()
@@ -504,11 +555,12 @@ local keys = {
     shown.filter = nil
     render()
   end, "show all again" },
-  { "n", "list_open", on_mr(function(row) shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil) end), "open it" },
+  { "n", "list_open", on_mr(open), "open it" },
+  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, Claude session" },
   { "n", "session", function()
     local row = shown.rows[vim.fn.line(".")]
     if row then
-      agents.go_to(row.session, shown.popup and quit or nil)
+      go_to_session(row)
     end
   end, "go to the Claude session that made it" },
   { "n", "list_hide_drafts", function()
