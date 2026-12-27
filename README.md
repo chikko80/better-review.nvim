@@ -4,7 +4,7 @@
 
 ### By ~~software engineers~~ agent managers, for ~~software engineers~~ agent managers.
 
-*The agents write the code. You still have to read it.*
+*The agents write the code. You still have to supervise them. Make your life easier.*
 
 </div>
 
