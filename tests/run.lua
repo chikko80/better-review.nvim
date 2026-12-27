@@ -620,7 +620,7 @@ esac
   keys("gs")
   wait("jump", function() return #jumps() == 2 end)
   local agents, list = require("better-review.agents"), { { pid = 1, cwd = repo }, { pid = 42, cwd = "/x" } }
-  agents.sort(list, { repo }, 42)
+  agents.sort(list, { repo }, { pid = 42, name = "x" })
   eq(list[1].pid, 42)
 
   -- It is saved with the session of nvim, also from inside of a review
@@ -3908,6 +3908,26 @@ esac
   choose("nothing")
   eq(choices, { "Post them to GitLab", "Approve", "Merge", "Delete them" })
   agents.can_tell = can_tell
+
+  -- The session that made it is first and says so, also if it runs again since then. If it is closed, the title says it
+  local good = io.open(temp .. "/bin/claude"):read("*a")
+  write(temp .. "/bin/claude", ("#!/bin/sh\necho '%s'\n"):format(vim.json.encode({
+    { pid = 1, kind = "interactive", name = "a", cwd = repo, status = "idle" }, { pid = 2, kind = "interactive", name = "maker", cwd = "/x", status = "busy" },
+  })), true)
+  local function offered(maker)
+    local got
+    vim.ui.select = function(items, opts) got = { opts.prompt, unpack(vim.tbl_map(opts.format_item, items)) } end
+    agents.tell(repo, repo, "", nil, maker, "merge request")
+    wait("sessions", function() return got end)
+    return got
+  end
+  local short = vim.fn.fnamemodify(repo, ":~")
+  for _, maker in ipairs({ { pid = 2, name = "old name" }, { pid = 99, name = "maker" }, { name = "maker" } }) do
+    eq(offered(maker), { "Which Claude session?", "○ busy     maker  ★ made this  /x", "● idle     a                   " .. short })
+  end
+  eq(offered({ name = "gone" }), { "Which Claude session? gone made this merge request, but is closed", "● idle     a      " .. short, "○ busy     maker  /x" })
+  eq(offered(nil), { "Which Claude session?", "● idle     a      " .. short, "○ busy     maker  /x" })
+  write(temp .. "/bin/claude", good, true)
 
   choose("Post them to GitLab, tell an agent")
   wait("told", function() return said("helper has your comments") end)

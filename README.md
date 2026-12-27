@@ -227,7 +227,7 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 
 If comments of yours are posted and open already, `S` can also tell an agent about those. For local changes there is only the first way.
 
-Then you pick the session. Those in the folder of the review come first, then those in other folders of the repository. It gets one line that names a file with the instructions: fix or answer every comment, push the fixes if it is a merge request, never resolve anything. That is up to you, with `x`.
+Then you pick the session. The one that made the merge request comes first, with `★ made this`; if it is closed, the title of the list says so. Those in the folder of the review come next, then those in other folders of the repository. It gets one line that names a file with the instructions: fix or answer every comment, push the fixes if it is a merge request, never resolve anything. That is up to you, with `x`.
 
 - Only an idle session gets the message: anywhere else the text could answer a question of Claude's. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
 - If it does not work, your comments are still there.

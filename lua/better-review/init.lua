@@ -681,7 +681,7 @@ function Review:tell_agent(items, on_gitlab)
       store.write(self.id, "told", vim.empty_dict())
       warn("Could not remember the code as it is now (too big?), so the next time all changes are shown")
     end
-  end or nil, self.session and self.session.pid)
+  end or nil, self.session, self.forge.what)
 end
 
 ---The user's comments that are only here, for tell_agent

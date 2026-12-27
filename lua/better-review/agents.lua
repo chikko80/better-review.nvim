@@ -187,12 +187,17 @@ function M.sessions_of(links, cb)
   end)
 end
 
+---@param maker table? see sessions_of. It may run again since then: with another pid
+local function is_maker(session, maker)
+  return maker ~= nil and (session.pid == maker.pid or session.name == maker.name)
+end
+
 ---The one that made the merge request first, then those in the review's folder, then those in another folder of its repository
 ---@param folders string[] the review's own first
----@param maker integer? pid
+---@param maker table? see sessions_of
 function M.sort(list, folders, maker)
   local function rank(session)
-    if maker and session.pid == maker then
+    if is_maker(session, maker) then
       return 0
     end
     for i, folder in ipairs(folders) do
@@ -336,8 +341,9 @@ end
 ---@param root string a folder of the repository
 ---@param folder string the one of the review
 ---@param done fun()? it has them
----@param maker integer? pid of the session that made the merge request
-function M.tell(root, folder, text, done, maker)
+---@param maker table? the session that made the merge request, see sessions_of
+---@param what string? "merge request"
+function M.tell(root, folder, text, done, maker, what)
   sessions(function(err, list)
     if err then
       return vim.notify(err .. ". Your comments are still there", vim.log.levels.ERROR)
@@ -348,15 +354,19 @@ function M.tell(root, folder, text, done, maker)
         table.insert(folders, path)
       end
       M.sort(list, folders, maker)
-      local wide = 0
+      local wide, runs = 0, list[1] ~= nil and is_maker(list[1], maker)
       for _, session in ipairs(list) do
         wide = math.max(wide, vim.fn.strdisplaywidth(session.name))
       end
       vim.ui.select(list, {
-        prompt = "Which Claude session?",
-        format_item = function(session)
-          return ("%s %-7s  %s%s  %s"):format(session.status == "idle" and "●" or "○", session.status, session.name,
-            (" "):rep(wide - vim.fn.strdisplaywidth(session.name)), vim.fn.fnamemodify(session.cwd or "", ":~"))
+        prompt = "Which Claude session?" .. (maker and not runs and (" %s made this %s, but is closed"):format(maker.name, what) or ""),
+        format_item = function(session, with_colors) -- snacks.nvim takes parts too
+          local made = runs and (is_maker(session, maker) and "★ made this  " or (" "):rep(13)) or ""
+          local parts = {
+            { ("%s %-7s  %s%s  "):format(session.status == "idle" and "●" or "○", session.status, session.name, (" "):rep(wide - vim.fn.strdisplaywidth(session.name))) },
+            { made, "ReviewYellow" }, { vim.fn.fnamemodify(session.cwd or "", ":~"), "ReviewMuted" },
+          }
+          return with_colors and parts or parts[1][1] .. parts[2][1] .. parts[3][1]
         end,
       }, function(session)
         if not session then
