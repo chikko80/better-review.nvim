@@ -135,6 +135,36 @@ function Review:note_reviewed(shown)
   end
 end
 
+---After a rebase the commits of the last review are gone. The files that make the same change as then are
+---marked, and if nothing else has changed the user has reviewed this one too.
+---@param list { sha: string }[] the commits there are now
+---@param files table[] all that they change
+---@param cb fun()
+function Review:keep_reviewed(list, files, cb)
+  local mr, old = self.mr, not self.against and store.read(self.id, "reviewed") or {}
+  if not old.head or old.compared == mr.head or commits.index(list, old.head) then
+    return cb()
+  end
+  git.diff_since_split(self.repo.root, mr.base, old.head, function(err, before)
+    if self.view.closed or mr ~= self.mr then
+      return
+    elseif err then -- git has cleaned them up
+      return cb()
+    end
+    local same = require("better-review.diff").same(before, files)
+    for _, file in ipairs(same) do
+      marks.set(self.id, file, true)
+    end
+    local all = #files > 0 and #same == #files and #before == #files -- else it has lost a file
+    -- compared: only once, the user may take a mark away
+    store.write(self.id, "reviewed", all and { head = mr.head } or { head = old.head, compared = mr.head })
+    if all then
+      vim.notify("Rebased, but the changes are the same: still reviewed")
+    end
+    cb()
+  end)
+end
+
 ---What there is to pick from in local changes, and what was there when an agent was told
 ---@return table[] list
 ---@return integer? seen see commits.since
@@ -177,39 +207,41 @@ function Review:load(opening)
         table.insert(list, 1, { sha = mr.head, parent = mr.commit, short = "now", title = "not committed" })
       end
       git.diff(root, mr.base, mr.head, step(function(files)
-        local last = opening and not self.against and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
-        local seen = last and commits.index(list, last)
-        if last and not seen then
-          vim.notify("The commits of your last review are gone (a rebase?), so all are shown")
-        end
-        local before = self.new
-        local all = before and not self.picked -- the user wanted to see all of it
-        if self.against then
-          list, seen = self:since_told(list)
-          self.new = seen and { 1, seen - 1 }
-        end
-        if seen and seen > 1 or last and not seen then
-          -- says so itself
-        elseif self.picked and not opening then
-          vim.notify(self.against and "The code has changed, so all of it is shown again" or "There are new commits, so all are shown again")
-        end
-        self.commits, self.full, self.picked = list, files, nil
-        self.view:set_commits(list, seen)
-        if self.against and not opening then
-          self.start = self.start or self.view:place(true)
-        end
-        if self.new and not all then
-          if not before then
-            vim.notify("Only what changed since you told an agent is shown. All: " .. all_commits())
+        self:keep_reviewed(list, files, step(function()
+          local last = opening and not self.against and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
+          local seen = last and commits.index(list, last)
+          if last and not seen then
+            vim.notify("The commits of your last review are gone (a rebase?), so all are shown. Files with the same changes are still marked")
           end
-          self.start = opening and {} or self.start
-          return self:pick(self.new)
-        elseif not self.against and seen and seen > 1 then
-          vim.notify(("%d new commit%s since your last review, the rest is hidden. All: %s"):format(seen - 1, seen == 2 and "" or "s", all_commits()))
-          self.start = {}
-          return self:pick({ 1, seen - 1 })
-        end
-        self:show_files(files, mr)
+          local before = self.new
+          local all = before and not self.picked -- the user wanted to see all of it
+          if self.against then
+            list, seen = self:since_told(list)
+            self.new = seen and { 1, seen - 1 }
+          end
+          if seen and seen > 1 or last and not seen then
+            -- says so itself
+          elseif self.picked and not opening then
+            vim.notify(self.against and "The code has changed, so all of it is shown again" or "There are new commits, so all are shown again")
+          end
+          self.commits, self.full, self.picked = list, files, nil
+          self.view:set_commits(list, seen)
+          if self.against and not opening then
+            self.start = self.start or self.view:place(true)
+          end
+          if self.new and not all then
+            if not before then
+              vim.notify("Only what changed since you told an agent is shown. All: " .. all_commits())
+            end
+            self.start = opening and {} or self.start
+            return self:pick(self.new)
+          elseif not self.against and seen and seen > 1 then
+            vim.notify(("%d new commit%s since your last review, the rest is hidden. All: %s"):format(seen - 1, seen == 2 and "" or "s", all_commits()))
+            self.start = {}
+            return self:pick({ 1, seen - 1 })
+          end
+          self:show_files(files, mr)
+        end))
       end))
     end))
   end))

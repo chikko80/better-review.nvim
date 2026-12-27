@@ -3089,6 +3089,75 @@ test("up to which commit the user has reviewed", function()
   eq(reviewed({}, nil, { head = "4" }), nil)
 end)
 
+test("after a rebase, what makes the same change is still reviewed", function()
+  local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!6"
+  local before = table.concat(vim.fn.readfile(temp .. "/mr.json"), "\n")
+  local other, only_new = temp .. "/rebase", vim.g.review_only_new
+  vim.g.review_only_new = true
+  sh(temp, "git", "clone", "-q", repo, other)
+  ---@param upstream table lines of cart.lua that the target branch has changed
+  ---@param more fun()? changes the files, for a new commit on top
+  local function rebase(upstream, more)
+    sh(other, "git", "checkout", "-q", "--detach", base)
+    write(other .. "/src/cart.lua", numbered(100, upstream))
+    local onto = commit(other, "upstream")
+    sh(other, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "cherry-pick", head)
+    if more then
+      more()
+      commit(other, "more")
+    end
+    local new = sh(other, "git", "rev-parse", "HEAD")
+    sh(repo, "git", "fetch", "-q", "--no-write-fetch-head", other, new)
+    write(temp .. "/mr.json", vim.json.encode({ title = "Rebased", diff_refs = { base_sha = onto, start_sha = onto, head_sha = new } }))
+    return new
+  end
+  local function not_marked()
+    messages = {}
+    vim.cmd("Review 6")
+    wait("diff", function() return list_text():find("cart.lua", 1, true) and list_text():find("zz_after", 1, true) end)
+    local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+    return vim.tbl_map(function(file) return file.path end, vim.tbl_filter(function(file) return not file.reviewed end, view.files)), view
+  end
+  local function last()
+    return store.read(id, "reviewed").head
+  end
+
+  local new = rebase({ [75] = "upstream" }) -- in a file of the merge request too, but far from its changes
+  eq(#not_marked(), #files)
+  eq(last(), nil) -- never reviewed
+  keys("q")
+  store.write(id, "reviewed", { head = head })
+  eq(not_marked(), {})
+  eq({ last(), said("still reviewed"), said("are gone") }, { new, true, false })
+  keys("q")
+
+  -- One more commit, and the target branch has changed a line right next to a change
+  store.write(id, nil, vim.empty_dict())
+  store.write(id, "reviewed", { head = head })
+  rebase({ [12] = "upstream" }, function() write(other .. "/src/added.lua", "x\ny\nz\n") end)
+  eq(not_marked(), { "src/added.lua", "src/cart.lua" })
+  eq({ last(), said("are gone (a rebase?)") }, { head, true })
+  local _, view = not_marked()
+  require("better-review.marks").set(id, view.files[1], false) -- the user wants to see it again
+  local again = view.files[1].path
+  keys("q")
+  assert(vim.tbl_contains(not_marked(), again), "it is only marked once")
+  keys("q")
+  store.write(id, "reviewed", { head = head })
+  rebase({ [76] = "upstream" }, function() os.remove(other .. "/src/added.lua") end)
+  eq(not_marked(), {})
+  eq(last(), head) -- a file is not in it any more: the user has not seen that
+  keys("q")
+  store.write(id, "reviewed", { head = ("0"):rep(40) }) -- not even here any more
+  not_marked()
+  assert(said("are gone (a rebase?)"))
+  keys("q")
+  store.write(id, "reviewed", vim.empty_dict())
+  store.write(id, nil, vim.empty_dict())
+  write(temp .. "/mr.json", before)
+  vim.g.review_only_new = only_new
+end)
+
 test("shows only the commits since the last review, and goes back to the line", function()
   local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!5"
   local log = vim.split(sh(repo, "git", "log", "--format=%H", vim.json.decode(io.open(temp .. "/mr.json"):read("*a")).diff_refs.head_sha), "\n")
@@ -4060,6 +4129,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
     local posted = call:match("^(.-) %-X POST")
     assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
+      or call == project .. "/6" or call == project .. "/6/discussions?per_page=100&page=1" -- the one after a rebase
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")
       or vim.startswith(call, "api graphql -f query=mutation(") and call:find("mergeRequestSetDraft", 1, true), call)
   end

@@ -125,6 +125,30 @@ function M.without_space(file)
   return out
 end
 
+---The files that change the same as before, with the same lines around it. Where in the file does not matter.
+---@param before table[]
+---@param after table[]
+---@return table[] files of `after`
+function M.same(before, after)
+  local function change(file)
+    local out = { file.old_path, file.status, file.binary and file.old_sha .. ":" .. file.new_sha or "" }
+    for _, hunk in ipairs(file.hunks) do
+      for _, side in ipairs({ "old", "new" }) do
+        table.insert(out, hunk[side .. "_n"])
+        vim.list_extend(out, file[side .. "_lines"], hunk[side], hunk[side] + hunk[side .. "_n"] - 1)
+      end
+    end
+    return out
+  end
+  local changes = {}
+  for _, file in ipairs(before) do
+    changes[file.path] = change(file)
+  end
+  return vim.tbl_filter(function(file)
+    return vim.deep_equal(changes[file.path], change(file))
+  end, after)
+end
+
 ---Whether a program wrote the file: nobody reads those line by line
 function M.is_generated(file)
   local name = vim.fs.basename(file.path)

@@ -345,7 +345,7 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](https://github.com/user-attachments/assets/407fb791-6c19-458e-9c51-ab8ba46e2893)
 
-Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
+Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown, and the files whose changes are the same as then keep their mark. If nothing else has changed, it stays `✓ reviewed`; the overview knows it after you have opened it once.
 
 It counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
 

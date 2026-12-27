@@ -226,6 +226,16 @@ function M.commits(repo, base, head, cb)
   end)
 end
 
+---What a commit has that `base` did not have when it split off
+function M.diff_since_split(repo, base, head, cb)
+  git(repo, { "merge-base", base, head }, function(err, out)
+    if err then
+      return cb(err)
+    end
+    M.diff(repo, vim.trim(out), head, cb)
+  end)
+end
+
 ---@return string[]? lines of a file in a commit, nil if that is not here
 function M.lines(repo, sha, path)
   local result = vim.system({ "git", "-C", repo, "show", sha .. ":" .. path }):wait()
