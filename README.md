@@ -134,10 +134,10 @@ To start with it where there is no session of nvim yet, call `vim.cmd("Review")`
 
 `:Review all` shows the merge requests of several projects, each below its project, with the Claude Code session at the end of the line. The keys are the same, and `/` also finds the name of a project. The list of the last time is there at once, and changes when the new one has come.
 
-Which projects:
+Which projects, and in this order:
 
-- the folders in `projects`
-- in the [Rex](https://www.superlogical.com/rex) terminal also those that are open in one of its tabs, whatever runs there. `rex_tabs = "nvim"`: only where nvim runs. `false`: not at all
+- in the [Rex](https://www.superlogical.com/rex) terminal those that are open in one of its tabs, whatever runs there, in the order of the tabs. `rex_tabs = "nvim"`: only where nvim runs. `false`: not at all
+- then the folders in `projects`, in your order
 
 ```lua
 projects = { "~/code/shop", "~/code/blog" }, -- in the settings

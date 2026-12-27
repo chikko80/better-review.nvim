@@ -524,25 +524,27 @@ test("the list of all projects: from the settings and from Rex, and opening one 
       return { iid = mr[1], title = mr[2], author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE" }
     end, { ... }) } }
   end
-  -- Sorted by name, five in one call: the sixth is p6 in the second one
-  list = { p1 = mrs({ 7, "Seven" }, { 5, ("Long "):rep(60) }), p2 = mrs(), p3 = mrs({ 5, "Five" }), p4 = mrs(), p5 = vim.NIL, p6 = mrs({ 1, "One" }) }
+  -- The tabs, then the setting. Five in one call: the sixth is p6 in the second one
+  list = { p1 = mrs({ 5, "Five" }), p2 = mrs({ 7, "Seven" }, { 5, ("Long "):rep(60) }), p3 = vim.NIL, p4 = mrs({ 1, "One" }), p5 = mrs(), p6 = mrs() }
   write(temp .. "/list.json", vim.json.encode({ data = list }))
 
   local tabs = temp .. "/tabs"
   local function tab(block, program, dir)
     return table.concat({ block, "window:" .. block, "77", program, dir }, "\t")
   end
-  write(tabs, table.concat({ tab("b1", "zsh", temp .. "/all/api-worktree"), tab("b2", "claude", projects.api), tab("b3", "nvim", projects.cart),
-    tab("b4", "nvim", projects.cart), tab("b5", "zsh", temp), tab("b6", "nvim", projects.edge) }, "\n") .. "\n")
+  write(tabs .. "1", table.concat({ tab("b3", "nvim", projects.cart), tab("b1", "zsh", temp .. "/all/api-worktree"), tab("b2", "claude", projects.api),
+    tab("b4", "nvim", projects.cart), tab("b5", "zsh", temp) }, "\n") .. "\n")
+  write(tabs .. "2", tab("b6", "nvim", projects.edge) .. "\n")
   write(temp .. "/bin/rex", ([[#!/bin/sh
 case "$*" in
-  "ls --json") echo '{"sessions":[{"session_id":"session:1","label":"Work"}]}';;
-  *tabs.lua) cat %s;;
+  "ls --json") echo '{"sessions":[{"session_id":"session:1","label":"Work"},{"session_id":"session:2"}]}';;
+  *"session:1 "*tabs.lua) sleep 0.1; cat %s1;; # answers last
+  *tabs.lua) cat %s2;;
   *new_tab.lua*) echo "$@" >> %s; printf 'session:1\twindow:new\n';;
   "client ls --json") echo '{"clients":[{"client_id":"c1","info":{"kind":"app"}}]}';;
   *) echo "$@" >> %s;;
 esac
-]]):format(tabs, temp .. "/rex.log", temp .. "/rex.log"), true)
+]]):format(tabs, tabs, temp .. "/rex.log", temp .. "/rex.log"), true)
   local function told()
     local ok, lines = pcall(vim.fn.readfile, temp .. "/rex.log")
     os.remove(temp .. "/rex.log")
@@ -559,13 +561,13 @@ esac
   end
   vim.g.review_projects = { projects.font, projects.blog, projects.docs, temp .. "/not there", projects.font .. "/" }
   vim.env.REX_BLOCK = nil
-  eq(names(), { "blog", "docs", "font" })
+  eq(names(), { "font", "blog", "docs" })
   vim.env.REX_BLOCK = "b0"
-  eq(names(), { "api", "blog", "cart", "docs", "edge", "font" }) -- a worktree is not a project of its own
+  eq(names(), { "cart", "api", "edge", "font", "blog", "docs" }) -- a worktree is not a project of its own
   vim.g.review_rex_tabs = "nvim"
-  eq(names(), { "blog", "cart", "docs", "edge", "font" })
+  eq(names(), { "cart", "edge", "font", "blog", "docs" })
   vim.g.review_rex_tabs = false
-  eq(names(), { "blog", "docs", "font" })
+  eq(names(), { "font", "blog", "docs" })
   vim.g.review_rex_tabs = nil
 
   local function text()
@@ -573,11 +575,11 @@ esac
   end
   vim.cmd("Review all")
   wait("all", function() return text():find("font  1", 1, true) end)
-  assert(text():find("^\n api  2\n   !7  .-Seven  %(Bo%)\n   !5  .-Long Lo.-…  %(Bo%)\n\n cart  1\n   !5  .-Five  %(Bo%)\n\n edge\n GitLab gave no list.-\n\n font  1\n   !1 .-\n\n Nothing open: blog, docs$"), text())
+  assert(text():find("^\n cart  1\n   !5  .-Five  %(Bo%)\n\n api  2\n   !7  .-Seven  %(Bo%)\n   !5  .-Long Lo.-…  %(Bo%)\n\n edge\n GitLab gave no list.-\n\n font  1\n   !1 .-\n\n Nothing open: blog, docs$"), text())
   for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 2, -1, false)) do
     assert(vim.fn.strdisplaywidth(l) <= vim.api.nvim_win_get_width(0), l)
   end
-  assert(line():find("Seven", 1, true), line())
+  assert(line():find("Five", 1, true), line())
 
   -- The same number in two projects: the cursor stays on its own
   vim.fn.search("Five")

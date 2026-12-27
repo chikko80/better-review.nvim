@@ -18,7 +18,7 @@ function M.sessions(cb)
   end)
 end
 
----What runs in the foreground of each pane, in all sessions
+---What runs in the foreground of each pane, in all sessions, in the order of the sidebar
 ---@param cb fun(err: string?, tabs: { session: string, block: string, window: string, pid: integer, name: string, cwd: string }[])
 function M.tabs(cb)
   M.sessions(function(err, sessions)
@@ -26,14 +26,16 @@ function M.tabs(cb)
     if waiting == 0 then
       return cb(err, tabs)
     end
-    for _, session in ipairs(sessions) do -- a script only sees one session
+    for i, session in ipairs(sessions) do -- a script only sees one session
+      tabs[i] = {}
       run({ "rex", "do", "-s", session.session_id, SCRIPTS .. "tabs.lua" }, { timeout = 5000 }, function(failed, out)
         err = err or failed
         for block, window, pid, name, cwd in out:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t([^\t\n]*)\t([^\n]*)") do
-          table.insert(tabs, { session = session.session_id, block = block, window = window, pid = tonumber(pid), name = name, cwd = cwd })
+          table.insert(tabs[i], { session = session.session_id, block = block, window = window, pid = tonumber(pid), name = name, cwd = cwd })
         end
         waiting = waiting - 1
         if waiting == 0 then
+          tabs = vim.iter(tabs):flatten():totable()
           cb(#tabs == 0 and err or nil, tabs)
         end
       end)

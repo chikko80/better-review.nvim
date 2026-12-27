@@ -1,13 +1,13 @@
--- The projects of `:Review all`: those in `vim.g.review_projects`, and those that are open in Rex.
+-- The projects of `:Review all`: those that are open in Rex, and those in `vim.g.review_projects`.
 local git = require("review.git")
 local rex = require("review.rex")
 local M = {}
 
----@param cb fun(err: string?, repos: table[]) each project once, sorted by name
+---@param cb fun(err: string?, repos: table[]) each project once: in the order of the tabs, then in that of the setting
 function M.find(cb)
   local function finish(err, folders)
     local repos, seen = {}, {}
-    for _, folder in ipairs(vim.list_extend(vim.tbl_map(vim.fs.normalize, vim.g.review_projects or {}), folders)) do
+    for _, folder in ipairs(vim.list_extend(folders, vim.tbl_map(vim.fs.normalize, vim.g.review_projects or {}))) do
       if not seen[folder] then
         seen[folder] = true
         local repo = vim.fn.isdirectory(folder) == 1 and git.repo(folder)
@@ -17,9 +17,6 @@ function M.find(cb)
         end
       end
     end
-    table.sort(repos, function(a, b)
-      return vim.fs.basename(a.path):lower() .. a.path < vim.fs.basename(b.path):lower() .. b.path
-    end)
     cb(err, repos)
   end
   if not rex.is_here() then
