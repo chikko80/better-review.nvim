@@ -266,7 +266,7 @@ test("picks from the open merge requests", function()
     { iid = "12", title = "Third", author = { name = "Bo" }, diffHeadSha = "new", detailedMergeStatus = "MERGEABLE" },
   })
   local function rows()
-    return vim.tbl_filter(function(l) return l:find("^   !") end, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+    return vim.tbl_filter(function(l) return l:find("^    !") end, vim.api.nvim_buf_get_lines(0, 0, -1, false))
   end
   local function listed(want)
     wait("list: " .. vim.inspect(want), function() return vim.deep_equal(rows(), want) end)
@@ -274,9 +274,9 @@ test("picks from the open merge requests", function()
   vim.cmd("edit " .. temp .. "/file-before")
   vim.cmd("Review")
   listed({
-    "   !7   ✓ reviewed     ✓ ready               Other  (Ann)",
-    "   !5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
-    "   !12  ● new commits  ✓ ready               Third  (Bo)",
+    "    !7   ✓ reviewed     ✓ ready               Other  (Ann)",
+    "    !5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
+    "    !12  ● new commits  ✓ ready               Third  (Bo)",
   })
   assert(line():find("!7", 1, true), line())
   eq(#vim.tbl_filter(function(l) return l:find("graphql", 1, true) end, vim.fn.readfile(temp .. "/glab.log")), 1) -- asked once
@@ -291,9 +291,9 @@ test("picks from the open merge requests", function()
   vim.cmd("bdelete review://overview")
   vim.cmd("Review")
   listed({
-    "   !7   ✓ reviewed     ✓ ready               Other  (Ann)",
-    "   !5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
-    "   !12  ● new commits  ✓ ready               Third  (Bo)",
+    "    !7   ✓ reviewed     ✓ ready               Other  (Ann)",
+    "    !5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
+    "    !12  ● new commits  ✓ ready               Third  (Bo)",
   })
   vim.fn.search("!5")
   keys("q")
@@ -319,7 +319,7 @@ test("picks from the open merge requests", function()
   wait("refusal", function() return said("GitLab did not change !5: not allowed") end)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE", draft = false } })
   toggle({ data = { mergeRequestSetDraft = { errors = {} } } })
-  listed({ "   !5  ○ to review  ✓ ready  Better cart  (Bo)" }) -- the others are not open any more
+  listed({ "    !5  ○ to review  ✓ ready  Better cart  (Bo)" }) -- the others are not open any more
 
   -- The menu
   local ui_select, offered, title = vim.ui.select, nil, nil
@@ -339,7 +339,7 @@ test("picks from the open merge requests", function()
   eq(mutations(), before_menu)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
   menu(4)
-  listed({ "   !5  ○ to review  ◌ draft  Better cart  (Bo)" })
+  listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   eq(mutations(), before_menu + 1)
   menu()
   eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready" })
@@ -355,7 +355,7 @@ test("picks from the open merge requests", function()
   answer({ mr_abc })
   store.write(id .. "5", "reviewed", { head = "old" })
   menu(4)
-  listed({ "   !5  ● new commits  ✓ ready  Better cart  (Bo)" })
+  listed({ "    !5  ● new commits  ✓ ready  Better cart  (Bo)" })
   menu()
   eq(offered[2], "Approve (new commits since your review)")
   eq(approvals(), before_approval)
@@ -406,7 +406,7 @@ test("picks from the open merge requests", function()
   yes = 2
   answer({ mr() })
   vim.cmd("Review")
-  listed({ "   !5  ✓ reviewed  ✓ ready  Better cart  (?)" })
+  listed({ "    !5  ✓ reviewed  ✓ ready  Better cart  (?)" })
   keys("<C-S-m>")
   assert(not asked:find("not reviewed", 1, true), asked)
   vim.wait(100)
@@ -474,7 +474,7 @@ test("a stack in the list, and from one to the next in a review", function()
   local function answer(list)
     write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = vim.tbl_map(function(mr)
       return { iid = mr[1], sourceBranch = mr[2], targetBranch = mr[3], title = mr[4], sourceProjectId = 1, targetProjectId = mr[5] or 1, sourceBranchProtected = mr[6],
-        author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
+        author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = mr[7] or "MERGEABLE" }
     end, list) } } } }))
   end
   local function shows(want)
@@ -482,10 +482,10 @@ test("a stack in the list, and from one to the next in a review", function()
   end
   local id = "gitlab.example.com/acme/web/shop!"
   require("better-review.store").write(id .. "30", "reviewed", { head = "abc" })
-  answer({ { "33", "c", "b", "[Go] C" }, { "34", "x", "main", "Alone" }, { "30", "a", "main", "[Go] A" }, { "31", "b", "a", "[Go] B" }, { "35", "main", "live", "Release", nil, true }, { "36", "x", "main", "Fork", 2 } })
+  answer({ { "33", "c", "b", "[Go] C", nil, nil, "BLOCKED_STATUS" }, { "34", "x", "main", "Alone" }, { "30", "a", "main", "[Go] A" }, { "31", "b", "a", "[Go] B" }, { "35", "main", "live", "Release", nil, true }, { "36", "x", "main", "Fork", 2 } })
   vim.cmd("Review")
-  shows("\n Go  stack of 3 · 1 reviewed\n 1 !30  ✓ reviewed   ✓ ready  [Go] A  (Bo)\n 2 !31  ○ to review  ✓ ready  [Go] B  (Bo)  ← start here\n 3 !33  ○ to review  ✓ ready  [Go] C  (Bo)"
-    .. "\n\n   !34  ○ to review  ✓ ready  Alone  (Bo)\n   !35  ○ to review  ✓ ready  Release  (Bo)\n   !36  ○ to review  ✓ ready  Fork  (Bo)")
+  shows("\n  ┌ Go · 3 merge requests · 1 reviewed · go on with !31\n  │ !30  ✓ reviewed   ✓ ready  A  (Bo)\n  │ !31  ○ to review  ✓ ready  B  (Bo)\n  └ !33  ○ to review           C  (Bo)"
+    .. "\n    !34  ○ to review  ✓ ready  Alone  (Bo)\n    !35  ○ to review  ✓ ready  Release  (Bo)\n    !36  ○ to review  ✓ ready  Fork  (Bo)")
   vim.fn.search("!31")
   keys("<CR>")
   local function at(want)
@@ -537,7 +537,7 @@ test("the list: which Claude session made it", function()
   end
   answer({ "12", "7", "5" })
   vim.cmd("Review")
-  has(" Other things  closed\n   !7  T7\n\n cart renamed  working\n   !5  T5\n\n no Claude session\n   !12 T12")
+  has(" Other things  closed\n    !7  T7\n\n cart renamed  working\n    !5  T5\n\n no Claude session\n    !12 T12")
 
   -- Only what is new in a log is read. Half a line is not lost.
   local handle = assert(io.open(logs .. "one.jsonl", "a"))
@@ -549,7 +549,7 @@ test("the list: which Claude session made it", function()
   handle:write(line_7:sub(31) .. "\n")
   handle:close()
   vim.cmd("Review")
-  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  has(" cart renamed  working\n    !7  T7\n    !5  T5\n\n no Claude session\n    !12 T12")
 
   -- A stack that is not all from one session has a group of its own, with the sessions at the end
   write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = vim.tbl_map(function(mr)
@@ -557,12 +557,12 @@ test("the list: which Claude session made it", function()
   end, { { "12", "c", "a" }, { "7", "b", "a" }, { "5", "a", "main" } }) } } } }))
   vim.cmd("Review")
   wait("mixed stack", function()
-    return table.concat(vim.api.nvim_buf_get_lines(0, 3, -1, false), "\n"):gsub("(!%d+) .-✓ ready  ", "%1 ") == " a  stack of 3 · 0 reviewed"
-      .. "\n 1 !5 a  (Bo)  ← start here  cart renamed · working\n 2 !7 └ b  (Bo)              cart renamed · working\n 3 !12 └ c  (Bo)"
+    return table.concat(vim.api.nvim_buf_get_lines(0, 3, -1, false), "\n"):gsub("(!%d+) .-✓ ready  ", "%1 ") == "  ┌ a · 3 merge requests · 0 reviewed · start with !5"
+      .. "\n  │ !5 a  (Bo)    cart renamed · working\n  │ !7 └ b  (Bo)  cart renamed · working\n  └ !12 └ c  (Bo)"
   end)
   answer({ "12", "7", "5" })
   vim.cmd("Review")
-  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  has(" cart renamed  working\n    !7  T7\n    !5  T5\n\n no Claude session\n    !12 T12")
 
   -- gs shows its tab in Rex
   write(temp .. "/bin/ps", "#!/bin/sh\necho 'claude REX_BLOCK=block:b-1 A=b'\n", true)
@@ -596,22 +596,22 @@ esac
   end
   vim.fn.search("!12")
   filter("RENAMED t5", "<CR>")
-  has(" cart renamed  working\n   !5  T5")
+  has(" cart renamed  working\n    !5  T5")
   assert(line():find("!5", 1, true), line())
   assert(vim.fn.getline(1):find("filter: RENAMED t5  Esc shows all", 1, true), vim.fn.getline(1))
   filter("!12", "<CR>")
-  has(" no Claude session\n   !12 T12")
+  has(" no Claude session\n    !12 T12")
   filter("!renamed ready", "<CR>")
-  has(" no Claude session\n   !12 T12")
+  has(" no Claude session\n    !12 T12")
   filter("nonsense", "<CR>")
   has(" Nothing matches")
   keys("<CR>gs") -- on nothing
   filter("t7", "<CR>")
   keys("<Esc>")
-  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  has(" cart renamed  working\n    !7  T7\n    !5  T5\n\n no Claude session\n    !12 T12")
   assert(line():find("!7", 1, true), line())
   filter("t5", "<Esc>")
-  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  has(" cart renamed  working\n    !7  T7\n    !5  T5\n\n no Claude session\n    !12 T12")
   vim.fn.search("!5")
 
   -- The review says it too
@@ -637,7 +637,7 @@ esac
   eq(vim.fn.bufnr("review://overview"), -1)
   vim.cmd("source " .. temp .. "/session.vim")
   eq(vim.api.nvim_buf_get_name(0), "review://overview")
-  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  has(" cart renamed  working\n    !7  T7\n    !5  T5\n\n no Claude session\n    !12 T12")
   vim.cmd("bwipeout")
   for _, name in ipairs({ "claude", "rex", "ps" }) do
     os.remove(temp .. "/bin/" .. name)
@@ -714,7 +714,7 @@ esac
   end
   vim.cmd("Review all")
   wait("all", function() return text():find("font  1", 1, true) end)
-  assert(text():find("^\n cart  1\n   !5  .-Five  %(Bo%)\n\n api  2\n   !7  .-Seven  %(Bo%)\n   !5  .-Long Lo.-…  %(Bo%)\n\n edge\n GitLab gave no list.-\n\n font  1\n   !1 .-\n\n Nothing open: blog, docs$"), text())
+  assert(text():find("^\n cart  1\n    !5  .-Five  %(Bo%)\n\n api  2\n    !7  .-Seven  %(Bo%)\n    !5  .-Long Lo.-…  %(Bo%)\n\n edge\n GitLab gave no list.-\n\n font  1\n    !1 .-\n\n Nothing open: blog, docs$"), text())
   for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 2, -1, false)) do
     assert(vim.fn.strdisplaywidth(l) <= vim.api.nvim_win_get_width(0), l)
   end
@@ -4148,9 +4148,9 @@ on_github("the list: what is in the way, draft and merging", function()
   wait("list", function() return vim.fn.search("#10", "nw") > 0 end)
   assert(vim.fn.getline(1):find("Open pull requests · shop", 1, true))
   eq(vim.tbl_map(function(text)
-    return vim.trim((text:gsub("^   #%d+%s+○ to review%s+", ""):gsub("%s+Better cart  %(bo%)$", "")))
+    return vim.trim((text:gsub("^    #%d+%s+○ to review%s+", ""):gsub("%s+Better cart  %(bo%)$", "")))
   end, vim.api.nvim_buf_get_lines(0, 3, -1, false)), {
-    "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● approval missing", "◌ GitHub is checking…",
+    "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● approval missing", "◌ checking…",
     "● blocked by the rules of the branch", "● behind the target branch", "● checks running", "● changes requested",
   })
   local confirm, question = vim.fn.confirm, nil

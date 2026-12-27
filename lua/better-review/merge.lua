@@ -15,6 +15,7 @@ local STATUS = {
 }
 local OWN_LINE = { mergeable = true, draft_status = true, conflict = true, discussions_not_resolved = true, not_open = true }
 local CHECKING = { unchecked = true, checking = true, preparing = true, approvals_syncing = true }
+local BLOCKED = { merge_request_blocked = true, blocked_status = true }
 local PIPELINE = {
   failed = { "✗ pipeline failed", "ReviewRed" },
   canceled = { "✗ pipeline canceled", "ReviewRed" },
@@ -32,8 +33,9 @@ end
 
 ---@param state { state: string, draft: boolean, conflicts: boolean, status: string?, pipeline: string?, by: string? }
 ---@param open integer open threads
+---@param stacked boolean? it waits for the one below it in the stack: that is normal, so it is not said
 ---@return { [1]: string, [2]: string }[] text and highlight group
-function M.lines(state, open)
+function M.lines(state, open, stacked)
   if state.state ~= "opened" then
     return { { "◌ " .. state.state, "ReviewMuted" } } -- merged, closed
   end
@@ -52,14 +54,14 @@ function M.lines(state, open)
     add(pipeline[1], pipeline[2])
   end
   if CHECKING[status] then
-    add(("◌ %s is checking…"):format(state.by or "GitLab"), "ReviewMuted")
-  elseif status and not OWN_LINE[status] and not (pipeline and vim.startswith(status, "ci_")) then
+    add("◌ checking…", "ReviewMuted")
+  elseif status and not (stacked and BLOCKED[status]) and not OWN_LINE[status] and not (pipeline and vim.startswith(status, "ci_")) then
     add("● " .. (STATUS[status] or status:gsub("_", " ")))
   end
   if open > 0 then
     add(("◆ %d thread%s"):format(open, open == 1 and "" or "s"))
   end
-  return #out > 0 and out or { { "✓ ready", "ReviewGreen" } }
+  return #out > 0 and out or { BLOCKED[status] and { "" } or { "✓ ready", "ReviewGreen" } }
 end
 
 ---@return boolean

@@ -152,13 +152,14 @@ To start with it where there is no session of nvim yet, call `vim.cmd("Review")`
 Merge requests that build on each other (one goes into the branch of another) are kept together, the first one to review on top:
 
 ```
- Fast checkout  stack of 3 · 1 reviewed
- 1 !20  ✓ reviewed   ✓ ready  [Fast checkout] Types  (Ann)
- 2 !23  ○ to review  ✓ ready  [Fast checkout] Cart  (Ann)  ← start here
- 3 !25  ○ to review  ✓ ready  [Fast checkout] Payment  (Ann)
+   ┌ Fast checkout · 3 merge requests · 1 reviewed · go on with !23
+   │ !20  ✓ reviewed   ✓ ready      Types  (Ann)
+   │ !23  ○ to review  ◆ 1 thread   Cart  (Ann)
+   └ !25  ○ to review               Payment  (Ann)
+     !24  ○ to review  ✓ ready      Something else  (Bo)
 ```
 
-The name is what all titles have in `[ ]`, or else the branch of the first one. If several build on the same one, they are indented below it. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
+The name is what all titles have in `[ ]` (it is left out in the titles), or else the branch of the first one. If several build on the same one, they are indented below it. If one is blocked by the one before it, only the review says so. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
 
 ### All projects
 

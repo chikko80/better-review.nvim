@@ -100,7 +100,7 @@ local function entries_of(projects, hide_drafts)
     entry.columns = {
       { { forge_of(entry.project.repo).sign .. mr.iid } },
       { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } },
-      require("better-review.merge").lines(mr.merge, mr.open),
+      require("better-review.merge").lines(mr.merge, mr.open, entry.place and entry.place.below ~= nil),
     }
     for i, parts in ipairs(entry.columns) do
       wide[i] = math.max(wide[i], width_of(parts))
@@ -110,14 +110,12 @@ local function entries_of(projects, hide_drafts)
 end
 
 local function title_of(entry)
-  local depth = entry.place and entry.place.depth or 0
-  return (depth > 0 and ("  "):rep(depth - 1) .. "└ " or "") .. entry.mr.title:gsub("^Draft: ", "") -- the column says draft
-end
-
----What is behind the title
-local function tail_of(entry)
-  local is_next = entry.place and entry.place.stack.next == entry.mr
-  return { { ("  (%s)"):format(entry.mr.author), "ReviewMuted" }, is_next and { "  ← start here", "ReviewYellow" } or nil }
+  local title, place = entry.mr.title:gsub("^Draft: ", ""), entry.place -- the column says draft
+  local depth, tag = place and place.depth or 0, place and place.stack.tag
+  if tag then -- the line above the stack says it
+    title = title:gsub("%s*" .. vim.pesc("[" .. tag .. "]"), "", 1):gsub("^%s+", "")
+  end
+  return (depth > 0 and ("  "):rep(depth - 1) .. "└ " or "") .. title
 end
 
 ---Switches one between draft and ready
@@ -270,23 +268,23 @@ local function render(back_to, to_top, scroll_up)
   end
 
   ---@param title_wide integer? puts the session behind the title, which gets so much room
-  local function add_entry(entry, title_wide)
-    local parts = { { entry.place and ("%2d "):format(entry.place.at) or "   ", "ReviewMuted" } }
+  ---@param edge string? the line that holds a stack together
+  local function add_entry(entry, title_wide, edge)
+    local parts = { { ("  %s "):format(edge or " "), "ReviewBlue" } }
     for i, column in ipairs(entry.columns) do
       for _, part in ipairs(column) do
         vim.list_extend(parts, { part, { "  " } })
       end
       table.insert(parts, { (" "):rep(wide[i] - width_of(column)) })
     end
-    local title, tail = title_of(entry), tail_of(entry)
+    local title, author = title_of(entry), ("  (%s)"):format(entry.mr.author)
     if title_wide then
-      title = cut(title, math.max(10, title_wide - vim.fn.strdisplaywidth(text_of(tail))))
+      title = cut(title, math.max(10, title_wide - vim.fn.strdisplaywidth(author)))
     end
-    table.insert(parts, { title })
-    vim.list_extend(parts, tail)
+    vim.list_extend(parts, { { title }, { author, "ReviewMuted" } })
     if title_wide and entry.session then
       local state = agents.status(entry.session)
-      vim.list_extend(parts, { { (" "):rep(title_wide - vim.fn.strdisplaywidth(title .. text_of(tail)) + 2) }, { entry.session.name, "ReviewHeader" }, { " · " .. state[1], state[2] } })
+      vim.list_extend(parts, { { (" "):rep(title_wide - vim.fn.strdisplaywidth(title .. author) + 2) }, { entry.session.name, "ReviewHeader" }, { " · " .. state[1], state[2] } })
     end
     add(parts, { mr = entry.mr, project = entry.project, session = entry.session })
   end
@@ -294,29 +292,26 @@ local function render(back_to, to_top, scroll_up)
   -- With the sessions behind them, the titles get the room that is left, so that the sessions are in one column and on the screen
   local titles, sessions = 0, 0
   for _, entry in ipairs(entries) do
-    titles = math.max(titles, vim.fn.strdisplaywidth(title_of(entry) .. text_of(tail_of(entry))))
+    titles = math.max(titles, vim.fn.strdisplaywidth(title_of(entry) .. entry.mr.author) + 4)
     sessions = math.max(sessions, entry.session and vim.fn.strdisplaywidth(entry.session.name .. agents.status(entry.session)[1]) + 5 or 0)
   end
   local win = vim.fn.win_findbuf(buf)[1]
-  local room = (win and api.nvim_win_get_width(win) or vim.o.columns) - 3 - wide[1] - wide[2] - wide[3] - 6 - sessions - 1
+  local room = (win and api.nvim_win_get_width(win) or vim.o.columns) - 4 - wide[1] - wide[2] - wide[3] - 6 - sessions - 1
   titles = math.min(titles, math.max(30, room))
 
-  ---Below a heading, each stack with a line above it
+  ---The ones below a heading. Each stack has a name, and a line on the left
   ---@param title_wide integer? see add_entry
   local function add_entries(list, title_wide)
-    local before
+    local function stack_at(i)
+      return list[i] and list[i].place and list[i].place.stack
+    end
     for i, entry in ipairs(list) do
-      local stack = entry.place and entry.place.stack
-      if stack ~= before then
-        if i > 1 then
-          add({ { "" } })
-        end
-        if stack then
-          add({ { " " .. stack.name, "ReviewHeader" }, { ("  stack of %d · %d reviewed"):format(#stack.mrs, stack.reviewed), "ReviewMuted" } })
-        end
-        before = stack
+      local stack = stack_at(i)
+      if stack and stack ~= stack_at(i - 1) then
+        local go_on = stack.next and (" · %s with %s%d"):format(stack.reviewed == 0 and "start" or "go on", forge_of(entry.project.repo).sign, stack.next.iid) or ""
+        add({ { "  ┌ " .. stack.name, "ReviewBlue" }, { (" · %d %ss · %d reviewed%s"):format(#stack.mrs, forge_of(entry.project.repo).what, stack.reviewed, go_on), "ReviewMuted" } })
       end
-      add_entry(entry, title_wide)
+      add_entry(entry, title_wide, stack and (stack == stack_at(i + 1) and "│" or "└"))
     end
   end
 
