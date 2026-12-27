@@ -1114,15 +1114,6 @@ function View:go_to_file(file, mark)
   end
 end
 
----Goes to a file, and shows it if it is hidden or closed
-function View:open_file(file)
-  self:reveal(file)
-  self.folded[file.path] = false
-  self:render()
-  api.nvim_set_current_win(self.win.new)
-  self:go_to_file(file, true)
-end
-
 ---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
 function View:marked(file)
   if not file.reviewed then
@@ -1942,6 +1933,7 @@ function M.open(title, keys, box_keys)
     end, { buffer = self.buf.files })
   end
   vim.b[self.buf.new].winbuf_include = not self.own_tab
+  vim.b[self.buf.new].snacks_main = not self.own_tab -- pickers open files here, else in the window of the sidebar
   vim.b[self.buf.new].winbuf_name = title
   vim.b[self.buf.new].winbuf_own_row = true
   vim.b[self.buf.commits].snacks_scroll = false -- a key pressed while it is still moving would take another commit

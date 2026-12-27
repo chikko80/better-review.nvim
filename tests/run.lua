@@ -515,6 +515,7 @@ test("a stack in the list, and from one to the next in a review", function()
   assert(not list_text():find("on top of", 1, true), list_text())
   keys("q") -- to the list, not to one of the others
   eq(vim.api.nvim_buf_get_name(0), "review://overview")
+  eq(vim.b.snacks_main, true) -- a picker opens files here, not in the window of the sidebar
   eq(#vim.tbl_filter(function(buf) return vim.api.nvim_buf_get_name(buf):find("review://new/", 1, true) ~= nil end, vim.api.nvim_list_bufs()), 0)
   vim.cmd("bwipeout review://overview")
 end)
@@ -1290,26 +1291,8 @@ test("r marks a file as reviewed, folds it and goes on", function()
   keys("<Tab><Tab>")
 end)
 
-test(":Review files goes to a file, also a hidden one", function()
-  local select, offered = vim.ui.select, nil
-  vim.ui.select = function(items, opts, done)
-    offered = vim.tbl_map(opts.format_item, items)
-    done(vim.iter(items):find(function(file) return file.path == "src/cart.lua" end))
-  end
-  keys("gg/line ten<CR>rzr")
-  eq({ list_text():find("cart.lua", 1, true), vim.g.review_hide_reviewed }, { nil, true })
-  assert(list_text():find("reviewed: 1 of 9, 1 hidden", 1, true), list_text())
-  keys("<Tab>") -- from the file list too
-  vim.cmd("Review files")
-  assert(vim.tbl_contains(offered, "✓ src/cart.lua") and vim.tbl_contains(offered, "▢ src/gone.lua"), vim.inspect(offered))
-  eq({ line(), vim.fn.search("line ten", "nw") > 0 }, { "src/cart.lua [M] ✓", true })
-  keys("zrr")
-  eq(line(), "src/cart.lua [M]")
-  vim.cmd("new")
-  offered = nil
-  eq({ require("better-review").files(), offered }, { false, nil })
-  vim.cmd("close")
-  vim.ui.select = select
+test("a picker of snacks.nvim opens files in place of the code, not of the sidebar", function()
+  eq(vim.b[vim.fn.bufnr("review://new/")].snacks_main, true)
 end)
 
 test("generated files are known by name or by what they say at the top", function()
@@ -2906,6 +2889,7 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   vim.g.review_own_tab = nil
   becomes("files old new")
   eq({ #vim.api.nvim_list_tabpages(), vim.bo.buflisted }, { 2, false })
+  eq(vim.b.snacks_main, false) -- a file from a picker does not take the place of the review here
   wait("folder", function()
     return list_text():find("folder: ready") ~= nil
   end)

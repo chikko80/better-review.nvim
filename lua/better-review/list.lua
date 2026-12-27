@@ -686,6 +686,7 @@ local function create()
   vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].swapfile = "nofile", "hide", false
   vim.bo[buf].filetype, vim.bo[buf].undolevels, vim.bo[buf].modifiable = "review-overview", -1, false
   vim.b[buf].winbuf_include, vim.b[buf].winbuf_name = true, "Merge requests"
+  vim.b[buf].snacks_main = true -- pickers open files here, else in the window of the sidebar
   for _, key in ipairs(keymap.resolve(keys)) do
     vim.keymap.set(key[1], key[2], key[3], { buffer = buf, nowait = true, desc = key[4] })
   end

@@ -58,7 +58,6 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Show only some of the commits: pick them in a box above the code, or step through them one by one
 - Mark files as reviewed: they fold up, and stay marked until new commits change them
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
-- Go to a file by some letters of its name (`:Review files`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines, the answer comes in a floating window (`V`, then `a`)
@@ -120,16 +119,9 @@ nvim -c 'set rtp+=~/better-review.nvim | runtime plugin/better-review.lua'
 :Review https://github.com/owner/project/pull/90
 :Review all
 :Review local
-:Review files
 ```
 
-`:Review` alone opens the [overview](#overview), `:Review all` that of [all projects](#all-projects). `:Review files`, inside a review, lists its files: type some letters of one to go there, also if it is closed or hidden.
-
-There is no key for that. This makes one find files as usual, and those of the review inside of one:
-
-```lua
-{ "<leader>p", function() return require("better-review").files() or Snacks.picker.files() end, desc = "Find file" },
-```
+`:Review` alone opens the [overview](#overview), `:Review all` that of [all projects](#all-projects).
 
 A link also works from another project, if the linked one is checked out next to it.
 
@@ -278,7 +270,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\c` | `toggle_commits` | show or hide that box; remembered |
 | `\s` | `toggle_one_column` | side by side, or one column: removed lines above the added ones, with the old and the new line number; remembered |
 | `\o` | `toggle_one_file` | only this file, or all files in one long scroll; remembered. `]f` `[f` and the file list show another file, and the jumps to changes and comments go on in the next one. Comments on the whole merge request are above the first file |
-| `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd`, `Ctrl-o` or `:Review files` leads to comes back until you mark it again |
+| `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd` or `Ctrl-o` leads to comes back until you mark it again |
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; the top line says "spaces ignored"; remembered |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `Tab` | `switch_window` | file list, old half, new half (in one column: file list, code). `Ctrl-i` is the same key in many terminals, so it does not jump forward in here |

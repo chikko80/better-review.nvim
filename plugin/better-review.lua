@@ -13,7 +13,7 @@ vim.api.nvim_create_user_command("Review", function(args)
     vim.defer_fn(function() at_start = nil end, 3000)
   end
   require("better-review").command(args.args, args.bang)
-end, { nargs = "?", bang = true, desc = "Review a merge request on GitLab or a pull request on GitHub: the list, or give a number or link; `all` is the list of all projects (with ! nvim closes with it); or `local` changes; `files` goes to one of the open review" })
+end, { nargs = "?", bang = true, desc = "Review a merge request on GitLab or a pull request on GitHub: the list, or give a number or link; `all` is the list of all projects (with ! nvim closes with it); or `local` changes" })
 
 local loads = 0
 vim.api.nvim_create_autocmd("SessionLoadPost", {
