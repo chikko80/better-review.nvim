@@ -23,7 +23,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "hide_drafts", "hide_commits",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.

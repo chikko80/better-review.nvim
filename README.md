@@ -159,7 +159,7 @@ Merge requests that build on each other (one goes into the branch of another) ar
      !24  ○ to review  ✓ ready      Something else  (Bo)
 ```
 
-The name is what all titles have in `[ ]` (it is left out in the titles), or else the branch of the first one. If several build on the same one, they are indented below it. If one is blocked by the one before it, only the review says so. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
+The name is what all titles have in `[ ]` (it is left out in the titles), or else the branch of the first one. If several build on the same one, they are indented below it. If one is blocked by the one before it, only the review says so. A stack is where its last changed merge request would be; with `stacks_last = true` in the [settings](#settings), all stacks are below the others. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
 
 ### All projects
 
@@ -356,6 +356,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `rex_tabs` | `"all"` | Which Rex tabs make a project one of `:Review all`: `"all"`, or `"nvim"`: only those where nvim runs. `false`: `:Review all` does not use Rex, also not to open one. |
 | `rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
 | `own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
+| `stacks_last` | `false` | In the overview: `true` puts all [stacks](#stacks) below the merge requests that are alone. `false`: what was changed last is on top. |
 
 Colors can be set too, see [Colors](#colors).
 

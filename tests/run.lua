@@ -486,6 +486,14 @@ test("a stack in the list, and from one to the next in a review", function()
   vim.cmd("Review")
   shows("\n  ┌ Go · 3 merge requests · 1 reviewed · go on with !31\n  │ !30  ✓ reviewed   ✓ ready  A  (Bo)\n  │ !31  ○ to review  ✓ ready  B  (Bo)\n  └ !33  ○ to review           C  (Bo)"
     .. "\n    !34  ○ to review  ✓ ready  Alone  (Bo)\n    !35  ○ to review  ✓ ready  Release  (Bo)\n    !36  ○ to review  ✓ ready  Fork  (Bo)")
+  -- All stacks below the others, in each project
+  vim.g.review_stacks_last = true
+  vim.cmd("Review")
+  wait("stack last", function()
+    local text = table.concat(vim.api.nvim_buf_get_lines(0, 3, -1, false), "\n")
+    return vim.deep_equal(vim.iter(text:gmatch("\n?[ │└]+(!%d+)  ")):totable(), { "!34", "!35", "!36", "!30", "!31", "!33" })
+  end)
+  vim.g.review_stacks_last = nil
   vim.fn.search("!31")
   keys("<CR>")
   local function at(want)

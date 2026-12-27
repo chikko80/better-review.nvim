@@ -302,6 +302,13 @@ local function render(back_to, to_top, scroll_up)
   ---The ones below a heading. Each stack has a name, and a line on the left
   ---@param title_wide integer? see add_entry
   local function add_entries(list, title_wide)
+    if vim.g.review_stacks_last == true then
+      local alone, stacked = {}, {}
+      for _, entry in ipairs(list) do
+        table.insert(entry.place and stacked or alone, entry)
+      end
+      list = vim.list_extend(alone, stacked)
+    end
     local function stack_at(i)
       return list[i] and list[i].place and list[i].place.stack
     end
