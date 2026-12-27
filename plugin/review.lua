@@ -7,7 +7,7 @@ end
 
 vim.api.nvim_create_user_command("Review", function(args)
   require("review").command(args.args)
-end, { nargs = "?", desc = "Review a merge request on GitLab or a pull request on GitHub: pick one, or give a number or link; or `local` changes; `files` goes to one of the open review" })
+end, { nargs = "?", desc = "Review a merge request on GitLab or a pull request on GitHub: the list, or give a number or link; or `local` changes; `files` goes to one of the open review" })
 
 local loads = 0
 vim.api.nvim_create_autocmd("SessionLoadPost", {
@@ -17,6 +17,10 @@ vim.api.nvim_create_autocmd("SessionLoadPost", {
       if vim.startswith(vim.api.nvim_buf_get_name(buf), "review://") and vim.bo[buf].buftype == "" then
         vim.api.nvim_buf_delete(buf, { force = true }) -- the session only knows the name of the review
       end
+    end
+    if vim.g.ReviewOverview == 1 then
+      vim.g.ReviewOverview = nil
+      require("review").command("")
     end
     -- Not after a normal start: a session of last week may have a review in it
     if vim.v.startreason == "restart" and vim.g.ReviewOpen then

@@ -1524,6 +1524,11 @@ end
 ---A file to show in a window instead of the review: the one that was there before, or any
 ---@param win integer?
 ---@param before integer? the buffer that was there before, if the window is closed already
+---Whether a buffer has a place of its own: a file, or the overview
+local function is_place(buf)
+  return vim.bo[buf].buftype == "" or vim.bo[buf].filetype == "review-overview"
+end
+
 local function other_file(win, before)
   local bufs = api.nvim_list_bufs()
   table.insert(bufs, 1, before)
@@ -1533,7 +1538,7 @@ local function other_file(win, before)
     end))
   end
   for _, buf in ipairs(bufs) do
-    if api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted and vim.bo[buf].buftype == "" then
+    if api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted and is_place(buf) then
       return buf
     end
   end
@@ -1708,7 +1713,7 @@ function View:replace_host()
     return
   end
   for _, win in ipairs(api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(self.win.files))) do
-    if api.nvim_win_get_config(win).relative == "" and vim.bo[api.nvim_win_get_buf(win)].buftype == "" then
+    if api.nvim_win_get_config(win).relative == "" and is_place(api.nvim_win_get_buf(win)) then
       return
     end
   end
@@ -1828,7 +1833,7 @@ local function update_soon()
 end
 
 ---A window for the review: this one, unless it is a sidebar or the like
-local function find_window()
+function M.find_window()
   local wins = api.nvim_tabpage_list_wins(0)
   table.insert(wins, 1, api.nvim_get_current_win())
   for _, win in ipairs(wins) do
@@ -1837,7 +1842,7 @@ local function find_window()
     if api.nvim_win_get_config(win).relative == "" and not vim.wo[win].winfixbuf then
       if view and view.win.files then
         return view.win.new
-      elseif vim.bo[buf].buftype == "" or vim.bo[buf].filetype:find("dashboard", 1, true) then
+      elseif is_place(buf) or vim.bo[buf].filetype:find("dashboard", 1, true) then
         return win
       end
     end
@@ -1859,7 +1864,7 @@ function View:focus()
       vim.cmd("tabnew")
       vim.bo.bufhidden = "wipe" -- the empty buffer
     end
-    host = host or find_window()
+    host = host or M.find_window()
     api.nvim_win_set_buf(host, self.buf.new)
     update()
   end
@@ -1876,13 +1881,19 @@ function View:close()
   end
   api.nvim_del_augroup_by_id(self.group)
   self:detach()
-  for _, win in ipairs(api.nvim_buf_is_loaded(self.buf.new) and windows_with(self.buf.new) or {}) do
+  local loaded = api.nvim_buf_is_loaded(self.buf.new)
+  local from = loaded and vim.b[self.buf.new].review_from -- the overview it was opened from
+  from = from and api.nvim_buf_is_loaded(from) and from
+  for _, win in ipairs(loaded and windows_with(self.buf.new) or {}) do
+    if from and not self.own_tab then
+      api.nvim_win_set_buf(win, from)
+    end
     if self.own_tab and #api.nvim_list_tabpages() > 1 and #api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(win)) == 1 then
       api.nvim_win_close(win, true)
     elseif package.loaded["winbuf.actions"] and not self.own_tab then
       package.loaded["winbuf.actions"].close_buf(self.buf.new, true, win)
     else
-      api.nvim_win_set_buf(win, other_file(win))
+      api.nvim_win_set_buf(win, from or other_file(win))
     end
   end
   for _, buf in pairs(self.buf) do

@@ -1,6 +1,7 @@
 -- Hands comments to a Claude Code session that runs in a Rex tab.
 local lines_of = require("review.threads").lines
 local run = require("review.run")
+local store = require("review.store")
 local M = {}
 local PLUGIN = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2)))))
 M.SIGN = "CLAUDE: " -- before its answers on GitLab or GitHub: they are posted as the user
@@ -97,10 +98,103 @@ local function sessions(cb, only)
   end
 end
 
----Those in the review's folder first, then those in another folder of its repository
+---What a session is doing
+---@param session { status: string?, pid: integer? }
+---@return { [1]: string, [2]: string } text and highlight group
+function M.status(session)
+  if not session.pid then
+    return { "closed", "ReviewMuted" }
+  end
+  return { session.status == "busy" and "working" or session.status, session.status == "idle" and "ReviewMuted" or "ReviewYellow" }
+end
+
+---What the logs of Claude Code say. They are big and only grow, so what was read is remembered, and only what is new is read.
+---@return table<string, { size: integer, links: table<string, string>, custom: string?, ai: string? }> by path. links: when a merge request was last noted
+local function read_logs()
+  local logs, changed = store.read("logs"), false
+  for _, config in ipairs(configs()) do
+    for _, path in ipairs(vim.fn.glob((config == "" and vim.env.HOME .. "/.claude" or config) .. "/projects/*/*.jsonl", true, true)) do
+      local stat, log = vim.uv.fs_stat(path), logs[path]
+      if not log or stat and stat.size < log.size then
+        log = { size = 0, links = vim.empty_dict() }
+        logs[path] = log
+      end
+      local handle = stat and stat.size > log.size and io.open(path, "rb")
+      if handle then
+        handle:seek("set", log.size)
+        local text = "\n" .. handle:read("*a")
+        handle:close()
+        local at = 1
+        while true do
+          local from, to = text:find('\n{"type":"', at, true)
+          local stop = from and text:find("\n", to, true)
+          if not stop then -- the last line may be only half written
+            break
+          end
+          local kind = text:match("^[%w-]+", to + 1)
+          if kind == "pr-link" or kind == "custom-title" or kind == "ai-title" then
+            local ok, entry = pcall(vim.json.decode, text:sub(from + 1, stop - 1))
+            if ok and kind == "pr-link" then
+              log.links[entry.prUrl] = entry.timestamp
+            elseif ok then
+              log.custom, log.ai = entry.customTitle or log.custom, entry.aiTitle or log.ai
+            end
+          end
+          at = stop
+        end
+        local last = #text
+        while text:byte(last) ~= 10 do
+          last = last - 1
+        end
+        log.size = log.size + last - 1
+        changed = true
+      end
+    end
+  end
+  if changed then
+    store.write("logs", nil, logs)
+  end
+  return logs
+end
+
+---The sessions that made these merge requests. Claude Code notes their links in the log of the session.
+---@param links string[]
+---@param cb fun(by_link: table<string, { name: string, status: string?, pid: integer? }>) no pid: it is not running
+function M.sessions_of(links, cb)
+  local newest = {} -- by link: the last session that worked on it
+  for path, log in pairs(read_logs()) do
+    for _, link in ipairs(links) do
+      local at = log.links[link]
+      if at and (not newest[link] or newest[link].at < at) then
+        newest[link] = { at = at, id = vim.fn.fnamemodify(path, ":t:r"), log = log }
+      end
+    end
+  end
+  if not next(newest) then
+    return cb({})
+  end
+  sessions(function(_, running)
+    local by_id, by_name, by_link = {}, {}, {}
+    for _, session in ipairs(running) do
+      by_id[session.sessionId or ""], by_name[session.name] = session, session
+    end
+    for link, found in pairs(newest) do
+      local name = found.log.custom or found.log.ai or "session " .. found.id:sub(1, 8)
+      -- The same name: the user went on in a new one
+      by_link[link] = by_id[found.id] or by_name[name] or { name = name }
+    end
+    cb(by_link)
+  end)
+end
+
+---The one that made the merge request first, then those in the review's folder, then those in another folder of its repository
 ---@param folders string[] the review's own first
-function M.sort(list, folders)
+---@param maker integer? pid
+function M.sort(list, folders, maker)
   local function rank(session)
+    if maker and session.pid == maker then
+      return 0
+    end
     for i, folder in ipairs(folders) do
       if vim.fs.relpath(folder, session.cwd or "") then
         return math.min(i, 2)
@@ -144,6 +238,35 @@ local function find_tab(pid, cb)
         end)
       end
       try(1)
+    end)
+  end)
+end
+
+---Shows the Rex tab a session runs in
+---@param session table? see sessions_of
+function M.go_to(session)
+  if not session then
+    return vim.notify("No Claude session on this computer made this", vim.log.levels.WARN)
+  elseif not session.pid then
+    return vim.notify(session.name .. " is not running", vim.log.levels.WARN)
+  end
+  find_tab(session.pid, function(target)
+    if not target then
+      return vim.notify(session.name .. " is not in a Rex tab", vim.log.levels.WARN)
+    end
+    local rex_session, block = target[2], target[4]
+    run({ "rex", "focus", block, "-s", rex_session }, {}, function() -- the right half of a split tab
+      run({ "rex", "client", "ls", "--json" }, {}, function(_, json)
+        -- The app has to show it too, and it may be in another session of Rex
+        local app = json:match('"client:[%w-]+"') and vim.iter(vim.tbl_get(vim.json.decode(json), "clients") or {}):find(function(client)
+          return vim.tbl_get(client, "info", "kind") == "app"
+        end)
+        run({ "rex", "-C", app and app.client_id or "", "do", "session.select", "session_id=" .. rex_session }, {}, function(err)
+          if err then
+            vim.notify(("Cannot show the tab of %s: %s"):format(session.name, err), vim.log.levels.ERROR)
+          end
+        end)
+      end)
     end)
   end)
 end
@@ -213,7 +336,8 @@ end
 ---@param root string a folder of the repository
 ---@param folder string the one of the review
 ---@param done fun()? it has them
-function M.tell(root, folder, text, done)
+---@param maker integer? pid of the session that made the merge request
+function M.tell(root, folder, text, done, maker)
   sessions(function(err, list)
     if err then
       return vim.notify(err .. ". Your comments are still there", vim.log.levels.ERROR)
@@ -223,7 +347,7 @@ function M.tell(root, folder, text, done)
       for path in out:gmatch("worktree ([^\n]+)") do
         table.insert(folders, path)
       end
-      M.sort(list, folders)
+      M.sort(list, folders, maker)
       local wide = 0
       for _, session in ipairs(list) do
         wide = math.max(wide, vim.fn.strdisplaywidth(session.name))

@@ -18,6 +18,7 @@ local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
 vim.env.XDG_CACHE_HOME, vim.env.XDG_STATE_HOME = temp .. "/cache", temp .. "/state"
 vim.env.PATH = temp .. "/bin:" .. vim.env.PATH
+vim.env.HOME = temp .. "/home" -- not the logs of the user's Claude sessions
 vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_SYSTEM = "/dev/null", "/dev/null"
 
 local diff, git, rows = require("review.diff"), require("review.git"), require("review.rows")
@@ -262,48 +263,50 @@ test("picks from the open merge requests", function()
       resolvableDiscussionsCount = 3, resolvedDiscussionsCount = 1, headPipeline = vim.NIL },
     { iid = "12", title = "Third", author = { name = "Bo" }, diffHeadSha = "new", detailedMergeStatus = "MERGEABLE" },
   })
-  local shown
-  local ui_select = vim.ui.select
-  local pick = 2
-  vim.ui.select = function(items, opts, on_choice)
-    shown = vim.tbl_map(function(item)
-      local text = opts.format_item(item)
-      eq(table.concat(vim.tbl_map(function(part) return part[1] end, opts.format_item(item, true))), text)
-      return text
-    end, items)
-    on_choice(items[pick])
+  local function rows()
+    return vim.tbl_filter(function(l) return l:find("^   !") end, vim.api.nvim_buf_get_lines(0, 0, -1, false))
   end
+  local function listed(want)
+    wait("list: " .. vim.inspect(want), function() return vim.deep_equal(rows(), want) end)
+  end
+  vim.cmd("edit " .. temp .. "/file-before")
   vim.cmd("Review")
+  listed({
+    "   !7   ✓ reviewed     ✓ ready               Other  (Ann)",
+    "   !5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
+    "   !12  ● new commits  ✓ ready               Third  (Bo)",
+  })
+  assert(line():find("!7", 1, true), line())
+  keys("j<CR>")
   wait("picked one on screen", function()
     return vim.fn.search("line ten", "nw") > 0
   end)
-  eq(shown, {
-    "!7   ✓ reviewed     ✓ ready               Other  (Ann)",
-    "!5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
-    "!12  ● new commits  ✓ ready               Third  (Bo)",
-  })
   keys("q")
-
-  -- The keys of the list, with a stand-in for the picker of snacks.nvim
-  local opts, items
-  vim.ui.select = function(list, o) items, opts = list, o end
+  wait("back in the list, on the same line", function() return line():find("!5", 1, true) end)
+  keys("q")
+  eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "file-before")
+  vim.cmd("bdelete review://overview")
   vim.cmd("Review")
-  wait("list", function() return opts end)
-  local refreshed = 0
-  local picker = { update_titles = function() end, refresh = function() refreshed = refreshed + 1 end }
-  local function visible()
-    return vim.iter(items):filter(function(mr) return opts.snacks.transform({ item = mr }) end):map(function(mr) return mr.iid end):totable()
-  end
-  eq(visible(), { 7, 5, 12 })
-  opts.snacks.actions.review_hide_drafts(picker)
-  eq({ visible(), store.read("settings").hide_drafts }, { { 7, 12 }, true })
-  opts.snacks.actions.review_hide_drafts(picker)
-  eq({ visible(), refreshed }, { { 7, 5, 12 }, 2 })
+  listed({
+    "   !7   ✓ reviewed     ✓ ready               Other  (Ann)",
+    "   !5   ○ to review    ◌ draft  ◆ 2 threads  Better cart  (Bo)",
+    "   !12  ● new commits  ✓ ready               Third  (Bo)",
+  })
+  vim.fn.search("!5")
+  keys("q")
+  vim.cmd("Review")
+  wait("the same line again", function() return line():find("!5", 1, true) end)
+
+  keys("<C-d>")
+  eq({ #rows(), store.read("settings").hide_drafts }, { 2, true })
+  keys("<C-d>")
+  eq(#rows(), 3)
   local confirm, yes = vim.fn.confirm, 2
   vim.fn.confirm = function() return yes end
   local function toggle(result)
     write(temp .. "/draft.json", vim.json.encode(result))
-    opts.snacks.actions.review_toggle_draft(picker, { item = items[2] })
+    vim.fn.search("!5")
+    keys("<C-S-d>")
   end
   local function mutations()
     return #vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
@@ -316,9 +319,7 @@ test("picks from the open merge requests", function()
   wait("refusal", function() return said("GitLab did not change !5: not allowed") end)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE", draft = false } })
   toggle({ data = { mergeRequestSetDraft = { errors = {} } } })
-  wait("changed", function() return refreshed == 3 end)
-  eq(#items, 1) -- the others are not open any more
-  eq(vim.trim(opts.format_item(items[1])), "!5  ○ to review  ✓ ready  Better cart  (Bo)")
+  listed({ "   !5  ○ to review  ✓ ready  Better cart  (Bo)" }) -- the others are not open any more
 
   -- Merging
   local asked
@@ -332,12 +333,16 @@ test("picks from the open merge requests", function()
   ---@param before table in the list
   ---@param after table what GitLab says then
   local function merge(before, after, message)
-    messages, opts, asked = {}, nil, nil
+    messages, asked = {}, nil
+    answer({}) -- so that the next list is a new one
+    vim.cmd("Review")
+    listed({})
     answer({ before })
     vim.cmd("Review")
-    wait("list", function() return opts end)
+    wait("list", function() return #rows() == 1 end)
     answer({ after })
-    opts.snacks.actions.review_merge(picker, { item = items[1] })
+    vim.fn.search("!5")
+    keys("<C-S-m>")
     wait(message, function() return said(message) end)
   end
   merge(mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true }), mr(), "not ready: ◌ draft")
@@ -349,7 +354,10 @@ test("picks from the open merge requests", function()
   assert(asked:find("into main", 1, true) and asked:find("not reviewed all", 1, true), asked)
   store.write(id .. "5", "reviewed", { head = "abc" })
   yes = 2
-  opts.snacks.actions.review_merge(picker, { item = vim.tbl_extend("force", items[1], { head = "abc" }) })
+  answer({ mr() })
+  vim.cmd("Review")
+  listed({ "   !5  ✓ reviewed  ✓ ready  Better cart  (?)" })
+  keys("<C-S-m>")
   assert(not asked:find("not reviewed", 1, true), asked)
   vim.wait(100)
   eq(merges(), 0)
@@ -366,25 +374,110 @@ test("picks from the open merge requests", function()
   vim.fn.confirm = confirm
   local calls = vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   assert(vim.endswith(calls[#calls], "-f path=acme/web/shop -f iid=5 -F draft=false"), calls[#calls])
-  vim.ui.select = function(list, o, on_choice)
-    shown = vim.tbl_map(o.format_item, list)
-    on_choice(list[pick])
-  end
 
-  shown, pick = nil, 4 -- cancelled
+  write(temp .. "/list.json", "nonsense")
   vim.cmd("Review")
-  wait("list", function()
-    return shown
-  end)
-  eq(#vim.api.nvim_list_tabpages(), 1)
-
-  messages = {}
+  wait("error", function() return vim.fn.search("Not up to date: GitLab gave no list", "nw") > 0 end)
+  eq(#rows(), 1) -- what was there stays
   answer({})
   vim.cmd("Review")
-  wait("no merge requests", function()
-    return said("No open merge requests")
-  end)
-  vim.ui.select = ui_select
+  wait("no merge requests", function() return vim.fn.search("No open merge requests", "nw") > 0 end)
+  vim.cmd("bwipeout")
+end)
+
+test("the list: which Claude session made it", function()
+  local logs = temp .. "/home/.claude-work/projects/shop/"
+  vim.fn.mkdir(temp .. "/home/.claude-work/sessions", "p")
+  local function link(iid, at, host)
+    return ('{"type":"pr-link","prUrl":"https://%s/acme/web/shop/-/merge_requests/%d","timestamp":"%s"}'):format(host or "gitlab.example.com", iid, at)
+  end
+  local function log(id, lines)
+    write(logs .. id .. ".jsonl", table.concat(lines, "\n") .. "\n")
+  end
+  log("one", { '{"type":"ai-title","aiTitle":"made up"}', '{"type":"custom-title","customTitle":"old name"}', '{"type":"custom-title","customTitle":"cart"}', link(5, "2026-01-02"), link(7, "2026-01-01") })
+  log("two", { '{"type":"ai-title","aiTitle":"Other things"}', link(7, "2026-01-03"), link(12, "2026-01-01", "elsewhere.com"), '{"parentUuid":1,"text":"\\"type\\":\\"pr-link\\""}' })
+  write(temp .. "/bin/claude", ("#!/bin/sh\n[ -n \"$CLAUDE_CONFIG_DIR\" ] || { echo '[]'; exit; }\necho '%s'\n"):format(vim.json.encode({
+    { pid = 42, kind = "interactive", name = "cart renamed", sessionId = "one", cwd = repo, status = "busy" },
+  })), true)
+  local function answer(iids)
+    write(temp .. "/list.json", vim.json.encode({ data = { project = { mergeRequests = { nodes = vim.tbl_map(function(iid)
+      return { iid = iid, title = "T" .. iid, author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE" }
+    end, iids) } } } }))
+  end
+  local function has(want)
+    wait(want, function()
+      return table.concat(vim.api.nvim_buf_get_lines(0, 3, -1, false), "\n"):gsub("(!%d+ *)  [○●✓][^\n]-(T%d+)  %(Bo%)", "%1 %2") == want
+    end)
+  end
+  answer({ "12", "7", "5" })
+  vim.cmd("Review")
+  has(" Other things  closed\n   !7  T7\n\n cart renamed  working\n   !5  T5\n\n no Claude session\n   !12 T12")
+
+  -- Only what is new in a log is read. Half a line is not lost.
+  local handle = assert(io.open(logs .. "one.jsonl", "a"))
+  local line_7 = link(7, "2026-01-04")
+  handle:write(line_7:sub(1, 30))
+  handle:flush()
+  vim.cmd("Review")
+  vim.wait(100)
+  handle:write(line_7:sub(31) .. "\n")
+  handle:close()
+  vim.cmd("Review")
+  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+
+  -- gs shows its tab in Rex
+  write(temp .. "/bin/ps", "#!/bin/sh\necho 'claude REX_BLOCK=block:b-1 A=b'\n", true)
+  write(temp .. "/bin/rex", ([[#!/bin/sh
+case "$1" in
+  ls) echo '{"sessions":[{"session_id":"s1"}]}';;
+  block) echo '{"foreground":{"pid":42}}';;
+  client) echo '{"clients":[{"client_id":"client:c0","info":{"kind":"other"}},{"client_id":"client:c1","info":{"kind":"app"}}]}';;
+  *) echo "$@" >> %s;;
+esac
+]]):format(temp .. "/jump.log"), true)
+  local function jumps()
+    return vim.uv.fs_stat(temp .. "/jump.log") and vim.fn.readfile(temp .. "/jump.log") or {}
+  end
+  messages = {}
+  vim.fn.search("!12")
+  keys("gs")
+  assert(said("No Claude session"))
+  vim.fn.search("!5")
+  keys("gs")
+  wait("jump", function() return #jumps() == 2 end)
+  eq(jumps(), { "focus block:b-1 -s s1", "-C client:c1 do session.select session_id=s1" })
+
+  -- The review says it too
+  keys("<CR>")
+  wait("session in the review", function() return list_text():find("session: cart renamed, working", 1, true) end)
+  keys("gs")
+  wait("jump", function() return #jumps() == 4 end)
+  local agents, list = require("review.agents"), { { pid = 1, cwd = repo }, { pid = 42, cwd = "/x" } }
+  agents.sort(list, { repo }, 42)
+  eq(list[1].pid, 42)
+
+  -- It is saved with the session of nvim, also from inside of a review
+  vim.o.sessionoptions = "buffers,globals"
+  wait("noted", function() return vim.g.ReviewOverview == 1 end)
+  vim.cmd("mksession! " .. temp .. "/session.vim")
+  keys("q")
+  wait("the same line", function() return line():find("!5", 1, true) end)
+  vim.cmd("enew")
+  wait("noted", function() return vim.g.ReviewOverview == nil end)
+  vim.cmd("mksession! " .. temp .. "/without.vim")
+  vim.cmd("bwipeout review://overview")
+  vim.cmd("source " .. temp .. "/without.vim")
+  eq(vim.fn.bufnr("review://overview"), -1)
+  vim.cmd("source " .. temp .. "/session.vim")
+  eq(vim.api.nvim_buf_get_name(0), "review://overview")
+  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  vim.cmd("bwipeout")
+  for _, name in ipairs({ "claude", "rex", "ps" }) do
+    os.remove(temp .. "/bin/" .. name)
+  end
+  vim.fn.delete(temp .. "/home/.claude-work", "rf")
+  require("review.store").write("logs", nil, vim.empty_dict())
+  vim.cmd.cd(repo)
 end)
 
 test("after :restart only the empty tabs of the session are closed", function()
@@ -1429,6 +1522,9 @@ test("comments on a whole file and on the whole merge request", function()
   local json = vim.json.decode(old_json)
   json.title = "Start " .. ("of a long title "):rep(10)
   write(temp .. "/mr.json", vim.json.encode(json))
+  write(temp .. "/discussions.json", vim.json.encode({ { id = "t1", notes = {
+    { id = 1, author = { name = "Me", id = 7 }, created_at = "2020-01-01T00:00:00Z", body = "all of it, at once", system = false },
+  } } }))
   open("5")
   local function bar()
     return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str
@@ -1438,6 +1534,7 @@ test("comments on a whole file and on the whole merge request", function()
   assert(bar():find("Start of a", 1, true) and bar():find("…  REVIEW · 0 not sent", 1, true), bar())
   keys("R")
   write(temp .. "/mr.json", old_json)
+  write(temp .. "/discussions.json", "[]")
   open("5")
   wait("old title", function() return not bar():find("long title", 1, true) end)
   keys("R")
@@ -3447,26 +3544,24 @@ on_github("the list: what is in the way, draft and merging", function()
     node(7, { mergeStateStatus = "BLOCKED" }), node(8, { mergeStateStatus = "BEHIND", commits = checks("SUCCESS") }),
     node(9, { mergeStateStatus = "UNSTABLE", commits = checks("PENDING") }), node(10, { reviewDecision = "CHANGES_REQUESTED" }),
   } } } } })
-  local ui_select, items, opts = vim.ui.select, nil, nil
-  vim.ui.select = function(i, o) items, opts = i, o end
   vim.cmd("Review")
-  wait("list", function() return items end)
-  vim.ui.select = ui_select
-  eq(opts.prompt, "Open pull requests")
-  eq(vim.tbl_map(function(mr)
-    return vim.trim((opts.format_item(mr):gsub("^#%d+%s+○ to review%s+", ""):gsub("%s+Better cart  %(bo%)$", "")))
-  end, items), {
+  wait("list", function() return vim.fn.search("#10", "nw") > 0 end)
+  assert(vim.fn.getline(1):find("Open pull requests · shop", 1, true))
+  eq(vim.tbl_map(function(text)
+    return vim.trim((text:gsub("^   #%d+%s+○ to review%s+", ""):gsub("%s+Better cart  %(bo%)$", "")))
+  end, vim.api.nvim_buf_get_lines(0, 3, -1, false)), {
     "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● approval missing", "◌ GitHub is checking…",
     "● blocked by the rules of the branch", "● behind the target branch", "● checks running", "● changes requested",
   })
-  local picker = { update_titles = function() end, refresh = function() end }
   local confirm, question = vim.fn.confirm, nil
   vim.fn.confirm = function(q) question = q return 1 end
   messages = {}
-  opts.snacks.actions.review_toggle_draft(picker, { item = items[1] })
+  vim.fn.search("#1 ")
+  keys("<C-S-d>")
   wait("draft", function() return said("#1 is a draft") end)
   assert(gh_posts()[1].to:find("convertPullRequestToDraft", 1, true))
-  opts.snacks.actions.review_merge(picker, { item = items[1] })
+  vim.fn.search("#1 ")
+  keys("<C-S-m>")
   eq(question, "Merge this into main (squash)? This cannot be undone. You have not reviewed all of it.\n#1 Better cart")
   wait("merged", function() return said("Merged #1 into main") end)
   eq(gh_posts()[2], { to = "pulls/1/merge -X PUT", data = { sha = head, merge_method = "squash" } })

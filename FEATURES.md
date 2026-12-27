@@ -9,7 +9,7 @@ Source: the docs of tuicr 0.31.0 (https://github.com/agavra/tuicr), written down
 It should answer one question: does reading a merge request in nvim feel good?
 
 - 1: Open a merge request by number or link
-- 2: Pick from the list of open merge requests
+- 2: Pick from the list of open merge requests. Now an overview in a buffer, grouped by the Claude Code session that made them (not in tuicr)
 - 7: All files in one long scroll
 - 8: Side by side, or one column (`\s`)
 - 9: Code colors, with changed words marked stronger

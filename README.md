@@ -31,7 +31,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 
 ## Features
 
-- Pick from the open merge requests, or open one by number or link
+- An overview of the open merge requests, below the Claude Code session that made them; or open one by number or link
 - Review your local changes, before there is a merge request (`:Review local`)
 - All files in one long scroll, side by side (both halves always move together) or in one column
 - The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
@@ -71,8 +71,8 @@ You need:
 Optional:
 
 - [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
-- [Claude Code](https://claude.com/claude-code): answers questions about selected lines
-- the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents)
+- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, and the overview says which session made a merge request
+- the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab
 
 `:checkhealth review` says what is missing.
 
@@ -105,7 +105,7 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 :Review files
 ```
 
-`:Review` alone lists the open merge requests (the 100 last changed) to pick from. `:Review files`, inside a review, lists its files: type some letters of one to go there, also if it is closed or hidden.
+`:Review` alone opens the [overview](#overview). `:Review files`, inside a review, lists its files: type some letters of one to go there, also if it is closed or hidden.
 
 There is no key for that. This makes one find files as usual, and those of the review inside of one:
 
@@ -116,6 +116,16 @@ There is no key for that. This makes one find files as usual, and those of the r
 A link also works from another project, if the linked one is checked out next to it.
 
 (`--cmd 'set rtp^=...'` does not work with LazyVim: it resets the runtime path.)
+
+## Overview
+
+`:Review` shows the open merge requests of the project (the 100 last changed) in a buffer: what is ready to merge, and what you have reviewed. `Enter` opens one, and closing it with `q` comes back. It looks for news each time you come to it. A session of nvim (`:mksession`, `:restart`, persistence.nvim) brings it back if `'sessionoptions'` contains `globals`.
+
+They are grouped by the [Claude Code](https://claude.com/claude-code) session that made them, with what it is doing: `working`, `idle`, or `closed` if it is not running. If several worked on one, the last one counts. The review says it too, above the file list, and `S` offers that session first. `gs` goes to its tab in Rex.
+
+That comes from the logs Claude Code writes on this computer, in `~/.claude` and all `~/.claude-*`. They are only read. So there is no session for merge requests that others made, or whose log is gone. The format of the logs is not documented: if it changes, the names are missing, and the rest still works.
+
+To start with it where there is no session of nvim yet, call `vim.cmd("Review")` in your config.
 
 ## Local changes
 
@@ -214,13 +224,16 @@ In the box with the commits (there is one if the merge request has at least two;
 | `a` | `commit_all` | all commits |
 | `Esc` or `Ctrl-o` | `commit_leave` | back to the code |
 
-In the list of merge requests, with the picker of snacks.nvim (more about it [below](#can-it-be-merged)):
+In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 
 | Key | Name | |
 |---|---|---|
+| `Enter` | `list_open` | open the merge request |
+| `gs` | `session` | go to the Claude Code session that made it; also in a review |
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |
 | `Ctrl-Shift-d` | `list_draft` | ready, or a draft again |
 | `Ctrl-Shift-m` | `list_merge` | merge |
+| `q` | `close` | back to the file before |
 
 ### Change the keys
 
@@ -280,9 +293,9 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens; only the open threads change along with `x`.
 
-The list of open merge requests (`:Review`) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. Type the words to filter it: with the picker of snacks.nvim, `ready` shows what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts.
+The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`.
 
-With that picker there are three keys in the list: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
+There are three keys for it: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 

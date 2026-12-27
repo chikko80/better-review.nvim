@@ -52,6 +52,9 @@ function Review:show_info()
   if self.elsewhere > 0 then
     table.insert(self.view.info, 4, { ("%d comment%s on other commits"):format(self.elsewhere, self.elsewhere == 1 and "" or "s"), "ReviewMuted" })
   end
+  if self.session then
+    table.insert(self.view.info, 3, { ("session: %s, %s"):format(self.session.name, require("review.agents").status(self.session)[1]), "ReviewMuted" })
+  end
   if self.merge and self.shown_fetch then -- else the open threads are not known yet
     local open = vim.tbl_filter(function(thread)
       return thread.resolvable and not thread.optional and not thread.resolved
@@ -600,7 +603,7 @@ function Review:tell_agent(items, on_gitlab)
       store.write(self.id, "told", vim.empty_dict())
       warn("Could not remember the code as it is now (too big?), so the next time all changes are shown")
     end
-  end or nil)
+  end or nil, self.session and self.session.pid)
 end
 
 ---The user's comments that are only here, for tell_agent
@@ -845,6 +848,13 @@ function Review:fetch()
     end
     self:prepare_folder()
     self:fetch_threads()
+    local link = self.forge.link(self.repo, self.iid)
+    require("review.agents").sessions_of({ link }, function(by_link)
+      if not self.view.closed then
+        self.session = by_link[link]
+        self:show_info()
+      end
+    end)
   end)
 end
 
@@ -1105,6 +1115,9 @@ keys = {
   { "n", "definition", function(view)
     view.review:definition()
   end, "go to definition" },
+  { "n", "session", function(view)
+    require("review.agents").go_to(view.review.session)
+  end, "go to the Claude session that made it" },
   { "n", "back", view_key("go_back"), "back, also from a definition and to the file shown before" },
   step_keys[1],
   step_keys[2],
@@ -1227,27 +1240,22 @@ function M.open_local(dir)
   review:fetch()
 end
 
-local function select(repo)
-  local forge = forge_of(repo)
-  vim.notify(("Getting the open %ss…"):format(forge.what))
-  forge.open_mrs(repo, function(err, mrs)
-    if err then
-      return vim.notify(err, vim.log.levels.ERROR)
-    elseif #mrs == 0 then
-      return vim.notify(("No open %ss in %s"):format(forge.what, repo.path))
-    end
-    require("review.list").show(repo, mrs, {
-      last = function(mr)
-        return store.read(id_of(repo, mr.iid), "reviewed").head
-      end,
-      hide_drafts = function(on)
-        set("hide_drafts", on)
-      end,
-      open = function(mr)
-        open(repo, mr.iid)
-      end,
-    })
-  end)
+---The list of all open ones
+local function overview(repo)
+  local list = require("review.list")
+  list.show(repo, {
+    last = function(mr)
+      return store.read(id_of(repo, mr.iid), "reviewed").head
+    end,
+    hide_drafts = function(on)
+      set("hide_drafts", on)
+    end,
+    open = function(mr)
+      local from = vim.api.nvim_get_current_buf()
+      open(repo, mr.iid)
+      vim.b[reviews[id_of(repo, mr.iid)].view.buf.new].review_from = from
+    end,
+  })
 end
 
 ---The checkout of a linked project: here, or a folder in or next to this one.
@@ -1297,7 +1305,7 @@ function M.files()
   return true
 end
 
----@param arg string number, link, "local", "files", or empty to pick one
+---@param arg string number, link, "local", "files", or empty for the list
 function M.command(arg)
   arg = vim.trim(arg)
   if arg == "local" then
@@ -1326,7 +1334,7 @@ function M.command(arg)
   if iid then
     open(repo, tonumber(iid))
   else
-    select(repo)
+    overview(repo)
   end
 end
 

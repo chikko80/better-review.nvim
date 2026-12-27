@@ -13,13 +13,14 @@ local defaults = {
   ask = "a", -- with lines selected
   start_review = "R", send = "S",
   definition = "gd", back = "<C-o>",
+  session = "gs", -- also in the list of merge requests
   description = "D", commits = "gc", switch_window = "<Tab>", close = "q", help = "g?",
   toggle_one_column = "<localleader>s", toggle_one_file = "<localleader>o", toggle_reviewed_files = "<localleader>r",
   toggle_spaces = "<localleader>w", toggle_grey = "<localleader>g", toggle_commits = "<localleader>c",
   -- In the box with the commits
   commit_toggle = "<Space>", commit_only = "<CR>", commit_all = "a", commit_leave = { "<Esc>", "<C-o>" },
   -- In the list of merge requests
-  list_hide_drafts = "<C-d>", list_draft = "<C-S-d>", list_merge = "<C-S-m>",
+  list_open = "<CR>", list_hide_drafts = "<C-d>", list_draft = "<C-S-d>", list_merge = "<C-S-m>",
 }
 
 local function list(value)
