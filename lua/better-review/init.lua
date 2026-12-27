@@ -1,6 +1,7 @@
 -- Ties it together: opens a merge request (on GitHub a pull request, but the code says merge request), prepares its folder, and does what the keys say.
 -- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
 local commits = require("better-review.commits")
+local diff = require("better-review.diff")
 local drafts = require("better-review.drafts")
 local forge_of = require("better-review.forge")
 local git = require("better-review.git")
@@ -118,7 +119,38 @@ function Review:toggle_reviewed()
   if not file then
     return warn("There is no file here")
   end
-  marks.set(self.id, file, not file.reviewed)
+  local changes, on = {}, not file.reviewed
+  for _, list in ipairs(on and { self.view:changed(file).changes } or { file.changes, diff.without_space(file).changes }) do
+    for _, change in ipairs(diff.name(file, list)) do
+      changes[change.key] = on
+    end
+  end
+  self:mark(file, on, changes)
+  self.view:marked(file)
+end
+
+---Marks the change under the cursor as reviewed, or takes the mark away. With all of them the file is reviewed.
+function Review:toggle_reviewed_change()
+  local row = self.view:row()
+  if not (row and row.key) then
+    return warn("There is no change here")
+  end
+  local file, changes, all = row.file, {}, true
+  local on = not (file.reviewed or file.marked[row.key])
+  for _, change in ipairs(diff.name(file, self.view:changed(file).changes)) do
+    if file.reviewed then
+      changes[change.key] = true -- the others stay reviewed
+    end
+    all = all and (change.key == row.key or file.marked[change.key] ~= nil)
+  end
+  changes[row.key] = on
+  self:mark(file, on and all, changes)
+  self.view:marked_change(file, row.key)
+end
+
+---@param changes table<string, boolean> see marks.set
+function Review:mark(file, reviewed, changes)
+  marks.set(self.id, file, reviewed, changes)
   self.view.revealed[file.path] = nil
   if vim.iter(self.view.files):all(function(other)
     return other.reviewed
@@ -130,7 +162,6 @@ function Review:toggle_reviewed()
   if win == self.view.win.files then
     vim.api.nvim_win_set_cursor(win, { math.min(cursor[1], vim.api.nvim_buf_line_count(0)), cursor[2] })
   end
-  self.view:marked(file)
 end
 
 function Review:fail(err)
@@ -165,7 +196,7 @@ function Review:keep_reviewed(list, files, cb)
     elseif err then -- git has cleaned them up
       return cb()
     end
-    local same = require("better-review.diff").same(before, files)
+    local same = diff.same(before, files)
     for _, file in ipairs(same) do
       marks.set(self.id, file, true)
     end
@@ -274,13 +305,20 @@ end
 ---@param version table see commits.version
 function Review:show_files(files, version)
   self.shown = version
-  marks.load(self.id, files)
+  marks.load(self.id, files, function(file)
+    return self.view:changed(file).changes
+  end)
   for _, file in ipairs(files) do
-    local folded = self.view.folded
+    local folded, opened = self.view.folded, self.view.opened
+    if file.reviewed then
+      opened[file.path] = opened[file.path] or true -- who opens the file wants to see it
+    elseif opened[file.path] == true then
+      opened[file.path] = nil
+    end
     if file.reviewed then
       folded[file.path] = "auto" -- opens again if it has open threads, see View:set_threads
     elseif folded[file.path] ~= false then -- false: opened by the user, stays open
-      folded[file.path] = require("better-review.diff").is_generated(file) and "auto" or nil
+      folded[file.path] = diff.is_generated(file) and "auto" or nil
     end
   end
   local picked = version.picked
@@ -1219,6 +1257,9 @@ keys = {
   { "n", "reviewed", function(view)
     view.review:toggle_reviewed()
   end, "file is reviewed / not reviewed" },
+  { "n", "reviewed_change", function(view)
+    view.review:toggle_reviewed_change()
+  end, "change is reviewed / not reviewed" },
   { { "n", "x" }, "comment", function(view)
     view.review:comment()
   end, "comment; on a comment: change yours; on a file's name: on the file" },

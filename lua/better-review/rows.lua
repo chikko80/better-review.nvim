@@ -10,7 +10,8 @@ local M = {}
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
 ---@param about table[]? rows that come first, see description.lua
 ---@param ignore_space boolean? lines with other spaces only are not changed
-function M.build(files, unfolded, folded, comments, one_column, about, ignore_space)
+---@param is_closed? fun(file: table, change: table): boolean? changes that are one row, unless there is an open thread in them
+function M.build(files, unfolded, folded, comments, one_column, about, ignore_space, is_closed)
   comments = comments or function()
     return {}
   end
@@ -30,10 +31,26 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
       for _, side in ipairs(row.kind == "line" and { "old", "new" } or {}) do
         -- A line that did not change can be commented in both halves
         for _, comment in ipairs(row[side] and comments(file.path, side, row[side]) or {}) do
-          comment.file = file
+          comment.file, comment.key = file, row.key
           rows[#rows + 1] = comment
         end
       end
+    end
+
+    ---@return table<string, true>? threads by id; nil if one is open
+    local function threads_in(change)
+      local found = {}
+      for _, side in ipairs({ "old", "new" }) do
+        for line = change[side], change[side] + change[side .. "_n"] - 1 do
+          for _, comment in ipairs(comments(file.path, side, line)) do
+            if not comment.thread.resolved then
+              return
+            end
+            found[comment.thread.id] = true
+          end
+        end
+      end
+      return found
     end
 
     ---Unchanged lines outside of the hunks; returns whether the last ones are hidden
@@ -70,6 +87,7 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
     elseif file.binary or #hunks == 0 then
       push({ kind = "note", text = file.binary and "  No text to show (binary or submodule)" or "  No changed lines" })
     end
+    diff.name(file, changed.changes)
     local old, new, next_change = 1, 1, 1
     for _, hunk in ipairs(hunks) do
       if push_context(old, new, hunk.new - new) then
@@ -83,17 +101,22 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
       while new < hunk.new + hunk.new_n or old < hunk.old + hunk.old_n do
         local change = changed.changes[next_change]
         if change and change.old == old and change.new == new then
-          local pairs_ = diff.pair(file, change)
+          local threads = is_closed and is_closed(file, change) and threads_in(change)
+          if threads then
+            local count = vim.tbl_count(threads)
+            push({ kind = "marked", at = change, key = change.key, threads = threads, comments = count > 0 and count or nil })
+          end
+          local pairs_ = threads and {} or diff.pair(file, change)
           for _, side in ipairs(one_column and { "old", "new" } or {}) do
             for _, pair in ipairs(pairs_) do
               local line = pair[side == "old" and 1 or 2]
               if line then
-                push({ kind = "line", [side] = line, change = true, pair = pair })
+                push({ kind = "line", [side] = line, change = true, pair = pair, key = change.key })
               end
             end
           end
           for _, pair in ipairs(one_column and {} or pairs_) do
-            push({ kind = "line", old = pair[1], new = pair[2], change = true, pair = pair })
+            push({ kind = "line", old = pair[1], new = pair[2], change = true, pair = pair, key = change.key })
           end
           old, new, next_change = old + change.old_n, new + change.new_n, next_change + 1
         else
@@ -119,6 +142,10 @@ function M.side(row)
   return row.side or "both"
 end
 
+local function counted(number, what)
+  return (" · %d %s%s"):format(number, what, number == 1 and "" or "s")
+end
+
 ---What a row says in one half, or in one column (then `side` is that of M.side).
 ---@param side "old"|"new"|"both"
 function M.text(row, side)
@@ -129,11 +156,10 @@ function M.text(row, side)
     if not row.closed then
       return text
     end
-    local function count(number, what)
-      return (" · %d %s%s"):format(number, what, number == 1 and "" or "s")
-    end
-    return "▶ " .. text .. count(row.changed, "changed line")
-      .. (row.comments and count(row.comments, "comment") or "")
+    return "▶ " .. text .. counted(row.changed, "changed line")
+      .. (row.comments and counted(row.comments, "comment") or "")
+  elseif row.kind == "marked" then
+    return "  ✓ reviewed" .. counted(row.at.old_n + row.at.new_n, "changed line") .. (row.comments and counted(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
   elseif row.parts then
@@ -156,6 +182,13 @@ function M.find(rows, wanted)
       local distance
       if same_thread then
         distance = row.text == wanted.text and 0 or 1
+      elseif wanted.key and row.key == wanted.key and (row.kind == "marked" or wanted.kind == "marked") then
+        distance = 0 -- it was closed or opened
+      elseif row.kind == "marked" and wanted.kind == "line" then
+        for _, side in ipairs({ "old", "new" }) do
+          local line = wanted[side] and wanted[side] - row.at[side]
+          distance = line and line >= 0 and line < row.at[side .. "_n"] and 0 or distance
+        end
       elseif wanted.thread and row.kind == "line" and row[wanted.side] == wanted.thread.line then
         distance = 2 -- the comment is gone
       elseif wanted.or_gap and row.kind == "gap" then

@@ -1291,6 +1291,88 @@ test("r marks a file as reviewed, folds it and goes on", function()
   keys("<Tab><Tab>")
 end)
 
+test("m marks one change, folds it and goes on; all of them mark the file", function()
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  local cart = vim.iter(view.files):find(function(file) return file.path == "src/cart.lua" end)
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  local function in_list(text)
+    assert(list_text():find(text, 1, true), list_text())
+  end
+  for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file }) do
+    layout(view)
+    view:go_to_file(cart)
+    keys("/line ten<CR>m")
+    local fifty = view.one_column and "line 50" or "line 50 changed"
+    eq(line(), fifty)
+    in_list("▢ M cart.lua 1/3")
+    assert(has("  ✓ reviewed · 2 changed lines") and not has("line ten"))
+    if not view.one_column then
+      eq(#vim.api.nvim_buf_get_lines(view.buf.old, 0, -1, false), #vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false))
+    end
+    keys("gg/✓ reviewed<CR>k)")
+    eq(line(), fifty) -- like the changes in a file that is closed
+    keys("gg/✓ reviewed<CR><CR>")
+    eq({ has("line ten"), view:progress(cart) }, { true, "1/3" }) -- only looks
+    view.opened = {}
+    view:render()
+    assert(view:go_to_line("src/cart.lua", 10, 0, "line ten") and line() == "line ten") -- gd
+    keys("m") -- not reviewed anymore
+    eq({ line(), view:progress(cart) }, { "line ten" })
+
+    keys("m/added too<CR>mm")
+    in_list("✓ M cart.lua")
+    in_list("reviewed: 1 of 9")
+    eq({ view:row().file.path, view:row().change }, { "src/gone.lua", true }) -- the next change is in another file
+    view:go_to_file(cart)
+    assert(vim.startswith(line(), "▶ src/cart.lua [M] ✓"), line())
+    keys("<CR>")
+    assert(has("line ten") and has("added too"))
+    keys("/line ten<CR>m") -- in a reviewed file: the others stay
+    in_list("▢ M cart.lua 2/3")
+    assert(has("line ten") and not has("added too"))
+    keys("r")
+    in_list("✓ M cart.lua")
+    view:go_to_file(cart)
+    keys("r") -- takes away all of them
+    assert(has("line ten") and has("added too") and not has("✓ reviewed"))
+    layout(view)
+  end
+  keys("gg")
+  messages = {}
+  keys("m")
+  assert(said("There is no change here"))
+end)
+
+test("a change with a comment: an open one keeps it open, a resolved one is counted and found", function()
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  local cart = vim.iter(view.files):find(function(file) return file.path == "src/cart.lua" end)
+  local function thread(resolved)
+    view:set_threads({ { id = "t", path = "src/cart.lua", side = "new", line = 51, resolved = resolved, notes = { { author = "Ann", at = "", body = "why?" } } } })
+  end
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  thread(false)
+  keys("gg/line 50 changed<CR>m")
+  assert(has("added after 50") and has("why?") and list_text():find("cart.lua 1/3 (1)", 1, true), list_text())
+  thread(true)
+  assert(not has("added after 50") and has("✓ reviewed · 4 changed lines · 1 comment"))
+  keys("gg]n")
+  assert(line():find("Ann", 1, true), line())
+  for _, go in ipairs({ function() keys("G[n") end, function() view:go_to_thread("t") end }) do
+    view.opened = {}
+    view:render()
+    eq(has("Ann"), false)
+    go()
+    assert(line():find("Ann", 1, true), line())
+  end
+  keys("mgg") -- on the comment: the change around it
+  eq(view:progress(cart), nil)
+  view:set_threads({})
+end)
+
 test("a picker of snacks.nvim opens files in place of the code, not of the sidebar", function()
   eq(vim.b[vim.fn.bufnr("review://new/")].snacks_main, true)
 end)
@@ -2803,6 +2885,50 @@ test("marks are saved, for one version of a file", function()
   eq(loaded("host/x/y!1", "2"), { true, false })
 end)
 
+test("marks of single changes: they move along, and the same change twice is two", function()
+  local marks, store, id = require("better-review.marks"), require("better-review.store"), "host/x/changes!1"
+  local function changes_of(file)
+    return diff.without_space(file).changes
+  end
+  local function load(old, new, sha)
+    local file = { path = "a", old_path = "a", status = "M", old_sha = "1", new_sha = sha, old_lines = vim.split(old, " "), new_lines = vim.split(new, " ") }
+    marks.load(id, { file }, changes_of)
+    local on = vim.tbl_map(function(change)
+      return file.marked[change.key] == true
+    end, diff.name(file, changes_of(file)))
+    return file, on
+  end
+  local function mark(file, i, on)
+    marks.set(id, file, false, { [changes_of(file)[i].key] = on })
+  end
+  local file, on = load("a b c d e f", "a B c d E f", "2")
+  eq(on, { false, false })
+  mark(file, 1, true)
+  file, on = load("a b c d e f", "a B c d E f", "2")
+  eq({ on, file.reviewed }, { { true, false }, false })
+  file, on = load("a b c d e f", "0 1 a B c d E! f", "3") -- moved down, and something else is another change now
+  eq({ on, file.reviewed }, { { false, true, false }, false })
+  eq(select(2, load("a b c d e f", "a B2 c d E f", "4")), { false, false })
+  file = load("a b c d e f", "a B c d e f", "5")
+  eq(file.reviewed, true) -- what was not reviewed is gone
+  mark(load("a b c d e f", "a B c d E f", "2"), 1, false)
+  eq(select(2, load("a b c d e f", "a B c d E f", "2")), { false, false })
+
+  file = load("a c a c", "a B c a B c", "6")
+  mark(file, 2, true)
+  eq(select(2, load("a c a c", "a B c a B c", "6")), { false, true })
+
+  -- As they were saved before: one version alone, or a list. They stay, also next to single changes
+  store.write(id, nil, { a = "1:7", b = { "1:7" } })
+  file = load("a b", "a B", "7")
+  eq(file.reviewed, true)
+  file = load("a b", "a X", "8")
+  marks.set(id, file, true)
+  eq(store.read(id), { a = { "1:7", "1:8" }, b = { "1:7" } })
+  mark(load("a b", "a X", "8"), 1, true)
+  eq(load("a b", "a B", "7").reviewed, true)
+end)
+
 test("gd asks about the right place, Ctrl-o comes back", function()
   local asked
   local target = { "/src/helper.lua", 1, 0 }
@@ -3135,10 +3261,10 @@ test("shows only some commits, and loses no comment and no mark", function()
   assert(list_text():find("▢ M cart.lua", 1, true), list_text())
   keys("]g]g")
   wait("all commits", function()
-    return has("on sixty") and has("added too")
+    return has("on sixty") and has("on an older version")
   end)
   assert(not bar():find("of 3 commits", 1, true))
-  assert(list_text():find("▢ M cart.lua", 1, true), list_text()) -- only a part was reviewed
+  assert(list_text():find("▢ M cart.lua 2/4", 1, true), list_text()) -- only a part was reviewed
   assert(has("gone\\$") and has("on an older version"))
   keys("[g[g[g[g")
   wait("all commits again", function()
@@ -3314,6 +3440,7 @@ test("shows only the commits since the last review, and goes back to the line", 
   vim.g.review_only_new, vim.g.review_one_column = true, false
   store.write(id, "mode", { review = false })
   store.write(id, "place", vim.empty_dict())
+  store.write(id, nil, vim.empty_dict()) -- the changes marked in the tests before would be one line
 
   store.write(id, "reviewed", { head = log[3] })
   review("top 1")

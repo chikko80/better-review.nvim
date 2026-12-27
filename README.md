@@ -56,7 +56,8 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - File list with folders; click a file to go to it
 - Next and previous file or change, always landing at the same place on the screen
 - Show only some of the commits: pick them in a box above the code, or step through them one by one
-- Mark files as reviewed: they fold up, and stay marked until new commits change them
+- Mark files as reviewed (`r`): they fold up, and stay marked until new commits change them
+- Or mark one change after the other (`m`): each one folds to one line, and stays marked until that change itself is another one
 - Skip files where [only comments changed](#only-comments-changed)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
@@ -203,7 +204,7 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 - Files count as they are on disk: save them first. Coming back to the terminal tab with the review (if it tells nvim about that), or `:Review local` again, looks for changes. Your line stays where it is, and nothing happens while you write a comment.
 - After `S` gave your comments to an agent, only what changed since is shown (`new since you told an agent`), committed or not, also in a later nvim. Your comments on lines that were changed are on the left, where those lines are. `gc`, then `a` shows everything again. It counts from what was on screen when you told the agent the last time. If that is gone, for example after a rebase, you see everything. `only_new = false` turns this off.
 - In the box with the commits, the first line is what is not committed.
-- `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes.
+- `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes: then only what is new in it is open. The same for `m`.
 - `c` writes comments that stay on this computer, one list per folder and branch. `S` gives them to an agent or deletes them all, `x` resolves one, see [Agents](#agents). Sending, approving and the description need a merge request, and say so.
 - `gd` works right in your checkout.
 - The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim. Only when you tell an agent, it is kept in `~/.local/state/nvim/better-review.nvim/states`, readable by you alone: the last 10 times, and nothing over 20 MB.
@@ -248,13 +249,14 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 |---|---|---|
 | `]f` `[f` | `next_file` `prev_file` | next, previous file |
 | `]u` `[u` | `next_unreviewed` `prev_unreviewed` | next, previous file that is not reviewed |
-| `]c` `[c` | `next_change` `prev_change` | next, previous change |
-| `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
+| `]c` `[c` | `next_change` `prev_change` | next, previous change; not those that are reviewed |
+| `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file or change: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
 | `]s` `[s` | `next_in_stack` `prev_in_stack` | next, previous merge request of the [stack](#stacks), in place of this one |
 | `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab and GitHub do not know them |
+| `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. This takes the place of vim's `m` for bookmarks |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
 | `a` | `answer` | answer a comment, also your own |

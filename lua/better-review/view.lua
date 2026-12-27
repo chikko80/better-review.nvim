@@ -538,6 +538,18 @@ function View:toggle_hide_reviewed()
   self:render(before)
 end
 
+---How many of its changes are reviewed: "3/7"; nil if none, or the whole file
+function View:progress(file)
+  if file.reviewed or not next(file.marked or {}) then
+    return
+  end
+  local changes = diff.name(file, self:changed(file).changes)
+  local count = #vim.tbl_filter(function(change)
+    return file.marked[change.key]
+  end, changes)
+  return count > 0 and ("%d/%d"):format(count, #changes) or nil
+end
+
 function View:render_files()
   vim.b[self.buf.new].winbuf_name = self.title
   local buf, lines, marks = self.buf.files, {}, {}
@@ -560,6 +572,11 @@ function View:render_files()
       local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
       lines[lnum + 1] = ("%s%s %s %s"):format(indent, box, status, item.name)
       local from = #indent + #box
+      local progress = self:progress(item.file)
+      if progress then
+        lines[lnum + 1] = lines[lnum + 1] .. " " .. progress
+        table.insert(marks, { lnum, #lines[lnum + 1] - #progress, #lines[lnum + 1], "ReviewGreen" })
+      end
       if open[item.file.path] then
         local text = lines[lnum + 1]
         lines[lnum + 1] = ("%s (%d)"):format(text, open[item.file.path])
@@ -910,7 +927,10 @@ function View:render(before)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
-  end, self.one_column, about, self.ignore_space)
+  end, self.one_column, about, self.ignore_space, function(file, change)
+    local opened = self.opened[file.path]
+    return file.marked and file.marked[change.key] and opened ~= true and not (opened and opened[change.key])
+  end)
   if self.message then
     self.all = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   elseif #self.visible == 0 and #self.files > 0 then
@@ -921,7 +941,9 @@ function View:render(before)
     count[thread.path or ""] = (count[thread.path or ""] or 0) + 1
   end
   for _, row in ipairs(self.all) do
-    row.comments = row.closed and count[row.file.path] or nil
+    if row.closed then
+      row.comments = count[row.file.path]
+    end
   end
   self:fill()
   local lnum = not at_top and before and (before.file or before.thread) and rows.find(self.rows, before) or 1
@@ -1057,6 +1079,12 @@ local function is_comment(list, i)
   return list[i].thread and not (list[i - 1] and list[i - 1].thread == list[i].thread)
 end
 
+---One that is not reviewed yet
+local function is_open_change(list, i)
+  local file = list[i].file
+  return is_change(list, i) and not file.reviewed and not (file.marked and file.marked[list[i].key])
+end
+
 local jumps = { file = is_header, to_review = is_to_review, change = is_change, comment = is_comment }
 
 ---@param what "file"|"to_review"|"change"|"comment"
@@ -1072,11 +1100,15 @@ function View:jump(what, step)
   for _ = 1, vim.v.count1 do
     local i = lnum
     repeat
-      if what == "comment" and self.all[i].comments and (step == 1 or i ~= lnum) then -- in a closed file
-        local file = self.all[i].file
-        self.folded[file.path] = false
-        self:render()
-        while step == -1 and self.all[i + 1] and self.all[i + 1].file == file do
+      if what == "comment" and self.all[i].comments and (step == 1 or i ~= lnum) then -- in a closed file or change
+        local file, key = self.all[i].file, self.all[i].key
+        if key then
+          self:open_change(self.all[i])
+        else
+          self.folded[file.path] = false
+          self:render()
+        end
+        while step == -1 and self.all[i + 1] and self.all[i + 1].file == file and (not key or self.all[i + 1].key == key) do
           i = i + 1
         end
       end
@@ -1116,6 +1148,7 @@ end
 
 ---After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
 function View:marked(file)
+  self.opened[file.path] = file.reviewed or nil
   if not file.reviewed then
     self.folded[file.path] = false
   elseif not self:open_threads()[file.path] then -- else there is still something to do in it
@@ -1141,6 +1174,36 @@ function View:marked(file)
   for lnum, item in pairs(hidden and self.items or {}) do -- the line under the cursor is gone
     if target and item.file == target then
       api.nvim_win_set_cursor(0, { lnum, 0 })
+    end
+  end
+end
+
+---Shows the lines of a reviewed change again; it stays reviewed
+---@param row table of the kind "marked"
+function View:open_change(row)
+  local path = row.file.path
+  self.opened[path] = self.opened[path] or {}
+  self.opened[path][row.key] = true
+  self:render()
+end
+
+---After a single change was marked as reviewed, or not anymore: folds or opens it, and goes on to the next one to review.
+function View:marked_change(file, key)
+  local path, marked = file.path, file.marked[key]
+  self.opened[path] = type(self.opened[path]) == "table" and self.opened[path] or {} -- true: all were open
+  self.opened[path][key] = nil
+  if not marked then
+    self.folded[path] = false
+  elseif file.reviewed and not self:open_threads()[path] then
+    self.folded[path] = "auto"
+  end
+  self:render()
+  if not marked then
+    return
+  end
+  for i = api.nvim_win_get_cursor(self.win.new)[1] + self.offset, #self.all do
+    if is_open_change(self.all, i) then
+      return self:reach(i, i, nil, true)
     end
   end
 end
@@ -1183,6 +1246,7 @@ function View:toggle_fold()
   if row and row.kind == "about" then
     self:toggle_description()
   elseif file then
+    self.opened[file.path] = file.reviewed or self.opened[file.path]
     self.folded[file.path] = not self.folded[file.path]
     self:render()
   end
@@ -1234,10 +1298,13 @@ function View:toggle()
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
   end
-  if row and row.file then
+  if row and row.kind == "marked" then
+    return self:open_change(row)
+  elseif row and row.file then
     local path = row.file.path
     if self.folded[path] then
       self.folded[path] = false
+      self.opened[path] = row.file.reviewed or self.opened[path]
     elseif row.kind == "header" and (row.file.reviewed or diff.is_generated(row.file)) then
       self.folded[path] = true -- as it was before Enter
     elseif row.kind == "gap" then
@@ -1380,7 +1447,9 @@ function View:go_to_line(path, line, col, text)
   end
   local function find()
     for lnum, row in ipairs(self.all) do
-      if row.file == file and (row.new == line or row.kind == "gap" and row.from <= line and line <= row.to) then
+      local at = row.at
+      if row.file == file and (row.new == line or row.kind == "gap" and row.from <= line and line <= row.to
+        or at and at.new <= line and line < at.new + at.new_n) then
         return lnum, row
       end
     end
@@ -1392,6 +1461,9 @@ function View:go_to_line(path, line, col, text)
   if row.kind == "gap" then
     self:unfold(row)
     self:render()
+    lnum = find()
+  elseif row.kind == "marked" then
+    self:open_change(row)
     lnum = find()
   end
   api.nvim_set_current_win(self.win.new)
@@ -1417,6 +1489,12 @@ function View:go_to_thread(id)
   end
   self.closed_threads[id] = false
   self:render()
+  for _, row in ipairs(self.all) do
+    if row.threads and row.threads[id] then
+      self:open_change(row)
+      break
+    end
+  end
   for lnum, row in ipairs(self.all) do
     if row.thread and row.thread.id == id then
       api.nvim_set_current_win(row.side == "old" and self.win.old or self.win.new)
@@ -1444,15 +1522,20 @@ function View:place(now)
     side, line = row.side or "new", not row.thread.outdated and row.thread.line or nil
   elseif row.kind ~= "header" then
     local file = row.file
-    while row and row.file == file and row.kind ~= "line" do -- what is below "lines hidden"
+    while row and row.file == file and row.kind ~= "line" and row.kind ~= "marked" do -- what is below "lines hidden"
       lnum = lnum + 1
       row = self.rows[lnum]
     end
     if not row or row.file ~= file then
       return { path = file.path, side = side, line = #(file.new_lines or {}), left = left or nil, above = above }
     end
-    side = row.change and row.old and (left or not row.new) and "old" or "new"
-    line = row[side]
+    if row.kind == "marked" then
+      side = row.at.new_n > 0 and "new" or "old"
+      line = row.at[side]
+    else
+      side = row.change and row.old and (left or not row.new) and "old" or "new"
+      line = row[side]
+    end
   end
   return { path = row.file.path, side = side, line = line, text = line and row.file[side .. "_lines"][line], left = left or nil, above = above }
 end
@@ -1621,6 +1704,7 @@ function View:toggle_space()
     before = { kind = "line", file = row.file, [side] = row[side], or_gap = true } -- the other half may be another row now
   end
   self.ignore_space = not self.ignore_space
+  self:render_files() -- the numbers of changes
   self:render(before)
   local now = self:row()
   self.hidden_line = now and now.kind == "gap" and before.kind == "line" and { file = now.file, from = now.from, line = before } or nil
@@ -1900,7 +1984,7 @@ end
 function M.open(title, keys, box_keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true,
     ignore_space = vim.g.review_ignore_space ~= false,

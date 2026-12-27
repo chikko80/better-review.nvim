@@ -149,6 +149,37 @@ function M.same(before, after)
   end, after)
 end
 
+---Gives each change a `key` that says what it does and not where: it stays the same when the change moves.
+---@param changes table[] of the file, or of without_space()
+---@return table[] changes
+function M.name(file, changes)
+  if not changes[1] or changes[1].key then
+    return changes
+  end
+  local count = {}
+  ---The next line that is not empty
+  local function near(from, step)
+    while file.new_lines[from] and not file.new_lines[from]:find("%S") do
+      from = from + step
+    end
+    return " " .. (file.new_lines[from] or "")
+  end
+  for _, change in ipairs(changes) do
+    -- With the line above and below, the same change somewhere else is another one; if those are the same too, their order counts
+    local text = { near(change.new - 1, -1) }
+    for _, side in ipairs({ "old", "new" }) do
+      for i = change[side], change[side] + change[side .. "_n"] - 1 do
+        table.insert(text, (side == "old" and "-" or "+") .. file[side .. "_lines"][i])
+      end
+    end
+    table.insert(text, near(change.new + change.new_n, 1))
+    local hash = vim.fn.sha256(table.concat(text, "\n")):sub(1, 16)
+    count[hash] = (count[hash] or 0) + 1
+    change.key = hash .. ":" .. count[hash]
+  end
+  return changes
+end
+
 ---Whether a program wrote the file: nobody reads those line by line
 function M.is_generated(file)
   local name = vim.fs.basename(file.path)

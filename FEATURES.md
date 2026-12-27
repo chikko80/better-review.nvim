@@ -31,6 +31,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 14: Ignore whitespace changes (`\w`)
 - 19: Popup to jump to a file (`:Review files`)
 - 22: Mark a file as reviewed
+- 23: Mark a single change as reviewed (`m`)
 - 25: Hide reviewed files (`\r`), or jump to the next open one (`]u`)
 - 24: Marks are saved, and stay on unchanged files after new commits
 - 26: Comment on a line or several lines
@@ -55,7 +56,6 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 15: Line wrap, relative line numbers, minimal look
 - 20: Show or hide files by pattern
 - 21: Mouse
-- 23: Mark a single change as reviewed
 - 28: Suggest a code change
 - 31: Comment types, like "issue" or "nit"
 - 33: Request changes
