@@ -368,7 +368,9 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 With `skip_comment_only = true`, a file where only comments (or empty lines) changed is marked as reviewed by itself. It is closed, and its line says `✓ only comments`. `Enter` opens it, and `r` takes the mark away for good.
 
-It needs the treesitter parser of the language. If in doubt, the file is not marked:
+It works for every language whose treesitter parser is installed and knows comments. Tried with Rust, Python, TypeScript, TSX, JavaScript, Lua, C, Bash, Vim script, TOML, YAML, JSON with comments, RON, HTML and XML. Without the parser (`:TSInstall go`), and in Markdown, nothing is marked.
+
+If in doubt, the file is not marked either:
 
 - new, deleted and renamed files
 - a comment that does something has changed, like `# noqa`, `// eslint-disable-line`, `// SAFETY:` or `#!/bin/sh`
