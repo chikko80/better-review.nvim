@@ -2874,6 +2874,18 @@ test("picking commits: always in a row", function()
   eq({ commits.only(4, 2, 5), commits.only(1, 5, 5) or "all" }, { { 2, 4 }, "all" })
 end)
 
+test("picked commits stay when there are new ones", function()
+  local keep = require("better-review.commits").keep
+  local list = { { sha = "e" }, { sha = "d" }, { sha = "c" }, { sha = "b" }, { sha = "a" } } -- "c" was the newest
+  eq({ keep({ 1, 2 }, list, "c") }, { { 1, 4 }, 2 }) -- the new ones too
+  eq({ keep({ 2, 2 }, list, "c") }, { { 4, 4 }, 2 })
+  eq({ select(1, keep(nil, list, "c")), select(2, keep(nil, list, "c")) }, { nil, 2 })
+  eq({ keep({ 1, 1 }, list, "e") }, { { 1, 1 }, 0 })
+  eq(select("#", keep({ 1, 1 }, list, "gone")), 2)
+  eq(keep({ 1, 1 }, list, "gone"), nil)
+  eq(keep({ 2, 4 }, list, "c"), nil) -- the oldest are not in it anymore
+end)
+
 test("where a line is in another version", function()
   local map = require("better-review.commits").map
   local function all(from, to)
@@ -3283,6 +3295,92 @@ test("shows only the commits since the last review, and goes back to the line", 
   eq(store.read(id, "place").text, "y")
   keys("q")
   vim.g.review_only_new = false
+end)
+
+test("coming back to a review looks for new commits, and does not disturb", function()
+  local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!5"
+  local before = io.open(temp .. "/mr.json"):read("*a")
+  local old_head = vim.json.decode(before).diff_refs.head_sha
+  sh(repo, "git", "checkout", "-q", "--detach", old_head)
+  local function push(message)
+    write(repo .. "/src/new.lua", message .. "\n")
+    local sha = commit(repo, message)
+    write(temp .. "/mr.json", mr_json(sha))
+    return sha
+  end
+  local function back()
+    vim.api.nvim_exec_autocmds("FocusGained", { group = "better-review.focus" })
+  end
+  local function box()
+    return vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://commits/"), 0, -1, false)
+  end
+  local function has(text)
+    return vim.fn.search("\\V" .. text, "nw") > 0
+  end
+  local function asked()
+    return #vim.fn.readfile(temp .. "/glab.log")
+  end
+  store.write(id, "place", vim.empty_dict())
+  messages = {}
+  vim.cmd("Review 5")
+  wait("ready", function() return has("added too") and list_text():find("ready", 1, true) end)
+  local count = #box()
+
+  -- Nothing new: the line stays, and the folder is left alone
+  vim.fn.search("^added too$")
+  local folders, before_asking = #vim.fn.readfile(temp .. "/wt.log"), asked()
+  messages = {}
+  back()
+  back() -- one at a time
+  wait("asked", function() return asked() >= before_asking + 2 end)
+  vim.wait(200)
+  eq({ line(), #box(), #messages, #vim.fn.readfile(temp .. "/wt.log") }, { "added too", count, 0, folders })
+
+  -- New commits: they are there, the line stays
+  push("fourth")
+  back()
+  wait("the new commit", function() return #box() == count + 1 and has("fourth") end)
+  eq({ line(), said("1 new commit") }, { "added too", true })
+
+  -- Only some commits: those stay, with the new one
+  wait("the folder", function() return not list_text():find("preparing", 1, true) end)
+  keys("[g")
+  wait("only the newest", function() return not has("added too") end)
+  push("fifth")
+  back()
+  wait("the next one", function() return #box() == count + 2 and has("fifth") end)
+  eq(vim.tbl_map(function(l) return l:find("✓", 1, true) ~= nil end, vim.list_slice(box(), 1, 3)), { true, true, false })
+
+  -- Not while a comment is written, then the next time
+  keys("gg")
+  vim.fn.search("^fifth$")
+  push("sixth")
+  local view = vim.api.nvim_get_current_win()
+  before_asking = asked()
+  back()
+  keys("c")
+  assert(vim.api.nvim_get_current_win() ~= view, "no comment window")
+  wait("asked", function() return asked() > before_asking end)
+  vim.wait(300)
+  eq(#box(), count + 2)
+  vim.api.nvim_win_close(0, true)
+  vim.cmd.stopinsert()
+  vim.api.nvim_set_current_win(view)
+  back()
+  wait("the last one", function() return #box() == count + 3 and has("sixth") end)
+
+  -- GitLab does not answer: silent
+  write(temp .. "/mr.json", "nonsense")
+  messages = {}
+  before_asking = asked()
+  back()
+  wait("asked", function() return asked() > before_asking end)
+  vim.wait(300)
+  eq({ messages, #box() }, { {}, count + 3 })
+  keys("q")
+  write(temp .. "/mr.json", before)
+  store.write(id, "place", vim.empty_dict())
+  sh(repo, "git", "checkout", "-q", "main")
 end)
 
 test("downloads missing commits without touching refs", function()

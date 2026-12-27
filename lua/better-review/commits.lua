@@ -65,6 +65,21 @@ function M.index(commits, sha)
   end
 end
 
+---The same commits as before in a list with newer ones. If the newest was picked, the new ones are too.
+---@param picked { [1]: integer, [2]: integer }?
+---@param list { sha: string }[] the new list
+---@param newest string the first one of the old list
+---@return { [1]: integer, [2]: integer }? picked
+---@return integer? count how many are new, nil if the old ones are gone (a rebase)
+function M.keep(picked, list, newest)
+  local at = M.index(list, newest)
+  local count = at and at - 1
+  if not picked or not at or picked[2] + count > #list then
+    return nil, count
+  end
+  return M.only(picked[1] == 1 and 1 or picked[1] + count, picked[2] + count, #list), count
+end
+
 ---The commits of local changes, so that what came after an agent was told can be shown alone. If not all was
 ---committed then, its commits have the user's changes in them too, so all that came after is one entry.
 ---@param list { sha: string, parent: string, short: string, title: string }[]

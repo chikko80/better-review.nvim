@@ -349,6 +349,8 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 
 `:restart` brings a review back if `'sessionoptions'` contains `globals` (LazyVim sets that).
 
+Coming back to the terminal tab with the review (if it tells nvim about that) looks for new commits and comments. Your line and the commits you picked stay, and nothing happens while you write a comment.
+
 Opening a review again goes back to the line where you closed it, but what you opened or closed by hand is as at first. If that line is gone, it goes to the closest one.
 
 ### Since your last review
@@ -363,7 +365,7 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 ![An open thread is in the way, also in the menu; it is resolved, then the merge request is merged from the menu](https://github.com/user-attachments/assets/2f890b18-6333-418d-98e2-73bb76f6f8b6)
 
-Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens; only the open threads change along with `x`.
+Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens and when you come back to it; the open threads also change along with `x`.
 
 The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`.
 

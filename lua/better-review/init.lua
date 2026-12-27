@@ -219,14 +219,22 @@ function Review:load(opening)
             list, seen = self:since_told(list)
             self.new = seen and { 1, seen - 1 }
           end
+          local kept
           if seen and seen > 1 or last and not seen then
             -- says so itself
-          elseif self.picked and not opening then
-            vim.notify(self.against and "The code has changed, so all of it is shown again" or "There are new commits, so all are shown again")
+          elseif self.against and self.picked and not opening then
+            vim.notify("The code has changed, so all of it is shown again")
+          elseif not self.against and not opening and self.commits[1] then
+            local count
+            kept, count = commits.keep(self.picked, list, self.commits[1].sha)
+            local again = self.picked and not kept and ", so all are shown again" or ""
+            if count ~= 0 then
+              vim.notify((count and ("%d new commit%s"):format(count, count == 1 and "" or "s") or "There are new commits") .. again)
+            end
           end
           self.commits, self.full, self.picked = list, files, nil
           self.view:set_commits(list, seen)
-          if self.against and not opening then
+          if not opening then
             self.start = self.start or self.view:place(true)
           end
           if self.new and not all then
@@ -239,6 +247,8 @@ function Review:load(opening)
             vim.notify(("%d new commit%s since your last review, the rest is hidden. All: %s"):format(seen - 1, seen == 2 and "" or "s", all_commits()))
             self.start = {}
             return self:pick({ 1, seen - 1 })
+          elseif kept then
+            return self:pick(kept)
           end
           self:show_files(files, mr)
         end))
@@ -885,8 +895,12 @@ end
 
 vim.api.nvim_create_autocmd("FocusGained", { group = vim.api.nvim_create_augroup("better-review.focus", {}), callback = function()
   for _, review in pairs(reviews) do
-    if review.against and not review.view.closed and review.full and review:is_idle() then
-      review:fetch_local(true)
+    if not review.view.closed and review.full and review:is_idle() then
+      if review.against then
+        review:fetch_local(true)
+      else
+        review:look()
+      end
     end
   end
 end })
@@ -903,24 +917,55 @@ function Review:fetch()
       self:set_folder({ text = "failed, no gd", bad = true, err = "No folder for gd: " .. err })
       return self:fail(err)
     end
-    local before, opening = self.mr, not self.fetched
-    self.mr, self.fetched, self.merge = mr, true, mr.merge
-    self:watch_merge(5)
-    self.view.title = ("%s%d %s"):format(self.forge.sign, self.iid, mr.title)
-    self:set_description(mr)
-    if not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0 then
-      self:load(opening)
-    else
-      before.start = mr.start
-      self.mr = before -- the same, and a running load() compares it
-    end
+    self:take(mr)
+  end)
+end
+
+---@param mr review.Mr what GitLab says now
+---@param by_itself boolean? the user did not ask for it: the folder is only looked at if there are new commits
+function Review:take(mr, by_itself)
+  local before, opening = self.mr, not self.fetched
+  self.mr, self.fetched, self.merge = mr, true, mr.merge
+  self:watch_merge(5)
+  self.view.title = ("%s%d %s"):format(self.forge.sign, self.iid, mr.title)
+  self:set_description(mr)
+  local is_new = not before or before.head ~= mr.head or before.base ~= mr.base or #(self.full or {}) == 0
+  if is_new then
+    self:load(opening)
+  else
+    before.start = mr.start
+    self.mr = before -- the same, and a running load() compares it
+  end
+  if is_new or not by_itself then
     self:prepare_folder()
-    self:fetch_threads()
-    local link = self.forge.link(self.repo, self.iid)
-    require("better-review.agents").sessions_of({ link }, function(by_link)
-      if not self.view.closed then
-        self.session = by_link[link]
-        self:show_info()
+  end
+  self:fetch_threads()
+  local link = self.forge.link(self.repo, self.iid)
+  require("better-review.agents").sessions_of({ link }, function(by_link)
+    if not self.view.closed then
+      self.session = by_link[link]
+      self:show_info()
+    end
+  end)
+end
+
+---Looks for new commits and comments when the user comes back. Must not disturb: new commits are downloaded first,
+---nothing changes if the user is busy by then, and what fails is tried again the next time.
+function Review:look()
+  if self.looking then
+    return
+  end
+  self.looking = true
+  local before = self.mr
+  self.forge.mr(self.repo, self.iid, function(err, mr)
+    if err or self.view.closed then
+      self.looking = false
+      return
+    end
+    git.ensure(self.repo, self.forge, self.iid, { mr.base, mr.head }, function(failed)
+      self.looking = false
+      if not failed and not self.view.closed and self.mr == before and self:is_idle() then
+        self:take(mr, true)
       end
     end)
   end)
