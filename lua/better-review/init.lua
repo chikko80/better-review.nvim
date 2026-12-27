@@ -747,7 +747,8 @@ function Review:finish()
     if not self.merge or self.merge.state == "opened" then
       local ready, why = true, nil
       if known then
-        ready, why = require("better-review.merge").is_ready(self.merge, self:count_open())
+        why = select(2, require("better-review.merge").is_ready(self.merge, self:count_open()))
+        ready = why == "✓ ready" -- as the file list says: GitLab's status is from before `x` resolved the last thread
       end
       offer(ready and "Merge" or ("Merge (not ready: %s)"):format(why), function()
         local head = self.mr.head

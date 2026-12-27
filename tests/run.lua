@@ -1961,9 +1961,10 @@ test("S merges from inside of a review, with the same checks as the list", funct
   wait("newer", function() return said("Not merged, !5 has just changed") end)
   eq(asked, nil)
 
-  answer({})
+  answer({ detailedMergeStatus = "DISCUSSIONS_NOT_RESOLVED" }) -- what it was before the last thread was resolved
   vim.cmd("Review 5")
   wait("ready", function() return list_text():find("merge: ✓ ready", 1, true) end)
+  answer({})
   choose()
   eq(choices, { "Approve", "Merge" })
   wait("asked", function() return asked end)
