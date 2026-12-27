@@ -2,9 +2,9 @@
 
 Review GitLab merge requests and GitHub pull requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
-![The list of merge requests with what is ready to merge and what is reviewed, then one of them: next change, file reviewed, next file, one column](https://github.com/user-attachments/assets/a657b8e4-c902-4a88-99cb-e86134e27131)
+![The open merge requests below the Claude Code session that made them, filtered by what is ready, then one of them: next change, file reviewed, one column, and back to the list](https://github.com/user-attachments/assets/cc3639d9-3ab8-4c37-a8b5-6246b9ee0002)
 
-The list says what is ready to merge, and what you have reviewed. The project in these recordings is made up, waiting is cut short, and the yellow captions are only there.
+The [overview](#overview) says what is ready to merge, what you have reviewed, and which [Claude Code](https://claude.com/claude-code) session made it. There is also one of [all your projects](#all-projects). The projects in these recordings are made up, waiting is cut short, and the yellow captions are only there.
 
 What comes later is in [FEATURES.md](FEATURES.md). Handing comments to a running agent only works in the Rex terminal so far, everything else works in any terminal. Pull requests for others are welcome.
 
@@ -25,14 +25,14 @@ There is nothing to set up here: it asks the language servers of your own config
 
 ## Comments
 
-![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](https://github.com/user-attachments/assets/3f1c64e5-5041-47fe-b317-4613642bd73a)
+![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](https://github.com/user-attachments/assets/48793c36-41ec-4ccc-a9d5-c28828a1c0c4)
 
 A comment is posted right away, or, in a review (`R`), kept here until you send them all together (`S`).
 
 ## Features
 
-- An overview of the open merge requests, below the Claude Code session that made them; or open one by number or link
-- The same for [all your projects](#all-projects) at once, also as a popup in the Rex terminal
+- An [overview](#overview) of the open merge requests, below the Claude Code session that made them; or open one by number or link
+- The same for [all your projects](#all-projects) at once, also as a popup in the Rex terminal. The last list is there at once, and the first line says when the new one has come
 - Review your local changes, before there is a merge request (`:Review local`)
 - All files in one long scroll, side by side (both halves always move together) or in one column
 - The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
@@ -47,7 +47,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines, the answer comes in a floating window (`V`, then `a`)
-- Approve and merge
+- Approve and [merge](#can-it-be-merged), from the overview or inside of a review; it says what is still in the way
 - See the comments of others below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Only one file at a time (`\o`), if the long scroll is too much
 - Reviewed files with open threads stay open, also when you open the review again
@@ -132,6 +132,8 @@ To start with it where there is no session of nvim yet, call `vim.cmd("Review")`
 
 ### All projects
 
+![All projects: the list of the last time, then the new one, only what a session made, and a merge request of another project is opened](https://github.com/user-attachments/assets/b8683979-7301-4496-b0a5-0d3bc504f26f)
+
 `:Review all` shows the merge requests of several projects, each below its project, with the Claude Code session at the end of the line. The keys are the same, and `/` also finds the name of a project. The list of the last time is there at once, and changes when the new one has come.
 
 Which projects, and in this order:
@@ -167,7 +169,7 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 
 ## Local changes
 
-![Local changes with a comment on all of them, one on a file, and the list of both](https://github.com/user-attachments/assets/f10de05b-207d-4aec-9f6c-bf095bc7b9a1)
+![Local changes with a comment on all of them, one on a file, and the list of both](https://github.com/user-attachments/assets/00cf89e0-0f5b-43f8-a500-553daa4e2730)
 
 `C` comments on everything, `c` on the name of a file comments on that file, `A` lists the comments.
 
@@ -215,8 +217,6 @@ Then you pick the session. Those in the folder of the review come first, then th
 ## Keys
 
 They only exist inside the review. Everything else is normal vim: moving, `/`, visual mode, yank. `/` finds what is shown, not hidden lines or closed files. All of them [can be changed](#change-the-keys).
-
-The recordings on this page were made with other keys for some things, like `)` and `}`. What counts is this table.
 
 The defaults are the ones known from vim, diffview.nvim, octo.nvim and other review plugins, where there is one. Those that switch how the review looks start with `<localleader>`, which is `\` if you have not set it. The code cannot be edited here, so keys like `c`, `r` or `x` are free.
 
@@ -336,7 +336,7 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Since your last review
 
-![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](https://github.com/user-attachments/assets/64d94aef-6c25-477c-b49c-eb6aae676295)
+![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](https://github.com/user-attachments/assets/407fb791-6c19-458e-9c51-ab8ba46e2893)
 
 Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown.
 
@@ -344,13 +344,17 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 ### Can it be merged?
 
+![An open thread is in the way, also in the menu; it is resolved, then the merge request is merged from the menu](https://github.com/user-attachments/assets/2f890b18-6333-418d-98e2-73bb76f6f8b6)
+
 Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens; only the open threads change along with `x`.
 
 The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`.
 
 `/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
 
-There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready` (inside a review it is in the menu of `S`); it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
+There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it.
+
+Inside a review, merging is in the menu of `S`, which also says why it is not ready. Both ways only merge what is `✓ ready`. They ask first, say if you have not reviewed all of it, and here `Enter` is no. Then it is checked once more that it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 
