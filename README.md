@@ -1,5 +1,8 @@
 # better-review.nvim
 
+> By ~~software engineers~~ agent managers, for ~~software engineers~~ agent managers.\
+> *The agents write the code. You still have to read it.*
+
 Review GitLab merge requests and GitHub pull requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
 **Built for the [Rex](https://www.superlogical.com/rex) terminal:**
