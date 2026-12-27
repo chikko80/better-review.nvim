@@ -23,7 +23,7 @@ end
 
 local reviews = {} ---@type table<string, table> by merge request
 
-local USAGE = "Use :Review, :Review 90, :Review <link to a merge or pull request>, :Review local or, inside a review, :Review files"
+local USAGE = "Use :Review, :Review 90, :Review <link to a merge or pull request>, :Review all, :Review local or, inside a review, :Review files"
 
 ---How to see all commits again
 local function all_commits()
@@ -1241,21 +1241,35 @@ function M.open_local(dir)
 end
 
 ---The list of all open ones
-local function overview(repo)
-  local list = require("review.list")
+---@param repo table? nil: of all projects
+---@param popup boolean?
+local function overview(repo, popup)
+  local list, rex = require("review.list"), require("review.rex")
   list.show(repo, {
-    last = function(mr)
+    last = function(repo, mr)
       return store.read(id_of(repo, mr.iid), "reviewed").head
     end,
     hide_drafts = function(on)
       set("hide_drafts", on)
     end,
-    open = function(mr)
-      local from = vim.api.nvim_get_current_buf()
-      open(repo, mr.iid)
-      vim.b[reviews[id_of(repo, mr.iid)].view.buf.new].review_from = from
+    open = function(project, mr, done)
+      local function here()
+        local from = vim.api.nvim_get_current_buf()
+        open(project, mr.iid)
+        vim.b[reviews[id_of(project, mr.iid)].view.buf.new].review_from = from
+      end
+      if repo or not rex.is_here() then
+        return here()
+      end
+      rex.open(project, mr.iid, forge_of(project).link(project, mr.iid), here, function(err)
+        if err then
+          vim.notify(("Cannot open %s%d: %s"):format(forge_of(project).sign, mr.iid, err), vim.log.levels.ERROR)
+        elseif done then
+          done()
+        end
+      end)
     end,
-  })
+  }, popup)
 end
 
 ---The checkout of a linked project: here, or a folder in or next to this one.
@@ -1305,9 +1319,13 @@ function M.files()
   return true
 end
 
----@param arg string number, link, "local", "files", or empty for the list
-function M.command(arg)
+---@param arg string number, link, "all", "local", "files", or empty for the list
+---@param popup boolean? see list.show
+function M.command(arg, popup)
   arg = vim.trim(arg)
+  if arg == "all" then
+    return overview(nil, popup)
+  end
   if arg == "local" then
     return M.open_local(vim.fn.getcwd())
   elseif arg == "files" then

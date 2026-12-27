@@ -1,0 +1,137 @@
+-- The tabs of the Rex terminal: what runs in them, showing one, and opening a merge request in the nvim of its project.
+local git = require("review.git")
+local run = require("review.run")
+local M = {}
+local SCRIPTS = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))))) .. "/rex/"
+
+---@return boolean whether this nvim runs in Rex, and the user wants it to be used
+function M.is_here()
+  return vim.g.review_rex_tabs ~= false and vim.env.REX_BLOCK ~= nil and vim.fn.executable("rex") == 1
+end
+
+---@param cb fun(err: string?, sessions: { session_id: string, label: string? }[])
+function M.sessions(cb)
+  run({ "rex", "ls", "--json" }, { timeout = 5000 }, function(err, json)
+    local ok, data = pcall(vim.json.decode, json)
+    local list = ok and type(data) == "table" and data.sessions
+    cb(err or not list and "Rex gave no list of its sessions" or nil, list or {})
+  end)
+end
+
+---What runs in the foreground of each pane, in all sessions
+---@param cb fun(err: string?, tabs: { session: string, block: string, window: string, pid: integer, name: string, cwd: string }[])
+function M.tabs(cb)
+  M.sessions(function(err, sessions)
+    local tabs, waiting = {}, #sessions
+    if waiting == 0 then
+      return cb(err, tabs)
+    end
+    for _, session in ipairs(sessions) do -- a script only sees one session
+      run({ "rex", "do", "-s", session.session_id, SCRIPTS .. "tabs.lua" }, { timeout = 5000 }, function(failed, out)
+        err = err or failed
+        for block, window, pid, name, cwd in out:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t([^\t\n]*)\t([^\n]*)") do
+          table.insert(tabs, { session = session.session_id, block = block, window = window, pid = tonumber(pid), name = name, cwd = cwd })
+        end
+        waiting = waiting - 1
+        if waiting == 0 then
+          cb(#tabs == 0 and err or nil, tabs)
+        end
+      end)
+    end
+  end)
+end
+
+---@param cb fun(err: string?)
+function M.show(session, window, cb)
+  run({ "rex", "client", "ls", "--json" }, { timeout = 5000 }, function(_, json)
+    local ok, data = pcall(vim.json.decode, json)
+    local app = ok and vim.iter(data.clients or {}):find(function(client)
+      return vim.tbl_get(client, "info", "kind") == "app"
+    end)
+    if not app then
+      return cb("Rex does not say which window it has")
+    end
+    -- `rex focus` is not enough: each client has a tab of its own that it shows
+    run({ "rex", "-C", app.client_id, "do", "session.select", "session_id=" .. session, "window_id=" .. window }, { timeout = 5000 }, cb)
+  end)
+end
+
+---@param pid integer the one in the tab. The nvim that can be asked is a child of it.
+---@param cb fun(address: string?)
+local function address_of(pid, cb)
+  run({ "pgrep", "-P", tostring(pid) }, {}, function(_, out)
+    local pids = vim.split(out, "\n", { trimempty = true })
+    table.insert(pids, tostring(pid))
+    cb(vim.iter(vim.fn.serverlist({ peer = true })):find(function(address)
+      return vim.tbl_contains(pids, address:match("nvim%.(%d+)%.%d+$"))
+    end))
+  end)
+end
+
+---@param repo table
+---@param cb fun(err: string?)
+local function new_tab(repo, iid, cb)
+  M.sessions(function(err, sessions)
+    if err then
+      return cb(err)
+    end
+    local wanted = vim.g.review_rex_session
+    local session = wanted and vim.iter(sessions):find(function(other)
+      return other.label == wanted
+    end)
+    if wanted and not session then
+      return cb(("there is no Rex session named %s (vim.g.review_rex_session)"):format(wanted))
+    end
+    local cmd = vim.list_extend({ "rex", "do" }, session and { "-s", session.session_id } or {})
+    vim.list_extend(cmd, { SCRIPTS .. "new_tab.lua", "cwd=" .. repo.root, ("input=nvim '+Review %d'"):format(iid) })
+    run(cmd, { timeout = 5000 }, function(failed, out)
+      local in_session, window = out:match("(session:%S+)%s+(window:%S+)")
+      if failed or not window then
+        return cb(failed or "Rex did not say which tab is the new one")
+      end
+      -- shortcut: a fixed wait. Asked too early, the app does not know the new tab yet and shows an old one. Raise it if that happens
+      vim.defer_fn(function()
+        M.show(in_session, window, cb)
+      end, 300)
+    end)
+  end)
+end
+
+---Shows a merge request in the nvim that runs in its project, or in a new tab
+---@param link string
+---@param here fun() opens it in this nvim: it is the one of the project
+---@param cb fun(err: string?) after it is on the screen, not after `here`
+function M.open(repo, iid, link, here, cb)
+  M.tabs(function(err, tabs)
+    if err then
+      return cb(err)
+    end
+    local found
+    for _, tab in ipairs(tabs) do
+      if tab.name == "nvim" and git.is_same(git.repo(tab.cwd), repo) then
+        if tab.block == vim.env.REX_BLOCK then
+          return here()
+        elseif not found or tab.cwd == repo.root and found.cwd ~= repo.root then -- rather the main checkout than a worktree
+          found = tab
+        end
+      end
+    end
+    if not found then
+      return new_tab(repo, iid, cb)
+    end
+    address_of(found.pid, function(address)
+      if not address then
+        return cb("the nvim in " .. found.cwd .. " cannot be reached")
+      end
+      local expr = ("luaeval('vim.schedule(function() vim.cmd.stopinsert() vim.cmd.Review(_A) end)', '%s')"):format((link:gsub("'", "''")))
+      run({ "nvim", "--server", address, "--remote-expr", expr }, { timeout = 3000 }, function(failed)
+        if failed then
+          return cb(("the nvim in %s does not answer: %s"):format(found.cwd, failed))
+        end
+        M.show(found.session, found.window, cb)
+      end)
+    end)
+  end)
+end
+
+return M

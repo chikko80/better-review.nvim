@@ -252,7 +252,7 @@ end)
 test("picks from the open merge requests", function()
   fake_wt("exit 1\n")
   local function answer(list)
-    write(temp .. "/list.json", vim.json.encode({ data = { project = { mergeRequests = { nodes = list } } } }))
+    write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = list } } } }))
   end
   local store, id = require("review.store"), "gitlab.example.com/acme/web/shop!"
   store.write(id .. "7", "reviewed", { head = "abc" })
@@ -400,7 +400,7 @@ test("the list: which Claude session made it", function()
     { pid = 42, kind = "interactive", name = "cart renamed", sessionId = "one", cwd = repo, status = "busy" },
   })), true)
   local function answer(iids)
-    write(temp .. "/list.json", vim.json.encode({ data = { project = { mergeRequests = { nodes = vim.tbl_map(function(iid)
+    write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = vim.tbl_map(function(iid)
       return { iid = iid, title = "T" .. iid, author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE" }
     end, iids) } } } }))
   end
@@ -506,6 +506,151 @@ esac
   vim.fn.delete(temp .. "/home/.claude-work", "rf")
   require("review.store").write("logs", nil, vim.empty_dict())
   vim.cmd.cd(repo)
+end)
+
+test("the list of all projects: from the settings and from Rex, and opening one there", function()
+  local projects, list = {}, {}
+  for _, name in ipairs({ "api", "blog", "cart", "docs", "edge", "font" }) do
+    local dir = temp .. "/all/" .. name
+    vim.fn.mkdir(dir, "p")
+    sh(dir, "git", "init", "-qb", "main")
+    sh(dir, "git", "remote", "add", "origin", "git@gitlab.example.com:acme/" .. name .. ".git")
+    projects[name] = vim.uv.fs_realpath(dir)
+  end
+  sh(projects.api, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x", "--allow-empty")
+  sh(projects.api, "git", "worktree", "add", "-q", temp .. "/all/api-worktree", "-b", "other")
+  local function mrs(...)
+    return { mergeRequests = { nodes = vim.tbl_map(function(mr)
+      return { iid = mr[1], title = mr[2], author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE" }
+    end, { ... }) } }
+  end
+  -- Sorted by name, five in one call: the sixth is p6 in the second one
+  list = { p1 = mrs({ 7, "Seven" }, { 5, ("Long "):rep(60) }), p2 = mrs(), p3 = mrs({ 5, "Five" }), p4 = mrs(), p5 = vim.NIL, p6 = mrs({ 1, "One" }) }
+  write(temp .. "/list.json", vim.json.encode({ data = list }))
+
+  local tabs = temp .. "/tabs"
+  local function tab(block, program, dir)
+    return table.concat({ block, "window:" .. block, "77", program, dir }, "\t")
+  end
+  write(tabs, table.concat({ tab("b1", "zsh", temp .. "/all/api-worktree"), tab("b2", "claude", projects.api), tab("b3", "nvim", projects.cart),
+    tab("b4", "nvim", projects.cart), tab("b5", "zsh", temp), tab("b6", "nvim", projects.edge) }, "\n") .. "\n")
+  write(temp .. "/bin/rex", ([[#!/bin/sh
+case "$*" in
+  "ls --json") echo '{"sessions":[{"session_id":"session:1","label":"Work"}]}';;
+  *tabs.lua) cat %s;;
+  *new_tab.lua*) echo "$@" >> %s; printf 'session:1\twindow:new\n';;
+  "client ls --json") echo '{"clients":[{"client_id":"c1","info":{"kind":"app"}}]}';;
+  *) echo "$@" >> %s;;
+esac
+]]):format(tabs, temp .. "/rex.log", temp .. "/rex.log"), true)
+  local function told()
+    local ok, lines = pcall(vim.fn.readfile, temp .. "/rex.log")
+    os.remove(temp .. "/rex.log")
+    return ok and lines or {}
+  end
+  local function names()
+    local out = {}
+    require("review.projects").find(function(err, repos)
+      eq(err, nil)
+      out = vim.tbl_map(function(r) return vim.fs.basename(r.path) .. (r.root == projects[vim.fs.basename(r.path)] and "" or " in " .. r.root) end, repos)
+    end)
+    wait("projects", function() return #out > 0 end)
+    return out
+  end
+  vim.g.review_projects = { projects.font, projects.blog, projects.docs, temp .. "/not there", projects.font .. "/" }
+  vim.env.REX_BLOCK = nil
+  eq(names(), { "blog", "docs", "font" })
+  vim.env.REX_BLOCK = "b0"
+  eq(names(), { "api", "blog", "cart", "docs", "edge", "font" }) -- a worktree is not a project of its own
+  vim.g.review_rex_tabs = "nvim"
+  eq(names(), { "blog", "cart", "docs", "edge", "font" })
+  vim.g.review_rex_tabs = false
+  eq(names(), { "blog", "docs", "font" })
+  vim.g.review_rex_tabs = nil
+
+  local function text()
+    return table.concat(vim.api.nvim_buf_get_lines(0, 2, -1, false), "\n")
+  end
+  vim.cmd("Review all")
+  wait("all", function() return text():find("font  1", 1, true) end)
+  assert(text():find("^\n api  2\n   !7  .-Seven  %(Bo%)\n   !5  .-Long Lo.-…  %(Bo%)\n\n cart  1\n   !5  .-Five  %(Bo%)\n\n edge\n GitLab gave no list.-\n\n font  1\n   !1 .-\n\n Nothing open: blog, docs$"), text())
+  for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 2, -1, false)) do
+    assert(vim.fn.strdisplaywidth(l) <= vim.api.nvim_win_get_width(0), l)
+  end
+  assert(line():find("Seven", 1, true), line())
+
+  -- The same number in two projects: the cursor stays on its own
+  vim.fn.search("Five")
+  keys("<C-d>")
+  keys("<C-d>")
+  assert(line():find("Five", 1, true), line())
+  keys("/")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "cart" })
+  vim.api.nvim_exec_autocmds("TextChangedI", { buffer = 0 })
+  keys("<CR>")
+  assert(text():find("^\n cart  1\n[^\n]+Five  %(Bo%)$"), text())
+  keys("<Esc>")
+
+  -- No nvim runs in it: a new tab. In the session of the settings, or the one of this nvim
+  told()
+  vim.fn.search("One")
+  keys("<CR>")
+  wait("new tab", function() return vim.fn.filereadable(temp .. "/rex.log") == 1 and #vim.fn.readfile(temp .. "/rex.log") == 2 end)
+  local lines = told()
+  assert(lines[1]:find("^do /.*/rex/new_tab.lua cwd=" .. vim.pesc(projects.font) .. " input=nvim '%+Review 1'$"), lines[1])
+  eq(lines[2], "-C c1 do session.select session_id=session:1 window_id=window:new")
+  vim.g.review_rex_session = "nobody"
+  messages = {}
+  keys("<CR>")
+  wait("no such session", function() return said("no Rex session named nobody") end)
+  vim.g.review_rex_session = "Work"
+  keys("<CR>")
+  wait("new tab", function() return vim.fn.filereadable(temp .. "/rex.log") == 1 and #vim.fn.readfile(temp .. "/rex.log") == 2 end)
+  assert(vim.startswith(told()[1], "do -s session:1 /"))
+
+  -- An nvim runs in it: that one is asked
+  local peers = vim.fn.serverlist
+  write(temp .. "/bin/pgrep", "#!/bin/sh\necho 78\n", true)
+  write(temp .. "/bin/nvim", "#!/bin/sh\necho \"nvim $@\" >> " .. temp .. "/rex.log\n", true)
+  vim.fn.serverlist = function() return { "/run/nvim.77/nvim.12.0", "/run/x/nvim.78.0" } end
+  vim.fn.search("Five")
+  keys("<CR>")
+  wait("asked", function() return vim.fn.filereadable(temp .. "/rex.log") == 1 and #vim.fn.readfile(temp .. "/rex.log") == 2 end)
+  lines = told()
+  assert(lines[1]:find("nvim --server /run/x/nvim.78.0 --remote-expr", 1, true) and lines[1]:find("https://gitlab.example.com/acme/cart/-/merge_requests/5", 1, true), lines[1])
+  eq(lines[2], "-C c1 do session.select session_id=session:1 window_id=window:b3")
+
+  -- Next time the last list is there at once
+  vim.cmd("bwipeout")
+  vim.cmd("Review")
+  vim.cmd("Review all")
+  assert(text():find("Seven", 1, true), text())
+  wait("loaded", function() return not vim.fn.getline(1):find("loading", 1, true) end)
+
+  -- Without Rex it opens here
+  vim.env.REX_BLOCK = nil
+  vim.fn.search("One")
+  keys("<CR>")
+  assert(list_text():find("!1", 1, true), list_text())
+  keys("q")
+  eq(vim.api.nvim_buf_get_name(0), "review://overview")
+
+  vim.cmd("bwipeout")
+  vim.fn.serverlist = peers
+  vim.g.review_projects, vim.g.review_rex_session = nil, nil
+  for _, name in ipairs({ "rex", "pgrep", "nvim" }) do
+    os.remove(temp .. "/bin/" .. name)
+  end
+  vim.cmd.cd(repo)
+end)
+
+test("nvim +Review 5: on top of the session a config loads at the start", function()
+  fake_wt("exit 1\n")
+  write(temp .. "/start.vim", "cd " .. repo .. "\nsilent! %bwipeout\nedit src/cart.lua\ndoautoall SessionLoadPost\n")
+  local out = vim.system({ vim.v.progpath, "--clean", "--headless", "--cmd", "set rtp^=" .. root, "+Review 5", "+source " .. temp .. "/start.vim",
+    "+lua vim.wait(3000, function() return vim.fn.search('line ten', 'nw') > 0 end) io.stdout:write(vim.api.nvim_buf_get_name(0), ' ', vim.fn.bufexists('src/cart.lua'))", "+qa!" },
+    { cwd = repo, timeout = 10000 }):wait().stdout
+  assert(out:find("^review://new/%d+ 1$"), out)
 end)
 
 test("after :restart only the empty tabs of the session are closed", function()
@@ -3744,6 +3889,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
     assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+      or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")
       or vim.startswith(call, "api graphql -f query=mutation(") and call:find("mergeRequestSetDraft", 1, true), call)
   end

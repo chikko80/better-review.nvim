@@ -38,35 +38,49 @@ function M.cache(repo, iid, mr)
   vim.fn.writefile({ vim.json.encode(mr) }, path)
 end
 
-local OPEN_MRS = "query($path: ID!) { project(fullPath: $path) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
+local OPEN_MRS = "project(fullPath: $p%d) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
   .. "iid title targetBranch draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
-  .. "headPipeline { status } author { name } } } } }"
+  .. "headPipeline { status } author { name } } } }"
+local AT_ONCE = 5 -- GitLab refuses to answer more than 6 such projects in one call
 
----The open merge requests, last changed first.
----@param cb fun(err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, merge: table, open: integer }[]?)
-function M.open_mrs(repo, cb)
-  -- shortcut: the newest 100 only, read more pages once a project has more open ones
-  run({ "glab", "api", "graphql", "-f", "query=" .. OPEN_MRS, "-f", "path=" .. repo.path }, { cwd = repo.root }, function(err, out)
-    if err then
-      return cb(err)
+---The open merge requests of projects on the same host, last changed first.
+---@param repos table[]
+---@param cb fun(answers: { err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, merge: table, open: integer }[]? }[]) one for each project
+function M.open_mrs(repos, cb)
+  -- shortcut: the newest 100 of each only, read more pages once a project has more open ones
+  local answers = {}
+  local function ask(first) -- one call after the other: glab fails if another one renews its login at the same moment
+    if first > #repos then
+      return cb(answers)
     end
-    local ok, answer = pcall(vim.json.decode, out, { luanil = { object = true } })
-    local list = ok and vim.tbl_get(answer, "data", "project", "mergeRequests", "nodes")
-    if not list then
-      return cb("GitLab gave no list of merge requests")
+    local last = math.min(first + AT_ONCE - 1, #repos)
+    local variables, fields, args = {}, {}, {}
+    for i = first, last do
+      table.insert(variables, ("$p%d: ID!"):format(i))
+      table.insert(fields, ("p%d: %s"):format(i, OPEN_MRS:format(i)))
+      vim.list_extend(args, { "-f", ("p%d=%s"):format(i, repos[i].path) })
     end
-    cb(nil, vim.tbl_map(function(mr)
-      return {
-        iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha, target = mr.targetBranch,
-        open = (mr.resolvableDiscussionsCount or 0) - (mr.resolvedDiscussionsCount or 0),
-        merge = { -- see merge.lua
-          state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
-          status = mr.detailedMergeStatus and mr.detailedMergeStatus:lower(),
-          pipeline = mr.headPipeline and mr.headPipeline.status and mr.headPipeline.status:lower(),
-        },
-      }
-    end, list))
-  end)
+    local query = ("query(%s) { %s }"):format(table.concat(variables, ", "), table.concat(fields, " "))
+    run(vim.list_extend({ "glab", "api", "graphql", "-f", "query=" .. query }, args), { cwd = repos[first].root }, function(err, out)
+      local ok, answer = pcall(vim.json.decode, out, { luanil = { object = true } })
+      for i = first, last do
+        local list = not err and ok and vim.tbl_get(answer, "data", "p" .. i, "mergeRequests", "nodes")
+        answers[i] = not list and { err = err or "GitLab gave no list of merge requests" } or { mrs = vim.tbl_map(function(mr)
+          return {
+            iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha, target = mr.targetBranch,
+            open = (mr.resolvableDiscussionsCount or 0) - (mr.resolvedDiscussionsCount or 0),
+            merge = { -- see merge.lua
+              state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
+              status = mr.detailedMergeStatus and mr.detailedMergeStatus:lower(),
+              pipeline = mr.headPipeline and mr.headPipeline.status and mr.headPipeline.status:lower(),
+            },
+          }
+        end, list) }
+      end
+      ask(last + 1)
+    end)
+  end
+  ask(1)
 end
 
 ---Sets where a thread is

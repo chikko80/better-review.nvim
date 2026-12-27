@@ -1,14 +1,23 @@
 -- The overview: a buffer with the open merge requests (on GitHub pull requests), below the Claude session that made them.
+-- That of all projects has them below their project, with the session behind them.
 local forge_of = require("review.forge")
 local agents = require("review.agents")
 local keymap = require("review.keys")
+local git = require("review.git")
 local status = require("review.status")
+local store = require("review.store")
 local M = {}
 local api = vim.api
 local NAME = "review://overview"
 local ns = api.nvim_create_namespace("review.overview")
 
----@type { repo: table, on: table, mrs: table[]?, sessions: table<string, table>, rows: table<integer, { mr: table?, session: table? }>, filter: string?, err: string? }
+---@class review.Project
+---@field repo table
+---@field mrs table[]? nil: not loaded yet
+---@field err string?
+---@field loads integer?
+
+---@type { all: boolean, popup: boolean, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, running: integer, err: string?, before: integer? }
 local shown -- there is one overview: a second :Review in another project takes its place
 
 local function text_of(parts)
@@ -21,29 +30,45 @@ local function width_of(parts)
   return vim.fn.strdisplaywidth(text_of(parts)) + 2 * (#parts - 1)
 end
 
----Sets the `columns` of all. Each has parts: text and highlight group
----@param last fun(mr: table): string? the newest commit the user has reviewed
----@param sign string "!" or "#"
+---@param text string
+---@param wide integer
+local function cut(text, wide)
+  if vim.fn.strdisplaywidth(text) <= wide then
+    return text
+  end
+  return vim.fn.strcharpart(text, 0, wide - 1) .. "…"
+end
+
+---The merge requests to show, with their `columns`. Each has parts: text and highlight group
+---@return { mr: table, project: review.Project, session: table?, columns: table[] }[]
 ---@return integer[] wide
-local function set_columns(mrs, last, sign)
-  local wide = { 0, 0, 0 }
-  for _, mr in ipairs(mrs) do
-    local head = last(mr)
-    mr.columns = {
-      { { sign .. mr.iid } },
+local function entries_of(projects, hide_drafts)
+  local wide, entries = { 0, 0, 0 }, {}
+  for _, project in ipairs(projects) do
+    local forge = forge_of(project.repo)
+    for _, mr in ipairs(project.mrs or {}) do
+      if not (hide_drafts and mr.merge.draft) then
+        table.insert(entries, { mr = mr, project = project, session = shown.sessions[forge.link(project.repo, mr.iid)] })
+      end
+    end
+  end
+  for _, entry in ipairs(entries) do
+    local mr, head = entry.mr, shown.on.last(entry.project.repo, entry.mr)
+    entry.columns = {
+      { { forge_of(entry.project.repo).sign .. mr.iid } },
       { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } },
       require("review.merge").lines(mr.merge, mr.open),
     }
-    for i, parts in ipairs(mr.columns) do
+    for i, parts in ipairs(entry.columns) do
       wide[i] = math.max(wide[i], width_of(parts))
     end
   end
-  return wide
+  return entries, wide
 end
 
 ---Switches one between draft and ready, after asking
-local function toggle_draft(mr)
-  local repo = shown.repo
+local function toggle_draft(row)
+  local mr, repo = row.mr, row.project.repo
   local draft, forge = not mr.merge.draft, forge_of(repo)
   local name = forge.sign .. mr.iid
   local question = (draft and "Make this a draft on %s?" or "Mark this as ready on %s, for everyone?"):format(forge.name)
@@ -56,13 +81,14 @@ local function toggle_draft(mr)
       return finish(("%s did not change %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
     end
     finish(("%s is %s"):format(name, draft and "a draft" or "ready"))
-    M.load()
+    M.load({ row.project })
   end)
 end
 
 ---Merges one that is ready, after asking
-local function merge(mr)
-  local repo, reviewed = shown.repo, shown.on.last(mr) == mr.head
+local function merge(row)
+  local mr, repo = row.mr, row.project.repo
+  local reviewed = shown.on.last(repo, mr) == mr.head
   local iid, head, forge = mr.iid, mr.head, forge_of(repo)
   local name = forge.sign .. iid
   local function is_ready(now, say)
@@ -81,7 +107,7 @@ local function merge(mr)
     return
   end
   local finish = status.start(("Merging %s…"):format(name), true, forge.name)
-  M.load(function(load_err, mrs) -- the list may be old
+  M.load({ row.project }, function(load_err, mrs) -- the list may be old
     if load_err then
       return finish(("Not merged, %s could not be checked: %s"):format(name, load_err), vim.log.levels.ERROR)
     end
@@ -100,25 +126,25 @@ local function merge(mr)
         return finish(("%s did not merge %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
       end
       finish(("Merged %s into %s"):format(name, mr.target), nil, true)
-      M.load()
+      M.load({ row.project })
     end, now.method)
   end)
 end
 
----@return table[] in the order of the newest change, those without a session last
-local function groups(mrs)
-  local forge, out, by_name, rest = forge_of(shown.repo), {}, {}, { mrs = {} }
-  for _, mr in ipairs(mrs) do
-    local session = shown.sessions[forge.link(shown.repo, mr.iid)]
+---@return { session: table?, entries: table[] }[] in the order of the newest change, those without a session last
+local function by_session(entries)
+  local out, by_name, rest = {}, {}, { entries = {} }
+  for _, entry in ipairs(entries) do
+    local session = entry.session
     local group = session and by_name[session.name] or not session and rest
     if not group then
-      group = { session = session, mrs = {} }
+      group = { session = session, entries = {} }
       by_name[session.name] = group
       table.insert(out, group)
     end
-    table.insert(group.mrs, mr)
+    table.insert(group.entries, entry)
   end
-  if #rest.mrs > 0 then
+  if #rest.entries > 0 then
     table.insert(out, rest)
   end
   return out
@@ -140,14 +166,21 @@ local function matches(text, filter)
   end)
 end
 
----@param back_to integer? where the cursor was when the user left
+---@param row table? see shown.rows
+---@return string?
+local function link_of(row)
+  return row and row.mr and forge_of(row.project.repo).link(row.project.repo, row.mr.iid)
+end
+
+---@param back_to string? link of the one the cursor was on when the user left
 ---@param to_top boolean? cursor on the first one
 local function render(back_to, to_top)
   local buf = buffer()
   if not buf then
     return
   end
-  local forge, hidden = forge_of(shown.repo), vim.g.review_hide_drafts == true
+  local hidden, projects = vim.g.review_hide_drafts == true, shown.projects
+  local what = shown.all and "merge request" or forge_of(projects[1].repo).what
   local lines, marks, rows = {}, {}, {}
   ---@param parts { [1]: string, [2]: string? }[] text and highlight group
   local function add(parts, row)
@@ -161,60 +194,115 @@ local function render(back_to, to_top)
     lines[#lines + 1] = text
     rows[#lines] = row
   end
+  local function add_error(err, old)
+    add({ { " " .. (old and "Not up to date: " or "") .. err:gsub("%s*\n%s*", " "), "ReviewRed" } })
+  end
 
-  add({ { (" Open %ss · %s"):format(forge.what, vim.fs.basename(shown.repo.path)), "ReviewPath" }, { hidden and "  no drafts" or "", "ReviewMuted" },
-    { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" } })
+  add({ { (" Open %ss · %s"):format(what, shown.all and "all projects" or vim.fs.basename(projects[1].repo.path)), "ReviewPath" }, { hidden and "  no drafts" or "", "ReviewMuted" },
+    { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" },
+    { shown.all and shown.running > 0 and "  loading…" or "", "ReviewMuted" } })
   add({ { (" %s open · %s filter · %s go to the Claude session · %s %s drafts · %s draft/ready · %s merge"):format(keymap.show("list_open"), keymap.show("list_filter"), keymap.show("session"),
     keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge")), "ReviewMuted" } })
   if shown.err then
-    add({ { " " .. (shown.mrs and "Not up to date: " or "") .. shown.err:gsub("%s*\n%s*", " "), "ReviewRed" } })
+    add_error(shown.err)
   end
-  local mrs = vim.tbl_filter(function(mr)
-    return not (hidden and mr.merge.draft)
-  end, shown.mrs or {})
-  if #mrs == 0 and (shown.mrs or not shown.err) then
-    add({ { "" } })
-    add({ { not shown.mrs and " Loading…" or #shown.mrs > 0 and " Only drafts" or (" No open %ss"):format(forge.what), "ReviewMuted" } })
+  local entries, wide = entries_of(projects, hidden)
+  local any = #entries > 0
+  if shown.filter and any then
+    entries = vim.tbl_filter(function(entry)
+      local session = entry.session
+      local words = { entry.mr.title, entry.mr.author, session and session.name .. " " .. agents.status(session)[1] or "no Claude session",
+        shown.all and vim.fs.basename(entry.project.repo.path) or "" }
+      return matches(table.concat(vim.list_extend(words, vim.tbl_map(text_of, entry.columns)), " "), shown.filter)
+    end, entries)
   end
-  local wide = set_columns(mrs, shown.on.last, forge.sign)
-  if shown.filter and #mrs > 0 then
-    mrs = vim.tbl_filter(function(mr)
-      local session = shown.sessions[forge.link(shown.repo, mr.iid)]
-      local words = { mr.title, mr.author, session and session.name .. " " .. agents.status(session)[1] or "no Claude session" }
-      return matches(table.concat(vim.list_extend(words, vim.tbl_map(text_of, mr.columns)), " "), shown.filter)
-    end, mrs)
-    if #mrs == 0 then
-      add({ { "" } })
-      add({ { " Nothing matches", "ReviewMuted" } })
-    end
-  end
-  for _, group in ipairs(groups(mrs)) do
-    local session = group.session
-    add({ { "" } })
-    if session then
-      add({ { " " .. session.name, "ReviewHeader" }, { "  " }, agents.status(session) }, { session = session })
-    elseif next(shown.sessions) then
-      add({ { " no Claude session", "ReviewMuted" } })
-    end
-    for _, mr in ipairs(group.mrs) do
-      local parts = { { "   " } }
-      for i, column in ipairs(mr.columns) do
-        for _, part in ipairs(column) do
-          vim.list_extend(parts, { part, { "  " } })
-        end
-        table.insert(parts, { (" "):rep(wide[i] - width_of(column)) })
+
+  ---@param title_wide integer? puts the session behind the title, which gets so much room
+  local function add_entry(entry, title_wide)
+    local parts = { { "   " } }
+    for i, column in ipairs(entry.columns) do
+      for _, part in ipairs(column) do
+        vim.list_extend(parts, { part, { "  " } })
       end
-      table.insert(parts, { (mr.title:gsub("^Draft: ", "")) }) -- the column says draft
-      table.insert(parts, { ("  (%s)"):format(mr.author), "ReviewMuted" })
-      add(parts, { mr = mr, session = session })
+      table.insert(parts, { (" "):rep(wide[i] - width_of(column)) })
     end
+    local title, author = entry.mr.title:gsub("^Draft: ", ""), ("  (%s)"):format(entry.mr.author) -- the column says draft
+    if title_wide then
+      title = cut(title, math.max(10, title_wide - vim.fn.strdisplaywidth(author)))
+    end
+    vim.list_extend(parts, { { title }, { author, "ReviewMuted" } })
+    if title_wide and entry.session then
+      local state = agents.status(entry.session)
+      vim.list_extend(parts, { { (" "):rep(title_wide - vim.fn.strdisplaywidth(title .. author) + 2) }, { entry.session.name, "ReviewHeader" }, { " · " .. state[1], state[2] } })
+    end
+    add(parts, { mr = entry.mr, project = entry.project, session = entry.session })
+  end
+
+  if shown.all then
+    -- The titles get the room that is left, so that the sessions are in one column and on the screen
+    local titles, sessions = 0, 0
+    for _, entry in ipairs(entries) do
+      titles = math.max(titles, vim.fn.strdisplaywidth(entry.mr.title:gsub("^Draft: ", "") .. entry.mr.author) + 4)
+      sessions = math.max(sessions, entry.session and vim.fn.strdisplaywidth(entry.session.name .. agents.status(entry.session)[1]) + 5 or 0)
+    end
+    local win = vim.fn.win_findbuf(buf)[1]
+    local room = (win and api.nvim_win_get_width(win) or vim.o.columns) - 3 - wide[1] - wide[2] - wide[3] - 6 - sessions - 1
+    titles = math.min(titles, math.max(30, room))
+    local none = {}
+    for _, project in ipairs(projects) do
+      local own = vim.tbl_filter(function(entry) return entry.project == project end, entries)
+      local name = vim.fs.basename(project.repo.path)
+      if #own > 0 or project.err and not shown.filter then
+        add({ { "" } })
+        add({ { " " .. name, "ReviewHeader" }, { #own > 0 and "  " .. #own or "", "ReviewMuted" } })
+        if project.err then
+          add_error(project.err, project.mrs)
+        end
+        for _, entry in ipairs(own) do
+          add_entry(entry, titles)
+        end
+      elseif project.mrs and not shown.filter then
+        table.insert(none, name)
+      end
+    end
+    if #none > 0 then
+      add({ { "" } })
+      add({ { (hidden and " Only drafts, or nothing open: " or " Nothing open: ") .. table.concat(none, ", "), "ReviewMuted" } })
+    elseif #projects == 0 and shown.running == 0 then
+      add({ { "" } })
+      add({ { " No projects. Put their folders in vim.g.review_projects", "ReviewMuted" } })
+    end
+  else
+    local project = projects[1]
+    if project.err then
+      add_error(project.err, project.mrs)
+    end
+    if not any and (project.mrs or not project.err) then
+      add({ { "" } })
+      add({ { not project.mrs and " Loading…" or #project.mrs > 0 and " Only drafts" or (" No open %ss"):format(what), "ReviewMuted" } })
+    end
+    for _, group in ipairs(by_session(entries)) do
+      add({ { "" } })
+      if group.session then
+        add({ { " " .. group.session.name, "ReviewHeader" }, { "  " }, agents.status(group.session) }, { session = group.session })
+      elseif next(shown.sessions) then
+        add({ { " no Claude session", "ReviewMuted" } })
+      end
+      for _, entry in ipairs(group.entries) do
+        add_entry(entry)
+      end
+    end
+  end
+  if any and #entries == 0 then
+    add({ { "" } })
+    add({ { " Nothing matches", "ReviewMuted" } })
   end
 
   -- The cursor stays on its merge request, at first it is on the newest one
   local cursors = {}
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     local lnum = api.nvim_win_get_cursor(win)[1]
-    cursors[win] = { lnum = lnum, iid = back_to or vim.tbl_get(shown.rows, lnum, "mr", "iid") }
+    cursors[win] = { lnum = lnum, link = back_to or link_of(shown.rows[lnum]) }
   end
   local first = to_top or not next(shown.rows)
   shown.rows = rows
@@ -228,8 +316,8 @@ local function render(back_to, to_top)
   for win, cursor in pairs(cursors) do
     local at
     for lnum = 1, #lines do
-      local mr = rows[lnum] and rows[lnum].mr
-      if mr and (first and not at or not first and mr.iid == cursor.iid) then
+      local link = link_of(rows[lnum])
+      if link and (first and not at or not first and link == cursor.link) then
         at = lnum
       end
     end
@@ -237,65 +325,149 @@ local function render(back_to, to_top)
   end
 end
 
----Asks for the merge requests and the sessions again
----@param done fun(err: string?, mrs: table[]?)?
----@param tries integer? how often to ask again while GitHub is checking
-function M.load(done, tries)
-  local this = shown
-  this.loads = (this.loads or 0) + 1
-  this.running = (this.running or 0) + 1
-  local number, forge = this.loads, forge_of(this.repo)
-  local function again(ms, left_tries)
-    vim.defer_fn(function()
-      if this == shown and number == this.loads and buffer() and #vim.fn.win_findbuf(buffer()) > 0 then
-        M.load(nil, left_tries)
-      end
-    end, ms)
+---Asks which sessions made these, and shows it
+---@param links string[]
+local function name_sessions(this, links, done)
+  agents.sessions_of(links, function(sessions)
+    for _, link in ipairs(links) do
+      this.sessions[link] = sessions[link]
+    end
+    done()
+  end)
+end
+
+---@param projects review.Project[]
+local function links_of(projects)
+  local links = {}
+  for _, project in ipairs(projects) do
+    for _, mr in ipairs(project.mrs or {}) do
+      table.insert(links, forge_of(project.repo).link(project.repo, mr.iid))
+    end
   end
-  forge.open_mrs(this.repo, function(err, mrs)
-    this.running = this.running - 1
-    if done then
-      done(err, mrs)
+  return links
+end
+
+---So that the next one has something to show at once
+local function save()
+  store.write("projects", nil, { list = vim.tbl_map(function(project)
+    return { repo = project.repo, mrs = project.mrs }
+  end, shown.projects) })
+end
+
+---Asks for the merge requests and the sessions again
+---@param projects review.Project[]
+---@param done fun(err: string?, mrs: table[]?)? for the first project
+---@param tries integer? how often to ask again while GitHub is checking
+function M.load(projects, done, tries)
+  local this = shown
+  local by_host = {}
+  for _, project in ipairs(projects) do
+    project.loads = (project.loads or 0) + 1
+    by_host[project.repo.host] = by_host[project.repo.host] or {}
+    table.insert(by_host[project.repo.host], project)
+  end
+  for _, group in pairs(by_host) do
+    local numbers = vim.tbl_map(function(project) return project.loads end, group)
+    local function again(ms, list, left_tries)
+      vim.defer_fn(function()
+        list = vim.tbl_filter(function(project)
+          return vim.tbl_contains(this.projects, project) and project.loads == numbers[vim.fn.index(group, project) + 1]
+        end, list)
+        if #list > 0 and this == shown and buffer() and #vim.fn.win_findbuf(buffer()) > 0 then
+          M.load(list, nil, left_tries)
+        end
+      end, ms)
     end
-    local function show()
-      if this == shown and number == this.loads then -- else a later one is on its way
-        this.err, this.mrs = err, mrs or this.mrs
-        render()
+    this.running = this.running + 1
+    forge_of(group[1].repo).open_mrs(vim.tbl_map(function(project) return project.repo end, group), function(answers)
+      this.running = this.running - 1
+      if done then
+        done(answers[1].err, answers[1].mrs)
       end
-    end
-    if err and not tries then
-      again(1000, 5) -- glab fails if another one renews its login at the same moment
-    end
-    if err or #mrs == 0 then
-      return show()
-    end
-    agents.sessions_of(vim.tbl_map(function(mr)
-      return forge.link(this.repo, mr.iid)
-    end, mrs), function(sessions)
-      this.sessions = sessions
-      show()
+      local failed, checking = {}, {}
+      for i, project in ipairs(group) do
+        local answer = answers[i]
+        if answer.err then
+          table.insert(failed, project)
+        elseif vim.iter(answer.mrs):any(function(mr) return mr.merge.by and require("review.merge").is_checking(mr.merge) end) then
+          table.insert(checking, project)
+        end
+      end
+      if #failed > 0 and not tries then
+        again(1000, failed, 5) -- glab fails if another one renews its login at the same moment
+      end
+      -- GitHub only starts to look whether something can be merged when it is asked, and that takes some seconds
+      if #checking > 0 and (tries or 5) > 0 then
+        again(2000, checking, (tries or 5) - 1)
+      end
+      local function show()
+        for i, project in ipairs(group) do
+          if project.loads == numbers[i] then -- else a later one is on its way
+            project.err, project.mrs = answers[i].err, answers[i].mrs or project.mrs
+          end
+        end
+        if this == shown then
+          render()
+          if this.all then
+            save()
+          end
+        end
+      end
+      local links = {}
+      for i, project in ipairs(group) do
+        vim.list_extend(links, links_of({ { repo = project.repo, mrs = answers[i].mrs } }))
+      end
+      if #links == 0 then
+        return show()
+      end
+      name_sessions(this, links, show)
     end)
-    -- GitHub only starts to look whether something can be merged when it is asked, and that takes some seconds
-    tries = tries or 5
-    if tries > 0 and vim.iter(mrs):any(function(mr)
-      return mr.merge.by and require("review.merge").is_checking(mr.merge)
-    end) then
-      again(2000, tries - 1)
+  end
+end
+
+---Asks for everything again: in the overview of all projects also for the projects
+local function refresh()
+  local this = shown
+  if this.running > 0 then
+    return
+  elseif not this.all then
+    return M.load(this.projects)
+  end
+  this.running = 1
+  render()
+  require("review.projects").find(function(err, repos)
+    this.running = this.running - 1
+    this.err = err
+    if not err or #this.projects == 0 then
+      this.projects = vim.tbl_map(function(repo)
+        local old = vim.iter(this.projects):find(function(project) return git.is_same(project.repo, repo) end) or {}
+        old.repo = repo
+        return old
+      end, repos)
+    end
+    M.load(this.projects)
+    if this == shown then
+      render()
     end
   end)
 end
 
----@param what "mr"|"session"
-local function on_row(what, fn)
+---@param fn fun(row: table) with a merge request in it
+local function on_mr(fn)
   return function()
-    local row = shown.rows[vim.fn.line(".")] or {}
-    if row[what] or row.mr then
-      fn(row[what])
+    local row = shown.rows[vim.fn.line(".")]
+    if row and row.mr then
+      fn(row)
     end
   end
 end
 
-local left -- the merge request the cursor was on when the user left
+local left -- link of the merge request the cursor was on when the user left
+
+---In a popup, nvim is only there for the overview
+local function quit()
+  vim.cmd("qall!")
+end
 
 ---A line to type in, over the top of the overview: only what matches stays
 local function filter()
@@ -333,18 +505,29 @@ end
 local keys = {
   { "n", "list_filter", filter, "show only what matches" },
   { "n", "list_show_all", function()
+    if shown.popup and not shown.filter then
+      return quit()
+    end
     shown.filter = nil
     render()
   end, "show all again" },
-  { "n", "list_open", on_row("mr", function(mr) shown.on.open(mr) end), "open it" },
-  { "n", "session", on_row("session", agents.go_to), "go to the Claude session that made it" },
+  { "n", "list_open", on_mr(function(row) shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil) end), "open it" },
+  { "n", "session", function()
+    local row = shown.rows[vim.fn.line(".")]
+    if row then
+      agents.go_to(row.session, shown.popup and quit or nil)
+    end
+  end, "go to the Claude session that made it" },
   { "n", "list_hide_drafts", function()
     shown.on.hide_drafts(vim.g.review_hide_drafts ~= true)
     render()
   end, "hide drafts / show them" },
-  { "n", "list_draft", on_row("mr", toggle_draft), "draft / ready" },
-  { "n", "list_merge", on_row("mr", merge), "merge" },
+  { "n", "list_draft", on_mr(toggle_draft), "draft / ready" },
+  { "n", "list_merge", on_mr(merge), "merge" },
   { "n", "close", function()
+    if shown.popup then
+      return quit()
+    end
     local before = shown.before
     if before and api.nvim_buf_is_valid(before) and api.nvim_buf_get_name(before) ~= "" then
       api.nvim_win_set_buf(0, before)
@@ -359,7 +542,7 @@ local function remember()
   vim.g.ReviewOverview = buf and vim.iter(api.nvim_list_wins()):any(function(win)
     local on_screen = api.nvim_win_get_buf(win)
     return on_screen == buf or vim.b[on_screen].review_from == buf
-  end) and 1 or nil
+  end) and (shown.all and 2 or 1) or nil
 end
 
 ---The overview is in the current window now
@@ -373,9 +556,7 @@ local function enter()
       remember()
       render(left) -- what was reviewed meanwhile
       left = nil
-      if (shown.running or 0) == 0 then
-        M.load()
-      end
+      refresh()
     end
   end)
 end
@@ -395,8 +576,9 @@ local function create()
   end
   local group = api.nvim_create_augroup("review.overview", {})
   api.nvim_create_autocmd("BufLeave", { group = group, buffer = buf, callback = function()
-    left = vim.tbl_get(shown.rows, vim.fn.line("."), "mr", "iid")
+    left = link_of(shown.rows[vim.fn.line(".")])
   end })
+  api.nvim_create_autocmd("VimResized", { group = group, callback = function() render() end })
   api.nvim_create_autocmd({ "BufEnter", "FocusGained" }, { group = group, callback = function()
     if api.nvim_get_current_buf() == buf then
       enter()
@@ -407,11 +589,17 @@ local function create()
 end
 
 ---Shows the overview and puts the cursor in it
----@param on { last: fun(mr: table): string?, hide_drafts: fun(on: boolean), open: fun(mr: table) }
-function M.show(repo, on)
+---@param repo table? nil: of all projects
+---@param on { last: fun(repo: table, mr: table): string?, hide_drafts: fun(on: boolean), open: fun(repo: table, mr: table, done: fun()?) }
+---@param popup boolean? nvim is only there for this: it closes with the overview, and when something is opened
+function M.show(repo, on, popup)
   require("review.colors").setup()
-  if not shown or shown.repo.host ~= repo.host or shown.repo.path ~= repo.path then
-    shown = { repo = repo, on = on, sessions = {}, rows = {} }
+  local all = repo == nil
+  if not shown or shown.all ~= all or repo and not git.is_same(shown.projects[1].repo, repo) then
+    shown = { all = all, popup = popup == true, projects = all and store.read("projects").list or { repo and { repo = repo } }, on = on, sessions = {}, rows = {}, running = 0 }
+    if #shown.projects > 0 and all then
+      name_sessions(shown, links_of(shown.projects), render)
+    end
   end
   local buf = buffer() or create()
   local win = vim.fn.win_findbuf(buf)[1]

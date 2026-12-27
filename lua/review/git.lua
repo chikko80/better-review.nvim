@@ -46,6 +46,20 @@ function M.repo(dir)
   return { root = root, remote = remote, host = host, path = (path:gsub("/$", ""):gsub("%.git$", "")) }
 end
 
+---Whether both are checkouts of the same project
+---@param a table? see M.repo
+---@param b table?
+function M.is_same(a, b)
+  return a ~= nil and b ~= nil and a.host == b.host and a.path:lower() == b.path:lower()
+end
+
+---@param root string of a checkout
+---@return string the root of the one it is a worktree of, or of itself
+function M.main_checkout(root)
+  local common = line(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+  return common and vim.fs.basename(common) == ".git" and vim.fs.dirname(common) or root
+end
+
 ---The checkout for a review without a merge request, and the default branch it is compared to.
 ---@return { root: string, branch: string, against: string }?
 ---@return string? err

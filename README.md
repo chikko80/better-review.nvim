@@ -32,6 +32,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 ## Features
 
 - An overview of the open merge requests, below the Claude Code session that made them; or open one by number or link
+- The same for [all your projects](#all-projects) at once, also as a popup in the Rex terminal
 - Review your local changes, before there is a merge request (`:Review local`)
 - All files in one long scroll, side by side (both halves always move together) or in one column
 - The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
@@ -72,7 +73,7 @@ Optional:
 
 - [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
 - [Claude Code](https://claude.com/claude-code): answers questions about selected lines, and the overview says which session made a merge request
-- the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab
+- the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab; and [`:Review all`](#all-projects) knows which projects are open
 
 `:checkhealth review` says what is missing.
 
@@ -101,11 +102,12 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 :Review 90
 :Review https://gitlab.com/group/project/-/merge_requests/90
 :Review https://github.com/owner/project/pull/90
+:Review all
 :Review local
 :Review files
 ```
 
-`:Review` alone opens the [overview](#overview). `:Review files`, inside a review, lists its files: type some letters of one to go there, also if it is closed or hidden.
+`:Review` alone opens the [overview](#overview), `:Review all` that of [all projects](#all-projects). `:Review files`, inside a review, lists its files: type some letters of one to go there, also if it is closed or hidden.
 
 There is no key for that. This makes one find files as usual, and those of the review inside of one:
 
@@ -126,6 +128,41 @@ They are grouped by the [Claude Code](https://claude.com/claude-code) session th
 That comes from the logs Claude Code writes on this computer, in `~/.claude` and all `~/.claude-*`. They are only read. So there is no session for merge requests that others made, or whose log is gone. The format of the logs is not documented: if it changes, the names are missing, and the rest still works.
 
 To start with it where there is no session of nvim yet, call `vim.cmd("Review")` in your config.
+
+### All projects
+
+`:Review all` shows the merge requests of several projects, each below its project, with the Claude Code session at the end of the line. The keys are the same, and `/` also finds the name of a project. The list of the last time is there at once, and changes when the new one has come.
+
+Which projects:
+
+- the folders in `vim.g.review_projects`
+- in the [Rex](https://www.superlogical.com/rex) terminal also those that are open in one of its tabs, whatever runs there. `vim.g.review_rex_tabs = "nvim"`: only where nvim runs. `false`: not at all
+
+```lua
+vim.g.review_projects = { "~/code/shop", "~/code/blog" }
+```
+
+`Enter` opens a merge request in this nvim. In Rex it goes to the tab where nvim runs in that project, and opens it there. If there is none, it opens a new tab, in the Rex session `vim.g.review_rex_session`.
+
+`:Review! all` is for a popup: `q` and `Esc` close nvim, and so does opening a merge request in another tab. As a popup in Rex, in its `init.lua`:
+
+```lua
+rex.bind("shift+cmd+m", function()
+  rex.session.new_layer({
+    bounds = { 0.08, 0.08, 0.84, 0.84 }, -- x, y, width, height: a share of the window
+    focus = true,
+    layout = rex.layout.block({
+      flavor = "com.superlogical.terminal.shell",
+      -- The PATH has to have nvim, glab or gh, claude and rex
+      options = { shell = "none", cwd = os.getenv("HOME"), command = { "/bin/sh", "-c",
+        [[PATH="$HOME/.local/bin:/opt/homebrew/bin:$REX_BIN_DIR:$PATH" exec nvim -c "Review! all"]] } },
+    }),
+  })
+  return true
+end)
+```
+
+A new tab runs `nvim '+Review 90'`. That also works if your config loads a session of nvim at the start: the review comes on top of it.
 
 ## Local changes
 
@@ -271,6 +308,9 @@ Set them before opening a review, in LazyVim for example in `lua/config/options.
 | `vim.g.review_ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
 | `vim.g.review_comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `vim.g.review_claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
+| `vim.g.review_projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
+| `vim.g.review_rex_tabs` | `"all"` | Which Rex tabs make a project one of `:Review all`: `"all"`, or `"nvim"`: only those where nvim runs. `false`: `:Review all` does not use Rex, also not to open one. |
+| `vim.g.review_rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
 | `vim.g.review_own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
 
 Colors can be set too, see [Colors](#colors).

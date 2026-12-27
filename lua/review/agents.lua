@@ -221,9 +221,7 @@ local function find_tab(pid, cb)
     if not block then
       return cb()
     end
-    run({ "rex", "ls", "--json" }, {}, function(_, json)
-      local ok, data = pcall(vim.json.decode, json)
-      local rex_sessions = ok and type(data) == "table" and data.sessions or {}
+    require("review.rex").sessions(function(_, rex_sessions)
       local function try(i)
         if not rex_sessions[i] then
           return cb()
@@ -244,7 +242,8 @@ end
 
 ---Shows the Rex tab a session runs in
 ---@param session table? see sessions_of
-function M.go_to(session)
+---@param done fun()? it is on the screen
+function M.go_to(session, done)
   if not session then
     return vim.notify("No Claude session on this computer made this", vim.log.levels.WARN)
   elseif not session.pid then
@@ -256,22 +255,17 @@ function M.go_to(session)
     end
     local rex_session, block = target[2], target[4]
     run({ "rex", "block", "ls", "-s", rex_session, "--json" }, {}, function(_, json)
-      local function find(text, list, fits)
-        local ok, data = pcall(vim.json.decode, text)
-        return ok and vim.iter(data[list] or {}):find(fits) or {}
+      local ok, data = pcall(vim.json.decode, json)
+      local tab = ok and vim.iter(data.blocks or {}):find(function(other) return other.block_id == block end)
+      if not tab or not tab.window_id then
+        return vim.notify("Rex does not say where the tab of " .. session.name .. " is", vim.log.levels.ERROR)
       end
-      local tab = find(json, "blocks", function(other) return other.block_id == block end).window_id
-      run({ "rex", "client", "ls", "--json" }, {}, function(_, clients)
-        local app = find(clients, "clients", function(client) return vim.tbl_get(client, "info", "kind") == "app" end).client_id
-        if not tab or not app then
-          return vim.notify("Rex does not say where the tab of " .. session.name .. " is", vim.log.levels.ERROR)
+      require("review.rex").show(rex_session, tab.window_id, function(err)
+        if err then
+          vim.notify(("Cannot show the tab of %s: %s"):format(session.name, err), vim.log.levels.ERROR)
+        elseif done then
+          done()
         end
-        -- `rex focus` is not enough: each client has a tab of its own that it shows
-        run({ "rex", "-C", app, "do", "session.select", "session_id=" .. rex_session, "window_id=" .. tab }, {}, function(err)
-          if err then
-            vim.notify(("Cannot show the tab of %s: %s"):format(session.name, err), vim.log.levels.ERROR)
-          end
-        end)
       end)
     end)
   end)

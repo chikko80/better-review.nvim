@@ -92,8 +92,8 @@ local function merge_state(pr)
   }
 end
 
----The open pull requests, last changed first.
-function M.open_mrs(repo, cb)
+---@param cb fun(err: string?, mrs: table[]?)
+local function open_mrs(repo, cb)
   -- shortcut: the newest 100 only, and 100 threads of each, read more pages once a project has more
   ask(repo, nil, "viewerDefaultMergeMethod pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { "
     .. FIELDS:gsub("body ", "") .. "reviewThreads(first: 100) { nodes { isResolved } } } }", function(err, answer)
@@ -109,6 +109,21 @@ function M.open_mrs(repo, cb)
       }
     end, project.pullRequests.nodes))
   end)
+end
+
+---The open pull requests, last changed first.
+---@param repos table[]
+---@param cb fun(answers: { err: string?, mrs: table[]? }[]) one for each project
+function M.open_mrs(repos, cb)
+  local answers, waiting = {}, #repos
+  for i, repo in ipairs(repos) do
+    open_mrs(repo, function(err, mrs)
+      answers[i], waiting = { err = err, mrs = mrs }, waiting - 1
+      if waiting == 0 then
+        cb(answers)
+      end
+    end)
+  end
 end
 
 ---@param cb fun(err: string?, mr: review.Mr?)
