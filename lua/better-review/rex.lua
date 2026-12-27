@@ -58,16 +58,27 @@ function M.show(session, window, cb)
   end)
 end
 
----@param pid integer the one in the tab. The nvim that can be asked is a child of it.
+---The nvim on the screen of a pane. Each one is asked: after `:restart` it is no child of the program in the pane anymore.
+---@param block string
 ---@param cb fun(address: string?)
-local function address_of(pid, cb)
-  run({ "pgrep", "-P", tostring(pid) }, {}, function(_, out)
-    local pids = vim.split(out, "\n", { trimempty = true })
-    table.insert(pids, tostring(pid))
-    cb(vim.iter(vim.fn.serverlist({ peer = true })):find(function(address)
-      return vim.tbl_contains(pids, address:match("nvim%.(%d+)%.%d+$"))
-    end))
-  end)
+local function address_of(block, cb)
+  local addresses = vim.fn.serverlist({ peer = true })
+  local waiting, found = #addresses, false
+  if waiting == 0 then
+    return cb()
+  end
+  for _, address in ipairs(addresses) do
+    run({ "nvim", "--server", address, "--remote-expr", "len(nvim_list_uis()) ? $REX_BLOCK : ''" }, { timeout = 3000 }, function(_, out)
+      waiting = waiting - 1
+      if found then
+        return
+      end
+      found = vim.trim(out) == block
+      if found or waiting == 0 then
+        cb(found and address or nil)
+      end
+    end)
+  end
 end
 
 ---@param repo table
@@ -121,7 +132,7 @@ function M.open(repo, iid, link, here, cb)
     if not found then
       return new_tab(repo, iid, cb)
     end
-    address_of(found.pid, function(address)
+    address_of(found.block, function(address)
       if not address then
         return cb("the nvim in " .. found.cwd .. " cannot be reached")
       end

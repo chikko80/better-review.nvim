@@ -632,9 +632,9 @@ esac
 
   -- An nvim runs in it: that one is asked
   local peers = vim.fn.serverlist
-  write(temp .. "/bin/pgrep", "#!/bin/sh\necho 78\n", true)
-  write(temp .. "/bin/nvim", "#!/bin/sh\necho \"nvim $@\" >> " .. temp .. "/rex.log\n", true)
-  vim.fn.serverlist = function() return { "/run/nvim.77/nvim.12.0", "/run/x/nvim.78.0" } end
+  write(temp .. "/bin/nvim", "#!/bin/sh\ncase \"$*\" in\n*nvim.12.0*REX_BLOCK*) echo b9 ;;\n*nvim.78.0*REX_BLOCK*) echo b3 ;;\n*REX_BLOCK*) exit 1 ;;\n"
+    .. "*) echo \"nvim $@\" >> " .. temp .. "/rex.log ;;\nesac\n", true)
+  vim.fn.serverlist = function() return { "/run/x/nvim.12.0", "/run/x/nvim.gone.0", "/run/x/nvim.78.0" } end
   vim.fn.search("Five")
   keys("<CR>")
   wait("asked", function() return vim.fn.filereadable(temp .. "/rex.log") == 1 and #vim.fn.readfile(temp .. "/rex.log") == 2 end)
@@ -671,7 +671,7 @@ esac
   vim.cmd("bwipeout")
   vim.fn.serverlist = peers
   vim.g.review_projects, vim.g.review_rex_session = nil, nil
-  for _, name in ipairs({ "rex", "pgrep", "nvim" }) do
+  for _, name in ipairs({ "rex", "nvim" }) do
     os.remove(temp .. "/bin/" .. name)
   end
   vim.cmd.cd(repo)
