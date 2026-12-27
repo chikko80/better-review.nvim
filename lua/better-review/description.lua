@@ -1,7 +1,7 @@
 -- Pure functions: the description of a merge request -> the rows above the first file.
 -- Only the markdown that people use there is understood; tables and the rest are shown as written.
-local keys = require("review.keys")
-local wrap = require("review.threads").wrap
+local keys = require("better-review.keys")
+local wrap = require("better-review.threads").wrap
 local M = {}
 local SHORT = 12 -- rows that a long one starts with
 
@@ -199,7 +199,7 @@ function M.float(text, title, action, what)
       return row.text
     end, rows))
     for i, row in ipairs(rows) do
-      M.color(buf, vim.api.nvim_create_namespace("review"), i - 1, row.marks)
+      M.color(buf, vim.api.nvim_create_namespace("better-review"), i - 1, row.marks)
     end
     vim.bo[buf].modifiable = false
     local height = math.min(math.max(1, #rows), math.max(1, math.floor(vim.o.lines * 0.8)))

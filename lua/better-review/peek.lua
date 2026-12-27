@@ -1,7 +1,7 @@
 -- A floating window over the review, for code in files that the merge request does not change.
 -- It shows a copy of the file: that has its own keys, cannot be edited, and is in no list of files.
 local api = vim.api
-local keys = require("review.keys")
+local keys = require("better-review.keys")
 local Peek = {}
 Peek.__index = Peek
 

@@ -1,7 +1,7 @@
 -- nvim --clean --headless -l tests/run.lua
 local root = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))))
 vim.opt.rtp:prepend(root)
-vim.cmd("runtime plugin/review.lua")
+vim.cmd("runtime plugin/better-review.lua")
 vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
 vim.g.review_only_new = false -- its own test turns it on
 vim.g.review_ignore_space = false -- same
@@ -12,7 +12,7 @@ local own_keys = {
   toggle_reviewed_files = "zr", toggle_spaces = "zw", toggle_grey = "zg", toggle_commits = "zc",
 }
 vim.g.review_keys = own_keys
-require("review.agents").can_tell = function() return true end -- also where there is no Rex
+require("better-review.agents").can_tell = function() return true end -- also where there is no Rex
 
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
@@ -21,7 +21,7 @@ vim.env.PATH = temp .. "/bin:" .. vim.env.PATH
 vim.env.HOME = temp .. "/home" -- not the logs of the user's Claude sessions
 vim.env.GIT_CONFIG_GLOBAL, vim.env.GIT_CONFIG_SYSTEM = "/dev/null", "/dev/null"
 
-local diff, git, rows = require("review.diff"), require("review.git"), require("review.rows")
+local diff, git, rows = require("better-review.diff"), require("better-review.git"), require("better-review.rows")
 local function eq(got, want)
   if not vim.deep_equal(got, want) then
     error(("got %s, want %s"):format(vim.inspect(got), vim.inspect(want)), 2)
@@ -206,7 +206,7 @@ test("changed words", function()
 end)
 
 test("nearest identical line", function()
-  local find = require("review.lsp").find_line
+  local find = require("better-review.lsp").find_line
   eq(find({ "a", "x", "b", "x" }, 4, "x"), 4)
   eq(find({ "x", "b", "c", "d", "x" }, 2, "x"), 1)
   eq(find({ "a" }, 9, "a"), 1)
@@ -254,7 +254,7 @@ test("picks from the open merge requests", function()
   local function answer(list)
     write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = list } } } }))
   end
-  local store, id = require("review.store"), "gitlab.example.com/acme/web/shop!"
+  local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!"
   store.write(id .. "7", "reviewed", { head = "abc" })
   store.write(id .. "12", "reviewed", { head = "old" })
   answer({
@@ -480,7 +480,7 @@ esac
   wait("session in the review", function() return list_text():find("session: cart renamed, working", 1, true) end)
   keys("gs")
   wait("jump", function() return #jumps() == 2 end)
-  local agents, list = require("review.agents"), { { pid = 1, cwd = repo }, { pid = 42, cwd = "/x" } }
+  local agents, list = require("better-review.agents"), { { pid = 1, cwd = repo }, { pid = 42, cwd = "/x" } }
   agents.sort(list, { repo }, 42)
   eq(list[1].pid, 42)
 
@@ -504,7 +504,7 @@ esac
     os.remove(temp .. "/bin/" .. name)
   end
   vim.fn.delete(temp .. "/home/.claude-work", "rf")
-  require("review.store").write("logs", nil, vim.empty_dict())
+  require("better-review.store").write("logs", nil, vim.empty_dict())
   vim.cmd.cd(repo)
 end)
 
@@ -552,7 +552,7 @@ esac
   end
   local function names()
     local out = {}
-    require("review.projects").find(function(err, repos)
+    require("better-review.projects").find(function(err, repos)
       eq(err, nil)
       out = vim.tbl_map(function(r) return vim.fs.basename(r.path) .. (r.root == projects[vim.fs.basename(r.path)] and "" or " in " .. r.root) end, repos)
     end)
@@ -642,7 +642,7 @@ esac
 
   -- Next time the last list is there at once
   vim.cmd("bwipeout")
-  local store = require("review.store")
+  local store = require("better-review.store")
   local saved = store.read("projects")
   for _, project in ipairs(saved.list) do
     project.at = project.mrs and os.time({ year = 2020, month = 5, day = 4, hour = 13, min = 7 })
@@ -687,10 +687,10 @@ end)
 test("after :restart only the empty tabs of the session are closed", function()
   vim.cmd("tabonly | enew")
   eq(#vim.api.nvim_list_tabpages(), 1)
-  require("review").close_empty_tabs()
+  require("better-review").close_empty_tabs()
   eq(#vim.api.nvim_list_tabpages(), 1) -- never the last one
   vim.cmd("edit " .. temp .. "/some-file | tabnew")
-  require("review").close_empty_tabs()
+  require("better-review").close_empty_tabs()
   eq(#vim.api.nvim_list_tabpages(), 1)
   eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "some-file")
 end)
@@ -775,7 +775,7 @@ test("a click in the file list goes to the file, or closes the folder", function
   lua([=[
     vim.opt.rtp:prepend(...)
     vim.o.mouse = "a"
-    view = require("review.view").open("test", {})
+    view = require("better-review.view").open("test", {})
     local files = {}
     for i, path in ipairs({ "a.lua", "dir/b.lua", "dir/c.lua" }) do
       files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
@@ -826,7 +826,7 @@ test("a jump keeps both sides together", function()
     vim.api.nvim_create_autocmd("WinScrolled", { callback = function()
       animated = vim.b[view.buf.new].snacks_scroll ~= false
     end })
-    view = require("review.view").open("test", {
+    view = require("better-review.view").open("test", {
       { "n", "}", function(v) v:jump("file", 1) end, "" },
       { "n", ")", function(v) v:jump("change", 1) end, "" },
     })
@@ -861,7 +861,7 @@ test("a jump keeps both sides together", function()
 end)
 
 test("the file list does not follow an animation on its way", function()
-  local view = require("review.view").open("test", {})
+  local view = require("better-review.view").open("test", {})
   local files = {}
   for i = 1, 5 do
     local path = i .. ".lua"
@@ -895,7 +895,7 @@ test("scrolling the side without the cursor moves both", function()
   lua([=[
     vim.opt.rtp:prepend(...)
     vim.o.scrolloff = 4
-    view = require("review.view").open("test", {})
+    view = require("better-review.view").open("test", {})
     for _, name in ipairs({ "old", "new" }) do
       local lines = {}
       for i = 1, 300 do
@@ -926,7 +926,7 @@ test("scrolling the side without the cursor moves both", function()
 end)
 
 test("the line above a file has no gap, also with a long path and after scrolling", function()
-  local view = require("review.view").open("test", {})
+  local view = require("better-review.view").open("test", {})
   local long = ("d"):rep(70) .. "/end.lua"
   local files = {}
   for i, path in ipairs({ "a.lua", long, "z.lua" }) do
@@ -1093,7 +1093,7 @@ test("Enter shows the whole file, and only its changes again", function()
   keys("zg")
   eq(vim.g.review_grey_unfolded, false)
   local new_nvim = vim.system({ vim.v.progpath, "--clean", "--headless", "--cmd", "set rtp^=" .. root,
-    "-c", "lua require('review') io.stdout:write(tostring(vim.g.review_grey_unfolded))", "-c", "qa!" }):wait()
+    "-c", "lua require('better-review') io.stdout:write(tostring(vim.g.review_grey_unfolded))", "-c", "qa!" }):wait()
   eq(new_nvim.stdout, "false") -- remembered
   keys("zg")
   eq(vim.g.review_grey_unfolded, true)
@@ -1160,7 +1160,7 @@ test(":Review files goes to a file, also a hidden one", function()
   eq(line(), "src/cart.lua [M]")
   vim.cmd("new")
   offered = nil
-  eq({ require("review").files(), offered }, { false, nil })
+  eq({ require("better-review").files(), offered }, { false, nil })
   vim.cmd("close")
   vim.ui.select = select
 end)
@@ -1177,7 +1177,7 @@ test("generated files are known by name or by what they say at the top", functio
 end)
 
 test("zf closes files, and nothing in them is lost", function()
-  local view = require("review.view").open("test", {})
+  local view = require("better-review.view").open("test", {})
   local function file(path)
     return { path = path, old_path = path, status = "A", added = 3, removed = 0, old_lines = {}, new_lines = { "a", "b", "c" },
       hunks = { { old = 1, old_n = 0, new = 1, new_n = 3 } }, changes = { { old = 1, old_n = 0, new = 1, new_n = 3 } } }
@@ -1215,7 +1215,7 @@ test("zf closes files, and nothing in them is lost", function()
 end)
 
 test("the description: a little markdown, wrapped", function()
-  local description = require("review.description")
+  local description = require("better-review.description")
   local function brief(text, width, open)
     return vim.tbl_map(function(row)
       return row.text:sub(2)
@@ -1349,7 +1349,7 @@ test("the description is above everything, and nothing jumps when it comes", fun
 end)
 
 test("zo shows one file, and every jump goes on in the others", function()
-  local view = require("review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
+  local view = require("better-review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
   local function file(path)
     return { path = path, old_path = path, status = "A", added = 3, removed = 0, old_lines = {}, new_lines = { "a", "b", "c", "d" },
       hunks = { { old = 1, old_n = 0, new = 1, new_n = 3 } }, changes = { { old = 1, old_n = 0, new = 1, new_n = 3 } } }
@@ -1430,7 +1430,7 @@ test("zo shows one file, and every jump goes on in the others", function()
 end)
 
 test("reviewed files can be hidden, and nothing gets stuck on them", function()
-  local view = require("review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
+  local view = require("better-review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
   local function file(path)
     return { path = path, old_path = path, status = "A", added = 1, removed = 0, old_lines = {}, new_lines = { "in " .. path },
       hunks = { { old = 1, old_n = 0, new = 1, new_n = 1 } }, changes = { { old = 1, old_n = 0, new = 1, new_n = 1 } } }
@@ -1668,7 +1668,7 @@ test("comments are written, changed and sent", function()
   end)
   local sent = posts()
   eq(#sent, 3)
-  local hash = require("review.sha1")("src/cart.lua")
+  local hash = require("better-review.sha1")("src/cart.lua")
   eq(sent[1], { body = "two lines", position = {
     position_type = "text", base_sha = base, start_sha = base, head_sha = head, old_path = "src/cart.lua", new_path = "src/cart.lua",
     new_line = 51, line_range = {
@@ -1752,8 +1752,8 @@ test("comments on a whole file and on the whole merge request", function()
   open("5") -- they are still there
   assert(has("the file") and has("from the list") and has("all of it"))
 
-  local drafts, id = require("review.drafts"), "gitlab.example.com/acme/web/shop!5"
-  local text = require("review.agents").text(vim.tbl_map(function(d)
+  local drafts, id = require("better-review.drafts"), "gitlab.example.com/acme/web/shop!5"
+  local text = require("better-review.agents").text(vim.tbl_map(function(d)
     return { id = d.id, draft = d, thread = drafts.merge({}, { d }, {})[1] }
   end, drafts.all(id)), { title = "x", folder = "/x", answer = "", what = "merge request", push = true })
   assert(text:find("src/cart.lua (about the whole file, not one line)", 1, true) and text:find("about the merge request as a whole", 1, true), text)
@@ -1790,7 +1790,7 @@ test("comments on a whole file and on the whole merge request", function()
 end)
 
 test("the list of all comments: open ones first, and going to one", function()
-  local comments = require("review.comments")
+  local comments = require("better-review.comments")
   local function thread(id, more)
     return vim.tbl_extend("force", { id = id, resolvable = true, notes = { { author = "Ann", at = "", body = "a\n b" } } }, more)
   end
@@ -1904,7 +1904,7 @@ test("own comments on GitLab are changed there", function()
   vim.fn.confirm = confirm
   eq(vim.fn.search("mine", "nw"), 0) -- gone at once
   assert(vim.fn.search("theirs", "nw") > 0)
-  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "review.leave" }) -- waits for GitLab
+  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "better-review.leave" }) -- waits for GitLab
   eq(#posts(), before + 1)
   wait("no comments", function()
     return vim.fn.search("theirs", "nw") == 0
@@ -1914,7 +1914,7 @@ end)
 
 test("what keeps a merge request from being merged", function()
   local function lines(state, open)
-    return vim.tbl_map(function(l) return l[1] end, require("review.merge").lines(vim.tbl_extend("keep", state, { state = "opened" }), open or 0))
+    return vim.tbl_map(function(l) return l[1] end, require("better-review.merge").lines(vim.tbl_extend("keep", state, { state = "opened" }), open or 0))
   end
   eq(lines({ status = "mergeable", pipeline = "manual" }), { "✓ ready" })
   eq(lines({ status = "mergeable" }, 1), { "◆ 1 thread" })
@@ -2056,7 +2056,7 @@ test("closing the window of the review brings the file from before back", functi
 end)
 
 test("tells how a change on GitLab goes, unless that is off", function()
-  local start, info, bad = require("review.status").start, vim.log.levels.INFO, vim.log.levels.ERROR
+  local start, info, bad = require("better-review.status").start, vim.log.levels.INFO, vim.log.levels.ERROR
   local boxes = {}
   _G.Snacks = { config = { notifier = { enabled = true } }, notifier = { notify = function(message, level, o)
     table.insert(boxes, { message, level, o.timeout, o.id, o.hl and o.hl.border })
@@ -2189,7 +2189,7 @@ test("nothing is lost if GitLab refuses", function()
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
   end
   local function unsent()
-    return vim.tbl_map(function(draft) return draft.body end, require("review.drafts").all("gitlab.example.com/acme/web/shop!5"))
+    return vim.tbl_map(function(draft) return draft.body end, require("better-review.drafts").all("gitlab.example.com/acme/web/shop!5"))
   end
   comment(12, "refused 1")
   keys("<CR>")
@@ -2202,7 +2202,7 @@ test("nothing is lost if GitLab refuses", function()
     return vim.bo.filetype == "markdown" and vim.api.nvim_get_current_line() == "refused 1"
   end)
   keys("<CR>")
-  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "review.leave" }) -- closing nvim: kept for the next time
+  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "better-review.leave" }) -- closing nvim: kept for the next time
   eq(unsent(), { "refused 1" })
   open("5")
   comment(13, "refused 2")
@@ -2266,7 +2266,7 @@ test("zs switches to one column and back, on the same line", function()
   write(temp .. "/discussions.json", "[]")
   open("5")
   becomes("files old new")
-  local store = require("review.store")
+  local store = require("better-review.store")
   local function bar()
     return vim.api.nvim_eval_statusline(vim.wo.winbar, { winid = 0, use_winbar = true }).str
   end
@@ -2375,7 +2375,7 @@ end)
 test("spaces are ignored unless the setting says no", function()
   for _, case in ipairs({ { nil, true }, { true, true }, { false, false } }) do
     vim.g.review_ignore_space = case[1]
-    local view = require("review.view").open("test", {})
+    local view = require("better-review.view").open("test", {})
     eq(view.ignore_space, case[2])
     view:close()
   end
@@ -2408,8 +2408,8 @@ test("ignoring spaces: shown like git diff -w, sent like the real diff", functio
   end
   eq(a.changes, real)
 
-  local marks, id = require("review.marks"), "host/x/spaces!1"
-  local view = require("review.view").open("test", {})
+  local marks, id = require("better-review.marks"), "host/x/spaces!1"
+  local view = require("better-review.view").open("test", {})
   view:show(list)
   local function shown()
     return vim.iter(view.rows):map(function(row)
@@ -2427,7 +2427,7 @@ test("ignoring spaces: shown like git diff -w, sent like the real diff", functio
   eq(a.reviewed, true)
 
   -- What GitLab gets for a line that looks unchanged: the real one
-  local drafts, mr = require("review.drafts"), { base = "b", start = "s", head = "h" }
+  local drafts, mr = require("better-review.drafts"), { base = "b", start = "s", head = "h" }
   local function sent(keys_)
     if keys_ then
       vim.cmd("normal! " .. keys_)
@@ -2472,7 +2472,7 @@ test("a comment on removed and added lines comes back from GitLab as that", func
       line_range = { start = { type = "old", old_line = 50 }, ["end"] = { type = "new", new_line = 51 } } },
   } } } }))
   local thread
-  require("review.gitlab").threads({ host = "gitlab.example.com", path = "acme/web/shop", root = repo }, 5, head, function(_, list)
+  require("better-review.gitlab").threads({ host = "gitlab.example.com", path = "acme/web/shop", root = repo }, 5, head, function(_, list)
     thread = list[1]
   end)
   wait("thread", function()
@@ -2486,7 +2486,7 @@ test("after switching layouts far down, both halves are at the same place", func
   lua([=[
     vim.opt.rtp:prepend(...)
     vim.o.scrolloff = 4
-    view = require("review.view").open("test", { { "n", "zs", function(v) v:toggle_one_column() end, "" } })
+    view = require("better-review.view").open("test", { { "n", "zs", function(v) v:toggle_one_column() end, "" } })
     local file = { path = "a", old_path = "a", status = "M", added = 80, removed = 80, hunks = {}, changes = {}, old_lines = {}, new_lines = {} }
     for i = 1, 400 do
       file.old_lines[i], file.new_lines[i] = "line " .. i, i % 5 == 0 and "new " .. i or "line " .. i
@@ -2517,7 +2517,7 @@ test("after switching layouts far down, both halves are at the same place", func
 end)
 
 test("changes show before GitLab's list has them", function()
-  local merge = require("review.drafts").merge
+  local merge = require("better-review.drafts").merge
   local threads = { { id = "t", notes = { { body = "a", edit = "1" }, { body = "b", edit = "2" } } }, { id = "u", notes = { { body = "c", edit = "3" } } } }
   local out = merge(threads, {}, {}, { { edit = "1", body = "A" }, { edit = "3" }, { draft = { id = "n", body = "new", reply_to = "t" }, author = "Me" } })
   eq(#out, 1)
@@ -2527,7 +2527,7 @@ test("changes show before GitLab's list has them", function()
 end)
 
 test("a comment follows its line to newer commits", function()
-  local drafts = require("review.drafts")
+  local drafts = require("better-review.drafts")
   local file = by_path["src/cart.lua"]
   local mr = { base = "b", start = "s", head = "h" }
   local draft = drafts.new({ file = file, side = "new", line = 60, from = 58 }, mr)
@@ -2554,14 +2554,14 @@ test("lines in both halves, and GitLab's names for them", function()
   eq(diff.position(file, "old", 50), { old = 50, new = 50, type = "old" })
   eq(diff.position(file, "new", 53), { old = 51, new = 53 })
   eq(diff.position(file, "old", 100), { old = 100, new = 101 })
-  local sha1 = require("review.sha1")
+  local sha1 = require("better-review.sha1")
   eq(sha1("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d")
   eq(sha1(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
   eq(sha1(("a"):rep(119)), "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56")
 end)
 
 test("both styles of comments", function()
-  local threads = require("review.threads")
+  local threads = require("better-review.threads")
   local thread = { id = "1", path = "a", line = 3, side = "new", notes = {
     { author = "Ann", at = "", body = "short, but wrapped" }, { author = "Bö", at = "", body = "ok" },
   } }
@@ -2595,7 +2595,7 @@ test("both styles of comments", function()
 end)
 
 test("brackets show which lines a comment is about", function()
-  local threads = require("review.threads")
+  local threads = require("better-review.threads")
   local function line(n)
     return { kind = "line", new = n }
   end
@@ -2618,7 +2618,7 @@ test("brackets show which lines a comment is about", function()
 end)
 
 test("marks are saved, for one version of a file", function()
-  local marks = require("review.marks")
+  local marks = require("better-review.marks")
   local a, b = { path = "a", old_sha = "1", new_sha = "2" }, { path = "b", old_sha = "1", new_sha = "2" }
   marks.set("host/x/y!1", a, true)
   marks.set("host/x/y!1", b, true)
@@ -2808,7 +2808,7 @@ test("an existing folder on another commit is reported and left alone", function
 end)
 
 test("picking commits: always in a row", function()
-  local commits = require("review.commits")
+  local commits = require("better-review.commits")
   local toggle, step = commits.toggle, commits.step
   eq(toggle(nil, 3, 5), { 3, 3 }) -- all were shown: only this one
   eq(toggle({ 3, 3 }, 1, 5), { 1, 3 }) -- fills the gap
@@ -2825,7 +2825,7 @@ test("picking commits: always in a row", function()
 end)
 
 test("where a line is in another version", function()
-  local map = require("review.commits").map
+  local map = require("better-review.commits").map
   local function all(from, to)
     local at = map(from, to)
     return vim.iter(ipairs(from)):map(function(i)
@@ -2840,7 +2840,7 @@ test("where a line is in another version", function()
 end)
 
 test("comments in the version of some commits", function()
-  local place = require("review.commits").place
+  local place = require("better-review.commits").place
   local full = { { path = "a", old_lines = { "1", "2" }, new_lines = { "0", "1", "2" } } }
   local shown = { { path = "a", old_lines = { "2" }, new_lines = { "1", "2" } } }
   local version = { base = "b2", head = "h1" }
@@ -2918,13 +2918,13 @@ test("shows only some commits, and loses no comment and no mark", function()
   eq(box(), { "   #  third", "   #  second", " ✓ #  change" })
   assert(bar():find("1 of 3 commits", 1, true), bar())
   eq(above("on sixty"), "line 60")
-  local shown_threads, ui_select = require("review.commits").place, vim.ui.select
-  require("review.commits").place = function() return {}, 1 end -- as if it was on a line of a later commit
+  local shown_threads, ui_select = require("better-review.commits").place, vim.ui.select
+  require("better-review.commits").place = function() return {}, 1 end -- as if it was on a line of a later commit
   vim.cmd("Review 5")
   wait("left out", function() return not has("on sixty") end)
   vim.ui.select = function(items, _, cb) cb(items[1]) end
   keys("A")
-  vim.ui.select, require("review.commits").place = ui_select, shown_threads
+  vim.ui.select, require("better-review.commits").place = ui_select, shown_threads
   assert(has("on sixty") and said("not in the commits you picked") and line():find("Ann", 1, true), line())
   eq(box()[1], " ✓ #  third")
   keys("]g")
@@ -3004,7 +3004,7 @@ test("shows only some commits, and loses no comment and no mark", function()
   eq(vim.api.nvim_get_current_win(), view)
   keys("zc")
   eq(#vim.api.nvim_tabpage_list_wins(0), 4)
-  eq(require("review.store").read("settings").hide_commits, true)
+  eq(require("better-review.store").read("settings").hide_commits, true)
   keys("zc")
   eq(#vim.api.nvim_tabpage_list_wins(0), 5)
   keys("zs") -- one column: list, code, box
@@ -3023,7 +3023,7 @@ test("shows only some commits, and loses no comment and no mark", function()
 end)
 
 test("up to which commit the user has reviewed", function()
-  local reviewed = require("review.commits").reviewed
+  local reviewed = require("better-review.commits").reviewed
   local list = { { sha = "4" }, { sha = "3" }, { sha = "2" }, { sha = "1" } }
   eq(reviewed(list, nil, { head = "4" }), "4") -- all were shown
   eq(reviewed(list, "2", { head = "4" }), "4")
@@ -3040,7 +3040,7 @@ test("up to which commit the user has reviewed", function()
 end)
 
 test("shows only the commits since the last review, and goes back to the line", function()
-  local store, id = require("review.store"), "gitlab.example.com/acme/web/shop!5"
+  local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!5"
   local log = vim.split(sh(repo, "git", "log", "--format=%H", vim.json.decode(io.open(temp .. "/mr.json"):read("*a")).diff_refs.head_sha), "\n")
   local function has(text)
     return vim.fn.search("\\V" .. text, "nw") > 0
@@ -3160,7 +3160,7 @@ test("shows only the commits since the last review, and goes back to the line", 
   store.write(id, "reviewed", { head = log[2] })
   eq(reopened({ path = "src/cart.lua", side = "new", line = 52, text = "line 50 changed" }, "added.lua"), 1)
   vim.fn.search("^y$")
-  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "review.leave" })
+  vim.api.nvim_exec_autocmds("VimLeavePre", { group = "better-review.leave" })
   eq(store.read(id, "place").text, "y")
   keys("q")
   vim.g.review_only_new = false
@@ -3174,7 +3174,7 @@ test("downloads missing commits without touching refs", function()
   sh(temp, "git", "clone", "-q", "--no-local", server, clone)
   local refs = sh(clone, "git", "for-each-ref")
   local done, err
-  git.ensure({ root = clone, remote = "origin" }, require("review.gitlab"), 5, { base, head }, function(e)
+  git.ensure({ root = clone, remote = "origin" }, require("better-review.gitlab"), 5, { base, head }, function(e)
     done, err = true, e
   end)
   wait("fetch", function()
@@ -3186,7 +3186,7 @@ test("downloads missing commits without touching refs", function()
 end)
 
 test("reviews local changes without a merge request, and leaves the repository alone", function()
-  local dir, store = vim.uv.fs_realpath(temp) .. "/local one", require("review.store")
+  local dir, store = vim.uv.fs_realpath(temp) .. "/local one", require("better-review.store")
   local function has(text)
     return vim.fn.search("\\V" .. text, "nw") > 0
   end
@@ -3278,7 +3278,7 @@ test("reviews local changes without a merge request, and leaves the repository a
   eq(vim.uv.fs_stat(temp .. "/hook"), nil)
   keys("q")
   vim.g.ReviewOpen = link
-  require("review").reopen()
+  require("better-review").reopen()
   wait("again", function() return has("in a commit") end)
 
   -- Marks stay when the same code is committed, and go when it changes. The comment moves along.
@@ -3313,7 +3313,7 @@ test("local changes are compared to the default branch on the remote", function(
 end)
 
 test("what came after an agent was told, in the list of local commits", function()
-  local since = require("review.commits").since
+  local since = require("better-review.commits").since
   local function shas(list, seen)
     return list and { seen, vim.tbl_map(function(c) return c.parent .. ">" .. c.sha end, list) }
   end
@@ -3332,7 +3332,7 @@ test("what came after an agent was told, in the list of local commits", function
 end)
 
 test("shows only what changed in local changes since an agent was told", function()
-  local dir, store, agents = vim.uv.fs_realpath(temp) .. "/told", require("review.store"), require("review.agents")
+  local dir, store, agents = vim.uv.fs_realpath(temp) .. "/told", require("better-review.store"), require("better-review.agents")
   local id, tell, now = "local:" .. dir .. "!feat/x", agents.tell, true
   local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
   local function objects() return sh(dir, "sh", "-c", "find .git/objects -type f | sort | cksum; cksum .git/index; git for-each-ref") end
@@ -3373,7 +3373,7 @@ test("shows only what changed in local changes since an agent was told", functio
   now = true
   hand_over()
   local told = store.read(id, "told")
-  local states = vim.fn.stdpath("state") .. "/review.nvim/states"
+  local states = vim.fn.stdpath("state") .. "/better-review.nvim/states"
   eq({ vim.fn.getfperm(states), vim.fn.readdir(states) }, { "rwx------", { told.tree } })
 
   -- Commits some of it, with what the user had not committed, and leaves the rest
@@ -3441,7 +3441,7 @@ test("shows only what changed in local changes since an agent was told", functio
 end)
 
 test("comments that are only here: answers of agents, resolving, and what goes to GitLab", function()
-  local drafts = require("review.drafts")
+  local drafts = require("better-review.drafts")
   local id = "agents/x!1"
   local place = { path = "a.lua", side = "new", line = 1, from = 1, text = "x", at = "2020-01-01T00:00:00Z" }
   drafts.save(id, vim.tbl_extend("force", place, { id = "d1", body = "one" })) -- like those written before there were answers
@@ -3481,7 +3481,7 @@ test("comments that are only here: answers of agents, resolving, and what goes t
 end)
 
 test("Claude sessions: order, prompt, and whose comments", function()
-  local agents = require("review.agents")
+  local agents = require("better-review.agents")
   local list = {
     { pid = 1, cwd = "/x", status = "idle" }, { pid = 2, cwd = "/repo/sub", status = "busy" }, { pid = 3, cwd = "/repo2", status = "idle" },
     { pid = 4, cwd = "/work/mr", status = "busy" }, { pid = 5, cwd = "/repo", status = "idle" },
@@ -3495,7 +3495,7 @@ test("Claude sessions: order, prompt, and whose comments", function()
 end)
 
 test("S tells an agent, and its answers show up", function()
-  local drafts, id = require("review.drafts"), "gitlab.example.com/acme/web/shop!5"
+  local drafts, id = require("better-review.drafts"), "gitlab.example.com/acme/web/shop!5"
   local log = temp .. "/rex.log"
   local function sent()
     return vim.uv.fs_stat(log) and table.concat(vim.fn.readfile(log), "\n") or ""
@@ -3595,7 +3595,7 @@ esac
   rex("")
   eq(#drafts.open(id), 1)
 
-  local agents = require("review.agents")
+  local agents = require("better-review.agents")
   local can_tell = agents.can_tell
   agents.can_tell = function() return false end
   choose("nothing")
@@ -3664,13 +3664,13 @@ test("a asks Claude about the selected lines", function()
 end)
 
 test("setup: the same settings, but not over what was toggled, and it knows typos", function()
-  local store = require("review.store")
+  local store = require("better-review.store")
   local before, style = store.read("settings"), vim.g.review_comment_style
   store.write("settings", nil, { one_file = false })
   local one_file = vim.g.review_one_file
   messages = {}
-  require("review").setup()
-  require("review").setup({ comment_style = "box", one_file = "not this", one_fil = true })
+  require("better-review").setup()
+  require("better-review").setup({ comment_style = "box", one_file = "not this", one_fil = true })
   eq({ vim.g.review_comment_style, vim.g.review_one_file, #messages }, { "box", one_file, 1 })
   assert(said("there is no setting `one_fil`"))
   store.write("settings", nil, next(before) and before or vim.empty_dict())
@@ -3679,7 +3679,7 @@ test("setup: the same settings, but not over what was toggled, and it knows typo
   local readme = table.concat(vim.fn.readfile(root .. "/README.md"), "\n")
   messages = {}
   local all = {}
-  for _, path in ipairs(vim.fn.glob(root .. "/lua/review/*.lua", false, true)) do
+  for _, path in ipairs(vim.fn.glob(root .. "/lua/better-review/*.lua", false, true)) do
     for name in table.concat(vim.fn.readfile(path), "\n"):gmatch("vim%.g%.review_([a-z_]+)") do
       all[name] = { vim.g["review_" .. name] }
       assert(readme:find("`" .. name .. "`", 1, true), name)
@@ -3688,7 +3688,7 @@ test("setup: the same settings, but not over what was toggled, and it knows typo
   local names = vim.tbl_keys(all)
   assert(#names > 15, #names)
   for _, name in ipairs(names) do
-    require("review").setup({ [name] = "x" })
+    require("better-review").setup({ [name] = "x" })
     vim.g["review_" .. name] = all[name][1]
   end
   eq(messages, {})
@@ -3729,7 +3729,7 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   eq({ does("X"), does("\\x"), does("x"), does("A") }, { "comment is resolved (folds it) / open again", "comment is resolved (folds it) / open again" })
   eq({ does("a"), does("a", "x") }, { "file is reviewed / not reviewed", "ask Claude about the selected lines" })
   eq({ does("\\s"), does("\\w") }, { "ignore changes of spaces only / show them" })
-  local keymap = require("review.keys")
+  local keymap = require("better-review.keys")
   eq({ keymap.show("resolve"), keymap.show("list_comments"), keymap.show("list_merge"), keymap.show("toggle_spaces") }, { "X", "(no key)", "Ctrl-Shift-m", "\\s" })
   reopen(own_keys)
 end)
@@ -3812,7 +3812,7 @@ local function result(fn)
 end
 
 on_github("which project is where, and its remote", function()
-  local forge = require("review.forge")
+  local forge = require("better-review.forge")
   eq({ forge(git.repo(hub)).name, forge(git.repo(repo)).name, forge(nil).name, forge({ host = "acme.ghe.com" }).name }, { "GitHub", "GitLab", "GitLab", "GitHub" })
   eq(git.repo(hub).path, "acme/shop")
   sh(hub, "git", "remote", "add", "upstream", "git@github.com:team/shop.git") -- then origin is a fork
@@ -3884,7 +3884,7 @@ on_github("threads: their places, answers, and lines far from any change", funct
       gh_comment(4, "Answer to " .. link .. "issuecomment-9\n\nto nothing") },
     reviews = { gh_comment(5, "fine", { viewerDidAuthor = true }), gh_comment(6, ""), gh_comment(7, "later", { state = "PENDING" }) },
   })
-  local threads = result(function(cb) require("review.github").threads(hub_repo, 5, { base = base, head = head }, cb) end)
+  local threads = result(function(cb) require("better-review.github").threads(hub_repo, 5, { base = base, head = head }, cb) end)
   local got = {}
   for _, t in ipairs(threads) do
     got[#got + 1] = { t.id, t.side or "", t.line or 0, t.from or 0, t.outdated == true, t.resolved, vim.iter(t.notes):map(function(n) return n.body end):join("|") }
@@ -3906,7 +3906,7 @@ on_github("threads: their places, answers, and lines far from any change", funct
   eq({ threads[4].notes[1].edit, threads[3].notes[1].edit, threads[5].notes[1].edit }, { "pulls/comments/1", "pulls/5/reviews/5" })
   eq(threads[11].origin.base, older)
 
-  local github = require("review.github")
+  local github = require("better-review.github")
   result(function(cb) github.edit(hub_repo, 5, vim.tbl_extend("force", threads[9].notes[1], { edit = "pulls/comments/6" }), "new", cb) end)
   result(function(cb) github.resolve(hub_repo, 5, "1", true, cb) end)
   result(function(cb) github.resolve(hub_repo, 5, "issuecomment-2", false, cb) end)
@@ -3919,11 +3919,11 @@ on_github("threads: their places, answers, and lines far from any change", funct
 end)
 
 on_github("comments are sent to their place", function()
-  local github = require("review.github")
+  local github = require("better-review.github")
   result(function(cb) github.mr(hub_repo, 5, cb) end)
   local mr = github.cached(hub_repo, 5)
   eq({ mr.base, mr.head, mr.description }, { base, head, "About carts" })
-  local cart, drafts = by_path["src/cart.lua"], require("review.drafts")
+  local cart, drafts = by_path["src/cart.lua"], require("better-review.drafts")
   local function send(side, line, from, fields)
     local draft = drafts.new({ file = cart, side = side, line = line, from = from or line, first = fields and fields.first }, mr)
     local position = vim.tbl_extend("force", drafts.position(draft, files, mr), fields and fields.position or {})
@@ -3994,7 +3994,7 @@ on_github("a review from start to end", function()
   eq(choices, { "Approve", "Merge (not ready: ◆ 1 thread)" })
   wait("not approved", function() return said("Not approved: GitHub does not allow you to approve your own pull request") end)
   eq(gh_posts()[#gh_posts()], { to = "pulls/5/reviews -X POST", data = { event = "APPROVE", commit_id = head } })
-  local text = require("review.github").answer(hub_repo, 5, "CLAUDE: ")
+  local text = require("better-review.github").answer(hub_repo, 5, "CLAUDE: ")
   assert(text:find("repos/acme/shop/pulls/5/comments/ID/replies", 1, true) and text:find("Answer to https://github.com/acme/shop/pull/5#ID", 1, true), text)
   for _, message in ipairs(messages) do
     assert(not message:find("GitLab", 1, true) and not message:find("merge request", 1, true), message)

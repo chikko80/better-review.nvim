@@ -1,6 +1,6 @@
 -- What still keeps a merge request from being merged, for the lines above the file list; and merging it.
-local forge_of = require("review.forge")
-local status = require("review.status")
+local forge_of = require("better-review.forge")
+local status = require("better-review.status")
 local M = {}
 
 -- GitLab names only the first problem it finds. Those not here have a line of their own below, or their name is shown.

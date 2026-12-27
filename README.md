@@ -1,4 +1,4 @@
-# review.nvim
+# better-review.nvim
 
 Review GitLab merge requests and GitHub pull requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
 
@@ -75,13 +75,13 @@ Optional:
 - [Claude Code](https://claude.com/claude-code): answers questions about selected lines, and the overview says which session made a merge request
 - the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab; and [`:Review all`](#all-projects) knows which projects are open
 
-`:checkhealth review` says what is missing.
+`:checkhealth better-review` says what is missing.
 
 With lazy.nvim:
 
 ```lua
 return {
-  "chikko80/review.nvim",
+  "chikko80/better-review.nvim",
   cmd = "Review",
   event = "SessionLoadPost", -- to come back after :restart
   opts = {}, -- see Settings
@@ -94,8 +94,8 @@ return {
 Clone this repo, go to a checkout of your project, start nvim with your own config plus the clone, and open a merge request:
 
 ```sh
-git clone https://github.com/chikko80/review.nvim ~/review.nvim
-nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
+git clone https://github.com/chikko80/better-review.nvim ~/better-review.nvim
+nvim -c 'set rtp+=~/better-review.nvim | runtime plugin/better-review.lua'
 ```
 
 ```vim
@@ -113,7 +113,7 @@ nvim -c 'set rtp+=~/review.nvim | runtime plugin/review.lua'
 There is no key for that. This makes one find files as usual, and those of the review inside of one:
 
 ```lua
-{ "<leader>p", function() return require("review").files() or Snacks.picker.files() end, desc = "Find file" },
+{ "<leader>p", function() return require("better-review").files() or Snacks.picker.files() end, desc = "Find file" },
 ```
 
 A link also works from another project, if the linked one is checked out next to it.
@@ -180,13 +180,13 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 - `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes.
 - `c` writes comments that stay on this computer, one list per folder and branch. `S` gives them to an agent or deletes them all, `x` resolves one, see [Agents](#agents). Sending, approving and the description need a merge request, and say so.
 - `gd` works right in your checkout.
-- The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim. Only when you tell an agent, it is kept in `~/.local/state/nvim/review.nvim/states`, readable by you alone: the last 10 times, and nothing over 20 MB.
+- The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim. Only when you tell an agent, it is kept in `~/.local/state/nvim/better-review.nvim/states`, readable by you alone: the last 10 times, and nothing over 20 MB.
 
 ## Agents
 
 ![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](https://github.com/user-attachments/assets/e6fb83a6-8346-421d-9c71-e0333597e89c)
 
-`S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. This part needs Rex; without it, `S` does not offer it. Pull requests for other terminals or tmux are welcome: all that talks to Rex is in `lua/review/agents.lua`. In a merge request there are three ways:
+`S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. This part needs Rex; without it, `S` does not offer it. Pull requests for other terminals or tmux are welcome: all that talks to Rex is in `lua/better-review/agents.lua`. In a merge request there are three ways:
 
 - **Keep them here, tell an agent**: nothing is posted. The agent answers below your comments, only you see that.
 - **Post them to GitLab** (or GitHub)**, tell an agent**: the agent is told about those that were posted, and answers there. It posts with your login, so its answers start with `CLAUDE: `.
@@ -293,7 +293,7 @@ If your key is the default of something else, yours wins, and the other one need
 
 ## Settings
 
-With lazy.nvim in `opts`, else with `require("review").setup({ … })`:
+With lazy.nvim in `opts`, else with `require("better-review").setup({ … })`:
 
 ```lua
 opts = {
@@ -370,7 +370,7 @@ A project is on GitHub if its host is `github.com`, or starts with `github.` (Gi
 
 ## Colors
 
-Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor`, `ReviewBadge` (a review is on) (all in `lua/review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
+Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor`, `ReviewBadge` (a review is on) (all in `lua/better-review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
 
 ```lua
 vim.api.nvim_create_autocmd("ColorScheme", {

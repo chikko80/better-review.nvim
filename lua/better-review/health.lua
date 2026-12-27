@@ -1,4 +1,4 @@
--- :checkhealth review
+-- :checkhealth better-review
 local M = {}
 
 function M.check()
@@ -27,7 +27,7 @@ function M.check()
     end
   end
 
-  health.start("review.nvim: needed")
+  health.start("better-review.nvim: needed")
   if vim.fn.has("nvim-0.13") == 1 then
     health.ok("Neovim " .. tostring(vim.version()))
   else
@@ -35,8 +35,8 @@ function M.check()
   end
   program("git")
   -- Only what this project needs; outside of one, any of the two will do
-  local repo = require("review.git").repo(vim.fn.getcwd())
-  local clis = { repo and require("review.forge")(repo).cli }
+  local repo = require("better-review.git").repo(vim.fn.getcwd())
+  local clis = { repo and require("better-review.forge")(repo).cli }
   if not repo then
     clis = vim.tbl_filter(function(name) return vim.fn.executable(name) == 1 end, { "glab", "gh" })
     if #clis == 0 then
@@ -49,7 +49,7 @@ function M.check()
     end
   end
 
-  health.start("review.nvim: optional")
+  health.start("better-review.nvim: optional")
   program("wt", "go to definition only works if you have a worktree at the commit of the merge or pull request (https://worktrunk.dev)")
   program("claude", "you cannot ask Claude about selected lines, or give comments to an agent")
   program("rex", "you cannot give comments to an agent, that needs the Rex terminal")

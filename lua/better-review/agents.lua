@@ -1,7 +1,7 @@
 -- Hands comments to a Claude Code session that runs in a Rex tab.
-local lines_of = require("review.threads").lines
-local run = require("review.run")
-local store = require("review.store")
+local lines_of = require("better-review.threads").lines
+local run = require("better-review.run")
+local store = require("better-review.store")
 local M = {}
 local PLUGIN = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2)))))
 M.SIGN = "CLAUDE: " -- before its answers on GitLab or GitHub: they are posted as the user
@@ -221,7 +221,7 @@ local function find_tab(pid, cb)
     if not block then
       return cb()
     end
-    require("review.rex").sessions(function(_, rex_sessions)
+    require("better-review.rex").sessions(function(_, rex_sessions)
       local function try(i)
         if not rex_sessions[i] then
           return cb()
@@ -260,7 +260,7 @@ function M.go_to(session, done)
       if not tab or not tab.window_id then
         return vim.notify("Rex does not say where the tab of " .. session.name .. " is", vim.log.levels.ERROR)
       end
-      require("review.rex").show(rex_session, tab.window_id, function(err)
+      require("better-review.rex").show(rex_session, tab.window_id, function(err)
         if err then
           vim.notify(("Cannot show the tab of %s: %s"):format(session.name, err), vim.log.levels.ERROR)
         elseif done then
@@ -362,11 +362,11 @@ function M.tell(root, folder, text, done, maker)
         if not session then
           return
         end
-        local dir = vim.fs.joinpath(vim.fn.stdpath("state"), "review.nvim", "agents")
+        local dir = vim.fs.joinpath(vim.fn.stdpath("state"), "better-review.nvim", "agents")
         vim.fn.mkdir(dir, "p", tonumber("700", 8))
         local path = ("%s/%s-%d.md"):format(dir, os.date("%Y-%m-%d-%H%M%S"), vim.uv.hrtime() % 1000000)
         vim.fn.writefile(vim.split(text, "\n", { plain = true }), path)
-        local finish = require("review.status").start(("Telling %s…"):format(session.name), true, "Agent")
+        local finish = require("better-review.status").start(("Telling %s…"):format(session.name), true, "Agent")
         type_line(session, "Read " .. path .. " and do what it says.", function(failed)
           if failed then
             return finish(("%s was not told: %s. Your comments are still there"):format(session.name, failed), vim.log.levels.ERROR)

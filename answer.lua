@@ -14,7 +14,7 @@ local body = vim.trim(io.read("*a"))
 if body == "" then
   fail("The answer is empty")
 end
-if not require("review.drafts").answer(file, id, body) then
+if not require("better-review.drafts").answer(file, id, body) then
   fail("There is no comment " .. id .. " any more")
 end
 print("Answered")

@@ -1,15 +1,15 @@
 -- The overview: a buffer with the open merge requests (on GitHub pull requests), below the Claude session that made them.
 -- That of all projects has them below their project, with the session behind them.
-local forge_of = require("review.forge")
-local agents = require("review.agents")
-local keymap = require("review.keys")
-local git = require("review.git")
-local status = require("review.status")
-local store = require("review.store")
+local forge_of = require("better-review.forge")
+local agents = require("better-review.agents")
+local keymap = require("better-review.keys")
+local git = require("better-review.git")
+local status = require("better-review.status")
+local store = require("better-review.store")
 local M = {}
 local api = vim.api
 local NAME = "review://overview"
-local ns = api.nvim_create_namespace("review.overview")
+local ns = api.nvim_create_namespace("better-review.overview")
 
 ---@class review.Project
 ---@field repo table
@@ -59,7 +59,7 @@ local function entries_of(projects, hide_drafts)
     entry.columns = {
       { { forge_of(entry.project.repo).sign .. mr.iid } },
       { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } },
-      require("review.merge").lines(mr.merge, mr.open),
+      require("better-review.merge").lines(mr.merge, mr.open),
     }
     for i, parts in ipairs(entry.columns) do
       wide[i] = math.max(wide[i], width_of(parts))
@@ -89,7 +89,7 @@ end
 
 local function merge(row)
   local repo = row.project.repo
-  require("review.merge").run(repo, row.mr, shown.on.last(repo, row.mr) == row.mr.head, function(cb)
+  require("better-review.merge").run(repo, row.mr, shown.on.last(repo, row.mr) == row.mr.head, function(cb)
     M.load({ row.project }, cb)
   end, function()
     M.load({ row.project })
@@ -377,7 +377,7 @@ function M.load(projects, done, tries)
         local answer = answers[i]
         if answer.err then
           table.insert(failed, project)
-        elseif vim.iter(answer.mrs):any(function(mr) return mr.merge.by and require("review.merge").is_checking(mr.merge) end) then
+        elseif vim.iter(answer.mrs):any(function(mr) return mr.merge.by and require("better-review.merge").is_checking(mr.merge) end) then
           table.insert(checking, project)
         end
       end
@@ -428,7 +428,7 @@ local function refresh()
   end
   this.running = 1
   render()
-  require("review.projects").find(function(err, repos)
+  require("better-review.projects").find(function(err, repos)
     this.running = this.running - 1
     this.err = err
     if not err or #this.projects == 0 then
@@ -567,7 +567,7 @@ local function create()
   for _, key in ipairs(keymap.resolve(keys)) do
     vim.keymap.set(key[1], key[2], key[3], { buffer = buf, nowait = true, desc = key[4] })
   end
-  local group = api.nvim_create_augroup("review.overview", {})
+  local group = api.nvim_create_augroup("better-review.overview", {})
   api.nvim_create_autocmd("BufLeave", { group = group, buffer = buf, callback = function()
     left = link_of(shown.rows[vim.fn.line(".")])
   end })
@@ -587,7 +587,7 @@ end
 ---@param on { last: fun(repo: table, mr: table): string?, hide_drafts: fun(on: boolean), open: fun(repo: table, mr: table, done: fun()?) }
 ---@param popup boolean? nvim is only there for this: it closes with the overview, and when something is opened
 function M.show(repo, on, popup)
-  require("review.colors").setup()
+  require("better-review.colors").setup()
   local all = repo == nil
   if not shown or shown.all ~= all or repo and not git.is_same(shown.projects[1].repo, repo) then
     shown = { all = all, popup = popup == true, projects = all and store.read("projects").list or { repo and { repo = repo } }, on = on, sessions = {}, rows = {}, running = 0 }
@@ -600,7 +600,7 @@ function M.show(repo, on, popup)
   buf = buf or create()
   local win = vim.fn.win_findbuf(buf)[1]
   if not win then
-    win = require("review.view").find_window()
+    win = require("better-review.view").find_window()
     shown.before = api.nvim_win_get_buf(win)
   end
   api.nvim_set_current_win(win)

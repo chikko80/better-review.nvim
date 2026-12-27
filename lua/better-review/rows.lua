@@ -1,6 +1,6 @@
 -- Pure functions: files -> the rows of the long scroll.
 -- Both halves get one buffer line per row, which keeps them aligned. In one column a changed line is two rows.
-local diff = require("review.diff")
+local diff = require("better-review.diff")
 local M = {}
 
 ---@param files table[]
@@ -66,7 +66,7 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
     if is_folded then
       hunks = {}
     elseif only_space then
-      push({ kind = "note", text = ("  Only spaces changed (%s shows it)"):format(require("review.keys").show("toggle_spaces")) })
+      push({ kind = "note", text = ("  Only spaces changed (%s shows it)"):format(require("better-review.keys").show("toggle_spaces")) })
     elseif file.binary or #hunks == 0 then
       push({ kind = "note", text = file.binary and "  No text to show (binary or submodule)" or "  No changed lines" })
     end

@@ -1,6 +1,6 @@
 -- The projects of `:Review all`: those that are open in Rex, and those in `vim.g.review_projects`.
-local git = require("review.git")
-local rex = require("review.rex")
+local git = require("better-review.git")
+local rex = require("better-review.rex")
 local M = {}
 
 ---@param cb fun(err: string?, repos: table[]) each project once: in the order of the tabs, then in that of the setting

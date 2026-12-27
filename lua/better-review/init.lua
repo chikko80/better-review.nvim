@@ -1,14 +1,14 @@
 -- Ties it together: opens a merge request (on GitHub a pull request, but the code says merge request), prepares its folder, and does what the keys say.
 -- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
-local commits = require("review.commits")
-local drafts = require("review.drafts")
-local forge_of = require("review.forge")
-local git = require("review.git")
-local keymap = require("review.keys")
-local marks = require("review.marks")
-local status = require("review.status")
-local store = require("review.store")
-local view_module = require("review.view")
+local commits = require("better-review.commits")
+local drafts = require("better-review.drafts")
+local forge_of = require("better-review.forge")
+local git = require("better-review.git")
+local keymap = require("better-review.keys")
+local marks = require("better-review.marks")
+local status = require("better-review.status")
+local store = require("better-review.store")
+local view_module = require("better-review.view")
 
 local M = {}
 
@@ -32,7 +32,7 @@ function M.setup(opts)
   local toggled = store.read("settings")
   for name, value in pairs(opts or {}) do
     if not vim.tbl_contains(SETTINGS, name) then
-      vim.notify(("review.nvim: there is no setting `%s`"):format(name), vim.log.levels.WARN)
+      vim.notify(("better-review.nvim: there is no setting `%s`"):format(name), vim.log.levels.WARN)
     elseif toggled[name] == nil then
       vim.g["review_" .. name] = value
     end
@@ -78,10 +78,10 @@ function Review:show_info()
     table.insert(self.view.info, 4, { ("%d comment%s on other commits"):format(self.elsewhere, self.elsewhere == 1 and "" or "s"), "ReviewMuted" })
   end
   if self.session then
-    table.insert(self.view.info, 3, { ("session: %s, %s"):format(self.session.name, require("review.agents").status(self.session)[1]), "ReviewMuted" })
+    table.insert(self.view.info, 3, { ("session: %s, %s"):format(self.session.name, require("better-review.agents").status(self.session)[1]), "ReviewMuted" })
   end
   if self.merge and self.shown_fetch then -- else the open threads are not known yet
-    for i, problem in ipairs(require("review.merge").lines(self.merge, self:count_open())) do
+    for i, problem in ipairs(require("better-review.merge").lines(self.merge, self:count_open())) do
       table.insert(self.view.info, #self.view.info, { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
     end
   end
@@ -224,7 +224,7 @@ function Review:show_files(files, version)
     if file.reviewed then
       folded[file.path] = "auto" -- opens again if it has open threads, see View:set_threads
     elseif folded[file.path] ~= false then -- false: opened by the user, stays open
-      folded[file.path] = require("review.diff").is_generated(file) and "auto" or nil
+      folded[file.path] = require("better-review.diff").is_generated(file) and "auto" or nil
     end
   end
   local picked = version.picked
@@ -393,7 +393,7 @@ local function finish_changes()
   leaving = false
 end
 
-vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("review.leave", {}), callback = finish_changes })
+vim.api.nvim_create_autocmd("VimLeavePre", { group = vim.api.nvim_create_augroup("better-review.leave", {}), callback = finish_changes })
 
 ---In a review, comments wait here until they are sent together. Else each one is posted at once.
 ---Without a merge request they always stay here.
@@ -445,7 +445,7 @@ function Review:list_comments()
   elseif #self.all_threads == 0 then
     return warn("There are no comments")
   end
-  local comments = require("review.comments")
+  local comments = require("better-review.comments")
   comments.show(comments.items(self.all_threads, self.full, self.against and "all local changes" or "the " .. self.forge.what), function(thread)
     if self.view:go_to_thread(thread.id) then
       return
@@ -462,7 +462,7 @@ end
 ---Changes a comment that is on GitLab already
 ---@param text string? what was typed before, if GitLab did not take it
 function Review:edit(note, text)
-  require("review.input").open({
+  require("better-review.input").open({
     title = "Change your comment on " .. self.forge.name,
     text = text or (note.body:gsub("\r", "")),
     save = function(new)
@@ -501,7 +501,7 @@ function Review:comment(answer)
     if self.shown.picked and about.line then
       commits.note_place(draft, about.file, self.full, self.mr.head)
     end
-    title = ("Comment on %s%s"):format(vim.fs.basename(about.file.path), about.line and ":" .. require("review.threads").lines(about) or " (the whole file)")
+    title = ("Comment on %s%s"):format(vim.fs.basename(about.file.path), about.line and ":" .. require("better-review.threads").lines(about) or " (the whole file)")
   end
   self:write(draft, title)
 end
@@ -520,7 +520,7 @@ function Review:write(draft, title, text)
   local parent = drafts.find(self.id, draft.reply_to)
   -- What is about something that is only here stays here
   local reviewing = self:reviewing() or parent ~= nil or drafts.find(self.id, draft.id) ~= nil
-  require("review.input").open({
+  require("better-review.input").open({
     title = title,
     text = text or draft.body,
     enter = reviewing and "save" or "post to " .. self.forge.name,
@@ -610,7 +610,7 @@ end
 ---@param items table[] see open_items
 ---@param on_gitlab boolean where they are, and where the answers go
 function Review:tell_agent(items, on_gitlab)
-  local agents = require("review.agents")
+  local agents = require("better-review.agents")
   local folder, mr = self.folder.path or self.repo.root, self.mr
   agents.tell(self.repo.root, folder, agents.text(items, {
     title = self.view.title, folder = folder, push = not self.against,
@@ -646,7 +646,7 @@ end
 function Review:open_on_gitlab()
   local items = {}
   for _, thread in ipairs(self.threads) do
-    if thread.resolvable and not thread.resolved and vim.iter(thread.notes):any(require("review.agents").is_mine) then
+    if thread.resolvable and not thread.resolved and vim.iter(thread.notes):any(require("better-review.agents").is_mine) then
       items[#items + 1] = { id = thread.id, thread = thread }
     end
   end
@@ -707,7 +707,7 @@ end
 
 function Review:finish()
   local all, open = #drafts.all(self.id), #drafts.open(self.id)
-  local posted, can_tell = self:open_on_gitlab(), require("review.agents").can_tell()
+  local posted, can_tell = self:open_on_gitlab(), require("better-review.agents").can_tell()
   local choices = {}
   local function offer(text, action)
     table.insert(choices, { text, action })
@@ -747,11 +747,11 @@ function Review:finish()
     if not self.merge or self.merge.state == "opened" then
       local ready, why = true, nil
       if known then
-        ready, why = require("review.merge").is_ready(self.merge, self:count_open())
+        ready, why = require("better-review.merge").is_ready(self.merge, self:count_open())
       end
       offer(ready and "Merge" or ("Merge (not ready: %s)"):format(why), function()
         local head = self.mr.head
-        require("review.merge").run_from_review(self.repo, self.iid, head, store.read(self.id, "reviewed").head == head, function()
+        require("better-review.merge").run_from_review(self.repo, self.iid, head, store.read(self.id, "reviewed").head == head, function()
           return not self.view.closed
         end, function()
           if not self.view.closed then
@@ -797,13 +797,13 @@ function Review:ask()
   elseif not self.folder.path then
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
   end
-  local where = ("%s:%s"):format(about.file.path, require("review.threads").lines(about))
-  require("review.input").open({
+  local where = ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
+  require("better-review.input").open({
     title = "Ask about " .. where, enter = "ask",
     save = function(question)
       if question ~= "" then
         vim.schedule(function() -- the window of the question closes first
-          require("review.ask")(self.folder.path, where, about, self.view.title, question)
+          require("better-review.ask")(self.folder.path, where, about, self.view.title, question)
         end)
       end
     end,
@@ -813,7 +813,7 @@ end
 ---Asks again while GitLab is still checking whether it can be merged
 ---@param tries integer
 function Review:watch_merge(tries)
-  if tries == 0 or not require("review.merge").is_checking(self.merge) then
+  if tries == 0 or not require("better-review.merge").is_checking(self.merge) then
     return
   end
   vim.defer_fn(function()
@@ -854,7 +854,7 @@ function Review:fetch_local(by_itself)
   end)
 end
 
-vim.api.nvim_create_autocmd("FocusGained", { group = vim.api.nvim_create_augroup("review.focus", {}), callback = function()
+vim.api.nvim_create_autocmd("FocusGained", { group = vim.api.nvim_create_augroup("better-review.focus", {}), callback = function()
   for _, review in pairs(reviews) do
     if review.against and not review.view.closed and review.full and review:is_idle() then
       review:fetch_local(true)
@@ -888,7 +888,7 @@ function Review:fetch()
     self:prepare_folder()
     self:fetch_threads()
     local link = self.forge.link(self.repo, self.iid)
-    require("review.agents").sessions_of({ link }, function(by_link)
+    require("better-review.agents").sessions_of({ link }, function(by_link)
       if not self.view.closed then
         self.session = by_link[link]
         self:show_info()
@@ -937,7 +937,7 @@ function Review:definition()
       return warn("Newer commits changed this line, and gd only knows the newest code")
     end
   end
-  require("review.lsp").definition({
+  require("better-review.lsp").definition({
     path = path,
     line = line,
     text = row.file.new_lines[row.new],
@@ -969,13 +969,13 @@ function Review:go_to(spot)
     return self.peek and self.peek:close()
   end
   if not (self.peek and self.peek:is_open()) then
-    self.peek = require("review.peek").new({
+    self.peek = require("better-review.peek").new({
       title = function(file)
         return self:relative(file) or vim.fn.fnamemodify(file, ":~")
       end,
       definition = function(peek)
         local from = vim.deepcopy(peek:spot())
-        require("review.lsp").definition({
+        require("better-review.lsp").definition({
           path = from.path, line = from.line, text = from.lines[from.line], col = from.col, client = from.client,
           still_here = function()
             if not peek:is_open() or vim.api.nvim_get_current_win() ~= peek.win then
@@ -1052,7 +1052,7 @@ local description_key = { "n", "description", function(view)
   if view.review.against then
     return warn("Local changes have no description")
   end
-  require("review.description").float(view.description, view.title, "description", view.review.forge.what)
+  require("better-review.description").float(view.description, view.title, "description", view.review.forge.what)
 end, "description in a floating window / close it" }
 local help_key = { "n", "help", help, "this help" }
 local step_keys = {
@@ -1155,7 +1155,7 @@ keys = {
     view.review:definition()
   end, "go to definition" },
   { "n", "session", function(view)
-    require("review.agents").go_to(view.review.session)
+    require("better-review.agents").go_to(view.review.session)
   end, "go to the Claude session that made it" },
   { "n", "back", view_key("go_back"), "back, also from a definition and to the file shown before" },
   step_keys[1],
@@ -1223,7 +1223,7 @@ end
 local function create(title, fields)
   local unknown = keymap.unknown()
   if #unknown > 0 then
-    warn("review.nvim, keys: there is no " .. table.concat(unknown, ", "))
+    warn("better-review.nvim, keys: there is no " .. table.concat(unknown, ", "))
   end
   local in_box = vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys))
   local view = view_module.open(title, keymap.resolve(keys), keymap.resolve(in_box))
@@ -1283,7 +1283,7 @@ end
 ---@param repo table? nil: of all projects
 ---@param popup boolean?
 local function overview(repo, popup)
-  local list, rex = require("review.list"), require("review.rex")
+  local list, rex = require("better-review.list"), require("better-review.rex")
   list.show(repo, {
     last = function(repo, mr)
       return store.read(id_of(repo, mr.iid), "reviewed").head

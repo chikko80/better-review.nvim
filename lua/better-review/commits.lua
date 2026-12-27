@@ -172,7 +172,7 @@ function M.place(threads, full, files, version)
     local line, from, first
     local draft, file = version.new and thread.notes and thread.notes[1].draft, thread.outdated and side == "new" and find_file(files, thread.path)
     -- Its line was changed since an agent was told about it: then that is on the left
-    local gone = draft and draft.text and file and require("review.lsp").find_line(file.old_lines, origin.line, draft.text)
+    local gone = draft and draft.text and file and require("better-review.lsp").find_line(file.old_lines, origin.line, draft.text)
     if gone then
       line, from, side = gone, origin.from and gone + origin.from - origin.line, "old"
     elseif not thread.path or not thread.line then

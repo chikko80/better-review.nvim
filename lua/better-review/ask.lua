@@ -19,7 +19,7 @@ end
 ---@param where string path and lines
 ---@param about table see View:commented
 return function(folder, where, about, title, question)
-  local win, set = require("review.description").float("Claude is reading…", where, "close")
+  local win, set = require("better-review.description").float("Claude is reading…", where, "close")
   local file = about.file
   local diff = vim.text.diff(table.concat(file.old_lines, "\n") .. "\n", table.concat(file.new_lines, "\n") .. "\n") --[[@as string]]
   local prompt = table.concat({

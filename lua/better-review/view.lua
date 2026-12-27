@@ -2,19 +2,19 @@
 --
 -- The buffer with the new half can be shown in any window and moved to others, like a file. The file list
 -- and the old half follow it: they are opened next to that window, and closed when it shows something else.
-local colors = require("review.colors")
-local diff = require("review.diff")
-local rows = require("review.rows")
-local syntax = require("review.syntax")
-local threads = require("review.threads")
-local description = require("review.description")
+local colors = require("better-review.colors")
+local diff = require("better-review.diff")
+local rows = require("better-review.rows")
+local syntax = require("better-review.syntax")
+local threads = require("better-review.threads")
+local description = require("better-review.description")
 
 local api = vim.api
-local ns = api.nvim_create_namespace("review")
+local ns = api.nvim_create_namespace("better-review")
 local FILES_WIDTH = 34
 local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
-local TITLE = "%!v:lua.require'review.view'.title()"
+local TITLE = "%!v:lua.require'better-review.view'.title()"
 local NUMBERS_WIDTH, BOTH_NUMBERS_WIDTH = 7, 13 -- of the number column, see M.numbers
 
 local View = {}
@@ -914,7 +914,7 @@ function View:render(before)
   if self.message then
     self.all = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   elseif #self.visible == 0 and #self.files > 0 then
-    table.insert(self.all, { kind = "note", text = ("  All files are reviewed and hidden (%s shows them)"):format(require("review.keys").show("toggle_reviewed_files")) })
+    table.insert(self.all, { kind = "note", text = ("  All files are reviewed and hidden (%s shows them)"):format(require("better-review.keys").show("toggle_reviewed_files")) })
   end
   local count = {}
   for _, thread in ipairs(self.threads) do
@@ -1287,7 +1287,7 @@ local function options(win, buf, extra)
 end
 
 local code_options = {
-  statuscolumn = "%!v:lua.require'review.view'.numbers()", scrollbind = true, cursorbind = true,
+  statuscolumn = "%!v:lua.require'better-review.view'.numbers()", scrollbind = true, cursorbind = true,
 }
 
 ---What a tick of the mouse wheel does. Without this it scrolls only the half under the mouse: 'scrollbind'
@@ -1379,7 +1379,7 @@ function View:go_to_line(path, line, col, text)
   local file = vim.iter(self.files):find(function(f)
     return f.path == path
   end)
-  line = file and file.new_lines and require("review.lsp").find_line(file.new_lines, line, text)
+  line = file and file.new_lines and require("better-review.lsp").find_line(file.new_lines, line, text)
   if not line then
     return false
   elseif self.folded[path] or self:is_hidden(file) then
@@ -1484,7 +1484,7 @@ function View:go_to_place(place)
   end
   local wanted = { kind = "header", file = file }
   if place.line and not self.folded[file.path] then
-    local line = place.text and require("review.lsp").find_line(file[place.side .. "_lines"], place.line, place.text) or place.line
+    local line = place.text and require("better-review.lsp").find_line(file[place.side .. "_lines"], place.line, place.text) or place.line
     wanted = { kind = "line", file = file, [place.side] = line }
     for _, row in ipairs(place.side == "new" and place.text and self.rows or {}) do
       if row.file == file and row.kind == "gap" and row.from <= line and line <= row.to then
@@ -1949,7 +1949,7 @@ function M.open(title, keys, box_keys)
   by_buf[self.buf.divider] = self
   vim.bo[self.buf.divider].bufhidden = "hide"
 
-  self.group = api.nvim_create_augroup("review." .. self.buf.new, {})
+  self.group = api.nvim_create_augroup("better-review." .. self.buf.new, {})
   local function on(events, opts, fn)
     opts.group, opts.callback = self.group, fn
     api.nvim_create_autocmd(events, opts)

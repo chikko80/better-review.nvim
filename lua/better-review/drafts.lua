@@ -6,9 +6,9 @@
 -- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
 -- An answer to another draft has its id in `reply_to`. `agent`: an agent wrote it. `resolved`: only of the first one of a thread.
 -- `part`: it was written while only some commits were shown (see commits.note_place).
-local diff = require("review.diff")
-local find_line = require("review.lsp").find_line
-local store = require("review.store")
+local diff = require("better-review.diff")
+local find_line = require("better-review.lsp").find_line
+local store = require("better-review.store")
 local M = {}
 local KIND = "comments"
 
@@ -222,7 +222,7 @@ function M.position(draft, files, mr)
   -- An unchanged line is in both halves. GitLab keeps the type, which tells us later that it was the left one.
   local left = draft.side == "old" and not last.type and "old" or nil
   if draft.from ~= draft.line or draft.first or left then
-    local hash = require("review.sha1")(file.path)
+    local hash = require("better-review.sha1")(file.path)
     local function range_end(at)
       return {
         line_code = ("%s_%d_%d"):format(hash, at.old, at.new), type = at.type or left,

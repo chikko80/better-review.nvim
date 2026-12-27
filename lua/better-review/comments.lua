@@ -1,5 +1,5 @@
 -- The list of all comments of a review.
-local lines_of = require("review.threads").lines
+local lines_of = require("better-review.threads").lines
 local M = {}
 
 ---@param threads table[] see threads.lua

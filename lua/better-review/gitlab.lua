@@ -1,5 +1,5 @@
 -- What GitLab knows about a merge request, read through `glab`, and kept on disk to open faster next time.
-local run = require("review.run")
+local run = require("better-review.run")
 local M = { name = "GitLab", what = "merge request", sign = "!", cli = "glab", wt = "mr:", ref = "refs/merge-requests/%d/head" }
 
 function M.link(repo, iid)
@@ -15,7 +15,7 @@ end
 
 local function cache_file(repo, iid)
   local name = ("%s/%s!%d"):format(repo.host, repo.path, iid):gsub("/", "%%")
-  return vim.fs.joinpath(vim.fn.stdpath("cache"), "review.nvim", name .. ".json")
+  return vim.fs.joinpath(vim.fn.stdpath("cache"), "better-review.nvim", name .. ".json")
 end
 
 ---@alias review.Mr { title: string, description: string?, base: string, start: string?, head: string }

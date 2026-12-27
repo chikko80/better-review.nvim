@@ -4,8 +4,8 @@
 -- website. The plugin reads it again, and does not show it (it is the `prefix` of the note):
 -- a comment on a line far from any change is one on the file, and starts with a link to the line;
 -- an answer to a comment on the whole pull request is another such comment, and starts with "Answer to <link>".
-local gitlab = require("review.gitlab")
-local run = require("review.run")
+local gitlab = require("better-review.gitlab")
+local run = require("better-review.run")
 local M = {
   name = "GitHub", what = "pull request", sign = "#", cli = "gh", wt = "pr:", ref = "refs/pull/%d/head",
   cached = gitlab.cached,
@@ -231,11 +231,11 @@ local function follow(repo, iid, mr, threads, cb)
   if #old == 0 then
     return cb(nil, threads)
   end
-  local git = require("review.git")
+  local git = require("better-review.git")
   git.ensure(repo, M, iid, { mr.head }, function()
     for _, thread in ipairs(old) do
       local before, now = git.lines(repo.root, thread.origin.head, thread.old_path), git.lines(repo.root, mr.head, thread.path)
-      local map = before and now and require("review.commits").map(before, now)
+      local map = before and now and require("better-review.commits").map(before, now)
       local line = map and map(thread.line)
       if line then
         thread.line, thread.from, thread.outdated = line, map(thread.from), false

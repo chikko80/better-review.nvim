@@ -4,5 +4,5 @@
 return function(repo)
   local host = repo and repo.host or ""
   local github = vim.startswith(host, "github.") or vim.endswith(host, ".ghe.com")
-  return require(github and "review.github" or "review.gitlab")
+  return require(github and "better-review.github" or "better-review.gitlab")
 end

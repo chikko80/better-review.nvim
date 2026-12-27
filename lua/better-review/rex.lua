@@ -1,6 +1,6 @@
 -- The tabs of the Rex terminal: what runs in them, showing one, and opening a merge request in the nvim of its project.
-local git = require("review.git")
-local run = require("review.run")
+local git = require("better-review.git")
+local run = require("better-review.run")
 local M = {}
 local SCRIPTS = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))))) .. "/rex/"
 

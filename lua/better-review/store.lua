@@ -3,7 +3,7 @@ local M = {}
 
 ---@return string the file
 function M.path(id, kind)
-  return vim.fs.joinpath(vim.fn.stdpath("state"), "review.nvim", (id:gsub("/", "%%")) .. (kind and "." .. kind or "") .. ".json")
+  return vim.fs.joinpath(vim.fn.stdpath("state"), "better-review.nvim", (id:gsub("/", "%%")) .. (kind and "." .. kind or "") .. ".json")
 end
 
 local function read(path)

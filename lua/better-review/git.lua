@@ -1,8 +1,8 @@
 -- Everything asked from local git. Reads only, except for fetching missing commits (no refs are changed).
 -- What is not committed is written as git objects too, but into a folder of this nvim (see M.snapshot), and
 -- kept in one of the plugin if an agent was told about it (see M.keep).
-local diff = require("review.diff")
-local run = require("review.run")
+local diff = require("better-review.diff")
+local run = require("better-review.run")
 local M = {}
 
 local function git(repo, args, cb, stdin, env)
@@ -123,7 +123,7 @@ function M.snapshot(root, against, cb)
 end
 
 local function kept_folder(tree)
-  return vim.fs.joinpath(vim.fn.stdpath("state"), "review.nvim", "states", tree)
+  return vim.fs.joinpath(vim.fn.stdpath("state"), "better-review.nvim", "states", tree)
 end
 
 ---Whether all files of a tree can still be read, also from what M.keep kept
