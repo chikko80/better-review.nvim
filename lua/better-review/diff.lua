@@ -184,6 +184,9 @@ end
 ---Byte ranges {from, to} (0-based, end-exclusive) that differ between two lines.
 ---Empty when the lines have little in common: marking everything says nothing.
 function M.words(old, new)
+  if old == "" or new == "" then -- the diff would count a line that has no token
+    return {}, {}
+  end
   local a, b = tokens(old), tokens(new)
   local hunks = vim.text.diff(table.concat(a, "\n") .. "\n", table.concat(b, "\n") .. "\n", { result_type = "indices" })
   local function ranges(list, start, count)

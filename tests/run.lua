@@ -203,6 +203,8 @@ test("changed words", function()
   local old, new = diff.words("let total = price;", "let total = price + tax;")
   eq({ old, new }, { {}, { { 17, 23 } } })
   eq({ diff.words("aaa bbb ccc", "xxx yyy zzz") }, { {}, {} }) -- nothing in common: no marks
+  eq({ diff.words("", "let a = 1;") }, { {}, {} }) -- an empty line has no words
+  eq({ diff.words("let a = 1;", "") }, { {}, {} })
 end)
 
 test("nearest identical line", function()
