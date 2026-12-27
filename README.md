@@ -8,9 +8,9 @@ Review GitLab merge requests and GitHub pull requests in Neovim **with LSP suppo
 - `S` hands your comments to a [Claude Code session](#agents) in another tab, and its answers show up below them
 - `gs` goes to the session that made the merge request
 
-![The open merge requests below the Claude Code session that made them, filtered by what is ready, then one of them: next change, file reviewed, one column, and back to the list](https://github.com/user-attachments/assets/cc3639d9-3ab8-4c37-a8b5-6246b9ee0002)
+![In Rex: the merge requests of all projects in a popup, one opens in the tab of its project, go to definition, a comment goes to a Claude Code session, which fixes and answers it, then the new change is reviewed and merged](https://github.com/user-attachments/assets/7ca21f92-24bf-4d2a-ab37-c3db072c830f)
 
-The [overview](#overview) says what is ready to merge, what you have reviewed, and which [Claude Code](https://claude.com/claude-code) session made it. There is also one of [all your projects](#all-projects). The projects in these recordings are made up, waiting is cut short, and the yellow captions are only there.
+The [overview](#overview) says what is ready to merge, what you have reviewed, and which [Claude Code](https://claude.com/claude-code) session made it. There is also one of [all your projects](#all-projects). The projects and Claude Code sessions in these recordings are made up, waiting is cut short, and the yellow captions are only there.
 
 What comes later is in [FEATURES.md](FEATURES.md). Rex is optional: only what is listed above needs it, everything else works in any terminal. Pull requests that bring it to other terminals are welcome.
 
@@ -127,6 +127,8 @@ A link also works from another project, if the linked one is checked out next to
 (`--cmd 'set rtp^=...'` does not work with LazyVim: it resets the runtime path.)
 
 ## Overview
+
+![The open merge requests below the Claude Code session that made them, filtered by what is ready, then one of them: next change, file reviewed, one column, and back to the list](https://github.com/user-attachments/assets/cc3639d9-3ab8-4c37-a8b5-6246b9ee0002)
 
 `:Review` shows the open merge requests of the project (the 100 last changed) in a buffer: what is ready to merge, and what you have reviewed. `Enter` opens one, and closing it with `q` comes back. It looks for news each time you come to it. The first line says what you look at: `↻ old list from 14:02, loading the new one…`, then `✓ up to date, 14:05`, or `✗ not up to date`. A session of nvim (`:mksession`, `:restart`, persistence.nvim) brings it back if `'sessionoptions'` contains `globals`.
 
