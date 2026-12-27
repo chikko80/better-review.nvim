@@ -277,6 +277,7 @@ test("picks from the open merge requests", function()
     "   !12  ● new commits  ✓ ready               Third  (Bo)",
   })
   assert(line():find("!7", 1, true), line())
+  eq(#vim.tbl_filter(function(l) return l:find("graphql", 1, true) end, vim.fn.readfile(temp .. "/glab.log")), 1) -- asked once
   keys("j<CR>")
   wait("picked one on screen", function()
     return vim.fn.search("line ten", "nw") > 0
@@ -379,8 +380,7 @@ test("picks from the open merge requests", function()
   vim.cmd("Review")
   wait("error", function() return vim.fn.search("Not up to date: GitLab gave no list", "nw") > 0 end)
   eq(#rows(), 1) -- what was there stays
-  answer({})
-  vim.cmd("Review")
+  answer({}) -- it asks again by itself
   wait("no merge requests", function() return vim.fn.search("No open merge requests", "nw") > 0 end)
   vim.cmd("bwipeout")
 end)
@@ -430,7 +430,7 @@ test("the list: which Claude session made it", function()
   write(temp .. "/bin/rex", ([[#!/bin/sh
 case "$1" in
   ls) echo '{"sessions":[{"session_id":"s1"}]}';;
-  block) echo '{"foreground":{"pid":42}}';;
+  block) case "$2" in ls) echo '{"blocks":[{"block_id":"block:a","window_id":"window:a"},{"block_id":"block:b-1","window_id":"window:b"}]}';; *) echo '{"foreground":{"pid":42}}';; esac;;
   client) echo '{"clients":[{"client_id":"client:c0","info":{"kind":"other"}},{"client_id":"client:c1","info":{"kind":"app"}}]}';;
   *) echo "$@" >> %s;;
 esac
@@ -444,14 +444,42 @@ esac
   assert(said("No Claude session"))
   vim.fn.search("!5")
   keys("gs")
-  wait("jump", function() return #jumps() == 2 end)
-  eq(jumps(), { "focus block:b-1 -s s1", "-C client:c1 do session.select session_id=s1" })
+  wait("jump", function() return #jumps() == 1 end)
+  eq(jumps(), { "-C client:c1 do session.select session_id=s1 window_id=window:b" })
+
+  -- / shows only what matches
+  local function filter(text, ends)
+    keys("/")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    vim.api.nvim_exec_autocmds("TextChangedI", { buffer = 0 })
+    keys(ends)
+    eq(vim.api.nvim_win_get_config(0).relative, "")
+  end
+  vim.fn.search("!12")
+  filter("RENAMED t5", "<CR>")
+  has(" cart renamed  working\n   !5  T5")
+  assert(line():find("!5", 1, true), line())
+  assert(vim.fn.getline(1):find("filter: RENAMED t5  Esc shows all", 1, true), vim.fn.getline(1))
+  filter("!12", "<CR>")
+  has(" no Claude session\n   !12 T12")
+  filter("!renamed ready", "<CR>")
+  has(" no Claude session\n   !12 T12")
+  filter("nonsense", "<CR>")
+  has(" Nothing matches")
+  keys("<CR>gs") -- on nothing
+  filter("t7", "<CR>")
+  keys("<Esc>")
+  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  assert(line():find("!7", 1, true), line())
+  filter("t5", "<Esc>")
+  has(" cart renamed  working\n   !7  T7\n   !5  T5\n\n no Claude session\n   !12 T12")
+  vim.fn.search("!5")
 
   -- The review says it too
   keys("<CR>")
   wait("session in the review", function() return list_text():find("session: cart renamed, working", 1, true) end)
   keys("gs")
-  wait("jump", function() return #jumps() == 4 end)
+  wait("jump", function() return #jumps() == 2 end)
   local agents, list = require("review.agents"), { { pid = 1, cwd = repo }, { pid = 42, cwd = "/x" } }
   agents.sort(list, { repo }, 42)
   eq(list[1].pid, 42)

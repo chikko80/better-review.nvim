@@ -255,13 +255,19 @@ function M.go_to(session)
       return vim.notify(session.name .. " is not in a Rex tab", vim.log.levels.WARN)
     end
     local rex_session, block = target[2], target[4]
-    run({ "rex", "focus", block, "-s", rex_session }, {}, function() -- the right half of a split tab
-      run({ "rex", "client", "ls", "--json" }, {}, function(_, json)
-        -- The app has to show it too, and it may be in another session of Rex
-        local app = json:match('"client:[%w-]+"') and vim.iter(vim.tbl_get(vim.json.decode(json), "clients") or {}):find(function(client)
-          return vim.tbl_get(client, "info", "kind") == "app"
-        end)
-        run({ "rex", "-C", app and app.client_id or "", "do", "session.select", "session_id=" .. rex_session }, {}, function(err)
+    run({ "rex", "block", "ls", "-s", rex_session, "--json" }, {}, function(_, json)
+      local function find(text, list, fits)
+        local ok, data = pcall(vim.json.decode, text)
+        return ok and vim.iter(data[list] or {}):find(fits) or {}
+      end
+      local tab = find(json, "blocks", function(other) return other.block_id == block end).window_id
+      run({ "rex", "client", "ls", "--json" }, {}, function(_, clients)
+        local app = find(clients, "clients", function(client) return vim.tbl_get(client, "info", "kind") == "app" end).client_id
+        if not tab or not app then
+          return vim.notify("Rex does not say where the tab of " .. session.name .. " is", vim.log.levels.ERROR)
+        end
+        -- `rex focus` is not enough: each client has a tab of its own that it shows
+        run({ "rex", "-C", app, "do", "session.select", "session_id=" .. rex_session, "window_id=" .. tab }, {}, function(err)
           if err then
             vim.notify(("Cannot show the tab of %s: %s"):format(session.name, err), vim.log.levels.ERROR)
           end

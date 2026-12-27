@@ -229,6 +229,8 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | Key | Name | |
 |---|---|---|
 | `Enter` | `list_open` | open the merge request |
+| `/` | `list_filter` | show only what matches |
+| `Esc` | `list_show_all` | show all again |
 | `gs` | `session` | go to the Claude Code session that made it; also in a review |
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |
 | `Ctrl-Shift-d` | `list_draft` | ready, or a draft again |
@@ -295,7 +297,9 @@ Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, co
 
 The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`.
 
-There are three keys for it: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
+`/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
+
+There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `vim.g.review_hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 

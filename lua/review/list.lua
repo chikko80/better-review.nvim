@@ -8,7 +8,7 @@ local api = vim.api
 local NAME = "review://overview"
 local ns = api.nvim_create_namespace("review.overview")
 
----@type { repo: table, on: table, mrs: table[]?, sessions: table<string, table>, rows: table<integer, { mr: table?, session: table? }>, err: string? }
+---@type { repo: table, on: table, mrs: table[]?, sessions: table<string, table>, rows: table<integer, { mr: table?, session: table? }>, filter: string?, err: string? }
 local shown -- there is one overview: a second :Review in another project takes its place
 
 local function text_of(parts)
@@ -129,8 +129,20 @@ local function buffer()
   return buf > 0 and api.nvim_buf_is_loaded(buf) and buf or nil
 end
 
+---Whether a line has all words of the filter, in any order. `!draft`: not that word, but `!98` is a merge request.
+---@param text string
+---@param filter string
+local function matches(text, filter)
+  text = text:lower()
+  return vim.iter(filter:lower():gmatch("%S+")):all(function(word)
+    local without = word:match("^!(%D.*)")
+    return (text:find(without or word, 1, true) ~= nil) == not without
+  end)
+end
+
 ---@param back_to integer? where the cursor was when the user left
-local function render(back_to)
+---@param to_top boolean? cursor on the first one
+local function render(back_to, to_top)
   local buf = buffer()
   if not buf then
     return
@@ -150,8 +162,9 @@ local function render(back_to)
     rows[#lines] = row
   end
 
-  add({ { (" Open %ss · %s"):format(forge.what, vim.fs.basename(shown.repo.path)), "ReviewPath" }, { hidden and "  no drafts" or "", "ReviewMuted" } })
-  add({ { (" %s open · %s go to the Claude session · %s %s drafts · %s draft/ready · %s merge"):format(keymap.show("list_open"), keymap.show("session"),
+  add({ { (" Open %ss · %s"):format(forge.what, vim.fs.basename(shown.repo.path)), "ReviewPath" }, { hidden and "  no drafts" or "", "ReviewMuted" },
+    { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" } })
+  add({ { (" %s open · %s filter · %s go to the Claude session · %s %s drafts · %s draft/ready · %s merge"):format(keymap.show("list_open"), keymap.show("list_filter"), keymap.show("session"),
     keymap.show("list_hide_drafts"), hidden and "show" or "hide", keymap.show("list_draft"), keymap.show("list_merge")), "ReviewMuted" } })
   if shown.err then
     add({ { " " .. (shown.mrs and "Not up to date: " or "") .. shown.err:gsub("%s*\n%s*", " "), "ReviewRed" } })
@@ -163,13 +176,24 @@ local function render(back_to)
     add({ { "" } })
     add({ { not shown.mrs and " Loading…" or #shown.mrs > 0 and " Only drafts" or (" No open %ss"):format(forge.what), "ReviewMuted" } })
   end
-  local wide, all = set_columns(mrs, shown.on.last, forge.sign), groups(mrs)
-  for _, group in ipairs(all) do
+  local wide = set_columns(mrs, shown.on.last, forge.sign)
+  if shown.filter and #mrs > 0 then
+    mrs = vim.tbl_filter(function(mr)
+      local session = shown.sessions[forge.link(shown.repo, mr.iid)]
+      local words = { mr.title, mr.author, session and session.name .. " " .. agents.status(session)[1] or "no Claude session" }
+      return matches(table.concat(vim.list_extend(words, vim.tbl_map(text_of, mr.columns)), " "), shown.filter)
+    end, mrs)
+    if #mrs == 0 then
+      add({ { "" } })
+      add({ { " Nothing matches", "ReviewMuted" } })
+    end
+  end
+  for _, group in ipairs(groups(mrs)) do
     local session = group.session
     add({ { "" } })
     if session then
       add({ { " " .. session.name, "ReviewHeader" }, { "  " }, agents.status(session) }, { session = session })
-    elseif #all > 1 then
+    elseif next(shown.sessions) then
       add({ { " no Claude session", "ReviewMuted" } })
     end
     for _, mr in ipairs(group.mrs) do
@@ -192,7 +216,7 @@ local function render(back_to)
     local lnum = api.nvim_win_get_cursor(win)[1]
     cursors[win] = { lnum = lnum, iid = back_to or vim.tbl_get(shown.rows, lnum, "mr", "iid") }
   end
-  local first = not next(shown.rows)
+  local first = to_top or not next(shown.rows)
   shown.rows = rows
   vim.bo[buf].modifiable = true
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -219,8 +243,17 @@ end
 function M.load(done, tries)
   local this = shown
   this.loads = (this.loads or 0) + 1
+  this.running = (this.running or 0) + 1
   local number, forge = this.loads, forge_of(this.repo)
+  local function again(ms, left_tries)
+    vim.defer_fn(function()
+      if this == shown and number == this.loads and buffer() and #vim.fn.win_findbuf(buffer()) > 0 then
+        M.load(nil, left_tries)
+      end
+    end, ms)
+  end
   forge.open_mrs(this.repo, function(err, mrs)
+    this.running = this.running - 1
     if done then
       done(err, mrs)
     end
@@ -229,6 +262,9 @@ function M.load(done, tries)
         this.err, this.mrs = err, mrs or this.mrs
         render()
       end
+    end
+    if err and not tries then
+      again(1000, 5) -- glab fails if another one renews its login at the same moment
     end
     if err or #mrs == 0 then
       return show()
@@ -244,11 +280,7 @@ function M.load(done, tries)
     if tries > 0 and vim.iter(mrs):any(function(mr)
       return mr.merge.by and require("review.merge").is_checking(mr.merge)
     end) then
-      vim.defer_fn(function()
-        if this == shown and number == this.loads and buffer() and #vim.fn.win_findbuf(buffer()) > 0 then
-          M.load(nil, tries - 1)
-        end
-      end, 2000)
+      again(2000, tries - 1)
     end
   end)
 end
@@ -263,7 +295,47 @@ local function on_row(what, fn)
   end
 end
 
+local left -- the merge request the cursor was on when the user left
+
+---A line to type in, over the top of the overview: only what matches stays
+local function filter()
+  local host = api.nvim_get_current_win()
+  vim.fn.winrestview({ topline = 1 })
+  local buf = api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.b[buf].completion = false -- blink.cmp
+  api.nvim_buf_set_lines(buf, 0, -1, false, { shown.filter or "" })
+  local win = api.nvim_open_win(buf, true, {
+    relative = "win", win = host, row = 0, col = 0, width = math.max(20, math.min(70, api.nvim_win_get_width(host) - 2)), height = 1,
+    border = "rounded", style = "minimal", title = " Filter ", footer = " Enter keep · Esc show all ", footer_pos = "right",
+  })
+  local function type(text)
+    shown.filter = text:find("%S") and text or nil
+    render(nil, true)
+  end
+  local function close()
+    vim.cmd.stopinsert()
+    left = nil -- the cursor is on the first match now
+    pcall(api.nvim_win_close, win, true)
+  end
+  api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, { buffer = buf, callback = function()
+    type(api.nvim_buf_get_lines(buf, 0, 1, false)[1])
+  end })
+  api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = vim.schedule_wrap(close) })
+  vim.keymap.set({ "n", "i" }, "<CR>", close, { buffer = buf, nowait = true })
+  vim.keymap.set({ "n", "i" }, "<Esc>", function()
+    type("")
+    close()
+  end, { buffer = buf, nowait = true })
+  vim.cmd("startinsert!")
+end
+
 local keys = {
+  { "n", "list_filter", filter, "show only what matches" },
+  { "n", "list_show_all", function()
+    shown.filter = nil
+    render()
+  end, "show all again" },
   { "n", "list_open", on_row("mr", function(mr) shown.on.open(mr) end), "open it" },
   { "n", "session", on_row("session", agents.go_to), "go to the Claude session that made it" },
   { "n", "list_hide_drafts", function()
@@ -290,8 +362,6 @@ local function remember()
   end) and 1 or nil
 end
 
-local left -- the merge request the cursor was on when the user left
-
 ---The overview is in the current window now
 local function enter()
   local options = { number = false, relativenumber = false, wrap = false, cursorline = true, signcolumn = "no", list = false, foldenable = false }
@@ -303,7 +373,9 @@ local function enter()
       remember()
       render(left) -- what was reviewed meanwhile
       left = nil
-      M.load()
+      if (shown.running or 0) == 0 then
+        M.load()
+      end
     end
   end)
 end
