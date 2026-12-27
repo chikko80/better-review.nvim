@@ -2,7 +2,9 @@
 local M = {}
 local BLOCK = 200
 
-local function parser_for(path, lines)
+---@return vim.treesitter.LanguageTree? parser nil: there is none for this kind of file
+---@return string? source
+function M.parser_for(path, lines)
   local filetype = vim.filetype.match({ filename = path, contents = lines })
   local lang = filetype and vim.treesitter.language.get_lang(filetype)
   if lang and vim.treesitter.language.add(lang) then
@@ -61,7 +63,7 @@ function M.line(file, side, line, ready)
     vim.schedule(function()
       local lines = file[side .. "_lines"]
       if not state.source then
-        state.parser, state.source = parser_for(side == "old" and file.old_path or file.path, lines)
+        state.parser, state.source = M.parser_for(side == "old" and file.old_path or file.path, lines)
         state.source = state.source or ""
       end
       if not state.parser then

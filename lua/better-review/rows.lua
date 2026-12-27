@@ -125,7 +125,7 @@ function M.text(row, side)
   if row.kind == "line" then
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
-    local text = ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and " ✓" or "") -- the new half draws over it, but search finds it
+    local text = ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and (row.file.only_comments and " ✓ only comments" or " ✓") or "") -- the new half draws over it, but search finds it
     if not row.closed then
       return text
     end

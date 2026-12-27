@@ -1651,6 +1651,44 @@ test("generated files start closed, one opened by hand stays open", function()
   diff.is_generated = is_generated
 end)
 
+test("files where only comments changed", function()
+  local function only(old, new, path, status)
+    path = path or "a.lua"
+    return require("better-review.only_comments").check({ path = path, old_path = path, status = status or "M", old_lines = diff.lines(old), new_lines = diff.lines(new) })
+  end
+  eq(only("-- one\nlocal a = 1\n", "-- two\n-- more\n\nlocal a = 1 -- why\n"), true)
+  eq(only("/* one\n   two */\nint a;\n", "int a; // three\n", "a.c"), true)
+  eq(only("-- one\nlocal a = 1\n", "-- two\nlocal a = 2\n"), false)
+  eq(only("local a = 1\n", "-- local a = 1\n"), false) -- code that was commented out
+  eq(only("int a;\nint b;\n", "/*\nint a;\n*/\nint b;\n", "a.c"), false) -- the line itself is not in the diff
+  eq(only('local a = "-- one"\n', 'local a = "-- two"\n'), false)
+  eq(only("local a = [[\nx\n]]\n", "-- one\nlocal a = [[\n\nx\n]]\n"), false) -- an empty line in a string
+  eq(only("if a then\n  b()\nend\n", "if a then\nb() -- one\nend\n"), false)
+  eq(only("---@diagnostic disable\nlocal a = 1\n", "local a = 1\n"), false)
+  eq(only("// SAFETY: one\n// two\nint a;\n", "// SAFETY: one\n// three\nint a;\n", "a.c"), false) -- also its second line
+  eq(only("-- one\nlocal a = = 1\n", "-- two\nlocal a = = 1\n"), false) -- not understood
+  eq({ only("-- one\n", "-- two\n", "a.unknown"), only("", "-- one\n", nil, "A") }, { false, false })
+end)
+
+test("files where only comments changed are marked, until the user takes it away", function()
+  local marks, id = require("better-review.marks"), "host/x/only-comments!1"
+  local function load(on, new_sha)
+    vim.g.review_skip_comment_only = on
+    local file = { path = "a.lua", old_path = "a.lua", status = "M", old_sha = "1", new_sha = new_sha or "2", old_lines = { "-- one" }, new_lines = { "-- two" } }
+    marks.load(id, { file })
+    return file
+  end
+  eq(load(nil).reviewed, false)
+  local file = load(true)
+  eq({ file.reviewed, rows.text({ kind = "header", file = file }, "new") }, { true, "a.lua [M] ✓ only comments" })
+  eq(load(nil).reviewed, false) -- nothing was saved
+  marks.set(id, file, false)
+  eq({ load(true).reviewed, load(true, "3").reviewed }, { false, true }) -- that version only
+  marks.set(id, load(true), true)
+  eq({ load(true).reviewed, load(nil).reviewed }, { true, true })
+  vim.g.review_skip_comment_only = nil
+end)
+
 test("shows GitLab's comments below their lines", function()
   local function note(body, position, extra)
     return vim.tbl_extend("force", { author = { name = "Ann" }, created_at = "2020-01-01T00:00:00.000Z", body = body,

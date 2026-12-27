@@ -57,6 +57,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Next and previous file or change, always landing at the same place on the screen
 - Show only some of the commits: pick them in a box above the code, or step through them one by one
 - Mark files as reviewed: they fold up, and stay marked until new commits change them
+- Skip files where [only comments changed](#only-comments-changed)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
@@ -342,6 +343,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
 | `description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
+| `skip_comment_only` | `false` | `true`: files where [only comments changed](#only-comments-changed) count as reviewed. |
 | `comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
@@ -361,6 +363,17 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 Coming back to the terminal tab with the review (if it tells nvim about that) looks for new commits and comments. Your line and the commits you picked stay, and nothing happens while you write a comment.
 
 Opening a review again goes back to the line where you closed it, but what you opened or closed by hand is as at first. If that line is gone, it goes to the closest one.
+
+### Only comments changed
+
+With `skip_comment_only = true`, a file where only comments (or empty lines) changed is marked as reviewed by itself. It is closed, and its line says `✓ only comments`. `Enter` opens it, and `r` takes the mark away for good.
+
+It needs the treesitter parser of the language. If in doubt, the file is not marked:
+
+- new, deleted and renamed files
+- a comment that does something has changed, like `# noqa`, `// eslint-disable-line`, `// SAFETY:` or `#!/bin/sh`
+- docstrings in Python: they are strings, not comments
+- treesitter does not understand all of the file
 
 ### Since your last review
 
