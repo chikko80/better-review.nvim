@@ -1658,11 +1658,11 @@ test("comments are written, changed and sent", function()
   vim.ui.select = function(items, _, cb)
     choices = #items
     cb(vim.iter(items):find(function(item)
-      return item[1] == "Post them to GitLab" or #items == 1
+      return item[1] == "Post them to GitLab" or #items == 2 and item[1] == "Approve"
     end))
   end
   keys("S")
-  eq(choices, 5)
+  eq(choices, 6)
   wait("sent", function()
     return said("Sent 3 comments")
   end)
@@ -1678,8 +1678,8 @@ test("comments are written, changed and sent", function()
   } })
   eq({ sent[2].position.old_line, sent[2].position.new_line, sent[2].position.line_range }, { 12, 12 })
   eq(sent[3], { body = "because" })
-  keys("S") -- only approving is left
-  eq(choices, 1)
+  keys("S") -- only approving and merging are left
+  eq(choices, 2)
   wait("approved", function()
     return said("Approved !5")
   end)
@@ -1924,6 +1924,64 @@ test("what keeps a merge request from being merged", function()
   eq(lines({ status = "not_approved" }), { "● approval missing" })
   eq(lines({ status = "locked_paths" }), { "● locked paths" })
   eq(lines({ status = "not_open", state = "merged" }, 3), { "◌ merged" })
+end)
+
+test("S merges from inside of a review, with the same checks as the list", function()
+  local ui_select, confirm, choices = vim.ui.select, vim.fn.confirm, nil
+  local function answer(fields, state)
+    local mr = vim.json.decode(mr_json(head))
+    mr.state, mr.detailed_merge_status, mr.draft = state or "opened", (fields.detailedMergeStatus or "MERGEABLE"):lower(), fields.draft
+    write(temp .. "/mr.json", vim.json.encode(mr))
+    write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = state and {} or {
+      vim.tbl_extend("force", { iid = "5", title = "Better cart", targetBranch = "main", diffHeadSha = head, detailedMergeStatus = "MERGEABLE" }, fields),
+    } } } } }))
+  end
+  local function merges()
+    return #vim.tbl_filter(function(l) return l:find("/merge -X PUT", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  local function choose()
+    messages = {}
+    vim.ui.select = function(items, _, cb)
+      choices = vim.tbl_map(function(item) return item[1] end, items)
+      cb(vim.iter(items):find(function(item) return vim.startswith(item[1], "Merge") end))
+    end
+    keys("S")
+  end
+  local before, asked, yes = merges(), nil, 2
+  vim.fn.confirm = function(question) asked = question return yes end
+
+  answer({ detailedMergeStatus = "DRAFT_STATUS", draft = true })
+  open("5")
+  wait("draft", function() return list_text():find("merge: ◌ draft", 1, true) end)
+  choose()
+  eq(choices, { "Approve", "Merge (not ready: ◌ draft)" })
+  wait("not ready", function() return said("Not merged, !5 is not ready: ◌ draft") end)
+  answer({ diffHeadSha = "newer" }) -- somebody pushed, and that is not on the screen
+  choose()
+  wait("newer", function() return said("Not merged, !5 has just changed") end)
+  eq(asked, nil)
+
+  answer({})
+  vim.cmd("Review 5")
+  wait("ready", function() return list_text():find("merge: ✓ ready", 1, true) end)
+  choose()
+  eq(choices, { "Approve", "Merge" })
+  wait("asked", function() return asked end)
+  assert(asked:find("into main", 1, true), asked)
+  vim.wait(100)
+  eq(merges(), before) -- said no
+  yes = 1
+  choose()
+  wait("merged", function() return said("Merged !5 into main") end)
+  eq(merges(), before + 1)
+  answer({}, "merged")
+  vim.cmd("Review 5")
+  wait("it says so", function() return list_text():find("merge: ◌ merged", 1, true) end)
+  choose()
+  eq(choices, { "Approve" }) -- nothing left to merge
+  vim.ui.select, vim.fn.confirm = ui_select, confirm
+  write(temp .. "/mr.json", mr_json(head))
+  keys("q")
 end)
 
 test("x resolves a comment on GitLab and folds it, again opens it", function()
@@ -3498,7 +3556,7 @@ esac
   local before = #posts()
   choose("Keep them here, tell an agent")
   wait("told", function() return said("helper has your comments") end)
-  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve", "Delete them" })
+  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve", "Merge", "Delete them" })
   eq(#sessions, 1)
   assert(sessions[1]:find("idle", 1, true) and sessions[1]:find("helper", 1, true), sessions[1])
   eq(sent(), "send-key enter -s s2 -b block:b-1")
@@ -3541,7 +3599,7 @@ esac
   local can_tell = agents.can_tell
   agents.can_tell = function() return false end
   choose("nothing")
-  eq(choices, { "Post them to GitLab", "Approve", "Delete them" })
+  eq(choices, { "Post them to GitLab", "Approve", "Merge", "Delete them" })
   agents.can_tell = can_tell
 
   choose("Post them to GitLab, tell an agent")
@@ -3933,7 +3991,7 @@ on_github("a review from start to end", function()
   end
   keys("S")
   vim.ui.select = ui_select
-  eq(choices, { "Approve" })
+  eq(choices, { "Approve", "Merge (not ready: ◆ 1 thread)" })
   wait("not approved", function() return said("Not approved: GitHub does not allow you to approve your own pull request") end)
   eq(gh_posts()[#gh_posts()], { to = "pulls/5/reviews -X POST", data = { event = "APPROVE", commit_id = head } })
   local text = require("review.github").answer(hub_repo, 5, "CLAUDE: ")

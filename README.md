@@ -47,7 +47,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines, the answer comes in a floating window (`V`, then `a`)
-- Approve
+- Approve and merge
 - See the comments of others below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Only one file at a time (`\o`), if the long scroll is too much
 - Reviewed files with open threads stay open, also when you open the review again
@@ -238,7 +238,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |
 | `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What could not be posted stays, to try again. Again: end it. It stays on when you close nvim |
-| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; approve; delete them |
+| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; approve; [merge](#can-it-be-merged); delete them |
 | `gd` | `definition` | go to definition, on unchanged and added lines. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Ctrl-o` | `back` | back, also from a definition |
 | `D` | `description` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
@@ -350,7 +350,7 @@ The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` 
 
 `/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
 
-There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready`; it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
+There are three more keys: `Ctrl-d` hides the drafts, or shows them again (remembered, `hide_drafts`), and `Ctrl-Shift-d` makes the merge request under the cursor ready, or a draft again; it asks first, `Enter` is yes. `Ctrl-Shift-m` merges it, if it says `✓ ready` (inside a review it is in the menu of `S`); it asks first, says if you have not reviewed all of it, and here `Enter` is no. Then it is asked once more whether it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 

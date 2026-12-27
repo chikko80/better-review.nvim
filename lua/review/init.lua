@@ -55,6 +55,13 @@ end
 local Review = {}
 Review.__index = Review
 
+---@return integer threads that keep it from being merged
+function Review:count_open()
+  return #vim.tbl_filter(function(thread)
+    return thread.resolvable and not thread.optional and not thread.resolved
+  end, drafts.merge(self.threads, {}, {}, self.changes))
+end
+
 ---The lines above the file list, and the list
 function Review:show_info()
   local folder, files = self.folder, self.view.files
@@ -74,10 +81,7 @@ function Review:show_info()
     table.insert(self.view.info, 3, { ("session: %s, %s"):format(self.session.name, require("review.agents").status(self.session)[1]), "ReviewMuted" })
   end
   if self.merge and self.shown_fetch then -- else the open threads are not known yet
-    local open = vim.tbl_filter(function(thread)
-      return thread.resolvable and not thread.optional and not thread.resolved
-    end, drafts.merge(self.threads, {}, {}, self.changes))
-    for i, problem in ipairs(require("review.merge").lines(self.merge, #open)) do
+    for i, problem in ipairs(require("review.merge").lines(self.merge, self:count_open())) do
       table.insert(self.view.info, #self.view.info, { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
     end
   end
@@ -739,6 +743,23 @@ function Review:finish()
         finish("Approved " .. self.forge.sign .. self.iid, nil, true)
       end)
     end)
+    local known = self.merge and self.merge.status and self.shown_fetch
+    if not self.merge or self.merge.state == "opened" then
+      local ready, why = true, nil
+      if known then
+        ready, why = require("review.merge").is_ready(self.merge, self:count_open())
+      end
+      offer(ready and "Merge" or ("Merge (not ready: %s)"):format(why), function()
+        local head = self.mr.head
+        require("review.merge").run_from_review(self.repo, self.iid, head, store.read(self.id, "reviewed").head == head, function()
+          return not self.view.closed
+        end, function()
+          if not self.view.closed then
+            self:fetch()
+          end
+        end)
+      end)
+    end
   end
   if all > 0 then
     offer("Delete them", function()

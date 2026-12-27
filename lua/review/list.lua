@@ -87,49 +87,12 @@ local function toggle_draft(row)
   end)
 end
 
----Merges one that is ready, after asking
 local function merge(row)
-  local mr, repo = row.mr, row.project.repo
-  local reviewed = shown.on.last(repo, mr) == mr.head
-  local iid, head, forge = mr.iid, mr.head, forge_of(repo)
-  local name = forge.sign .. iid
-  local function is_ready(now, say)
-    local ready, lines = require("review.merge").is_ready(now.merge, now.open)
-    if not ready then
-      say(("Not merged, %s is not ready: %s"):format(name, text_of(lines)), vim.log.levels.WARN)
-    end
-    return ready
-  end
-  if not is_ready(mr, vim.notify) then
-    return
-  end
-  local question = ("Merge this into %s%s? This cannot be undone.%s\n%s %s"):format(
-    mr.target, mr.method and (" (%s)"):format(mr.method) or "", reviewed and "" or " You have not reviewed all of it.", name, mr.title)
-  if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
-    return
-  end
-  local finish = status.start(("Merging %s…"):format(name), true, forge.name)
-  M.load({ row.project }, function(load_err, mrs) -- the list may be old
-    if load_err then
-      return finish(("Not merged, %s could not be checked: %s"):format(name, load_err), vim.log.levels.ERROR)
-    end
-    local now = vim.iter(mrs):find(function(other)
-      return other.iid == iid
-    end)
-    if not now then
-      return finish(("Not merged, %s is not open any more"):format(name), vim.log.levels.WARN)
-    elseif now.head ~= head or now.target ~= mr.target then
-      return finish(("Not merged, %s has just changed: look at it again"):format(name), vim.log.levels.WARN)
-    elseif not is_ready(now, finish) then
-      return
-    end
-    forge.merge(repo, iid, head, function(err)
-      if err then
-        return finish(("%s did not merge %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
-      end
-      finish(("Merged %s into %s"):format(name, mr.target), nil, true)
-      M.load({ row.project })
-    end, now.method)
+  local repo = row.project.repo
+  require("review.merge").run(repo, row.mr, shown.on.last(repo, row.mr) == row.mr.head, function(cb)
+    M.load({ row.project }, cb)
+  end, function()
+    M.load({ row.project })
   end)
 end
 
