@@ -458,7 +458,11 @@ function Review:show_files(files, version)
   local picked = version.picked
   self.view.part = version.new and "new since you told an agent" or picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
   self.view:show_map(self.wants_map and #files > 0 and not require("better-review.map").problem(files))
-  self.view:set_chapters(chapters.sort(self.chapters.on and self.chapters or nil, files))
+  local sorted = chapters.sort(self.chapters.on and self.chapters or nil, files)
+  if sorted and self.chapters.head ~= (self.mr.tree or self.mr.head) then
+    sorted.old = ("Code changed since Claude read it. Press %s twice to let it read again"):format(keymap.show("toggle_chapters"))
+  end
+  self.view:set_chapters(sorted)
   local empty = self.whole and ("No files here. %s adds some"):format(keymap.show("add_file"))
   self.view:show(files, #files == 0 and (empty or self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
   if self.start and #files > 0 then

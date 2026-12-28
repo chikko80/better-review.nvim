@@ -409,7 +409,7 @@ For a merge request with many files: `\p` lets Claude read it first. That takes 
 
 It also names up to 5 suspicious spots. Each has a line at the top of the list, and `Enter` goes there. In the code a few words are behind the line, like with the other warnings, and `Enter` says more. They can be wrong, and only you see them.
 
-Claude only sorts and hints: nothing is marked as reviewed by itself, and a file that it forgot is in `Not sorted`. So are files that are new after more commits. The chapters are saved with the review. If the code, the model or the effort has changed since, `\p` asks whether Claude should read it again. It can only read the code, and all changes are sent to it, as with a question about the whole merge request.
+Claude only sorts and hints: nothing is marked as reviewed by itself, and a file that it forgot is in `Not sorted`. So are files that are new after more commits. The chapters are saved with the review. If the code has changed since, the list says so. Then, or with another model or effort, `\p` asks whether Claude should read it again. It can only read the code, and all changes are sent to it, as with a question about the whole merge request.
 
 ### Code map
 

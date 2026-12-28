@@ -4538,7 +4538,17 @@ test("chapters: Claude sorts the files and names suspicious spots, and none gets
   vim.ui.select, vim.g.review_claude_effort = ui_select, nil
   eq(prompt, "Another model or effort is set now")
   assert(list_text():find("1 The cart  0/1", 1, true))
+  -- Claude has read other code: the list says so
+  assert(not list_text():find("Code changed", 1, true), list_text())
+  local saved = require("better-review.store").read("gitlab.example.com/acme/web/shop!5", "chapters")
+  eq({ saved.on, type(saved.head) }, { true, "string" })
+  local view = vim.iter(vim.api.nvim_buf_get_keymap(0, "n")):find(function(key) return key.lhs == "\\p" end)
+  view = select(2, debug.getupvalue(view.callback, 2))
+  view.review.chapters.head = "older"
+  view.review:show_files(view.files, view.review.shown)
+  assert(list_text():find("Code changed since Claude read it", 1, true), list_text())
   keys("\\p")
+  assert(not list_text():find("Code changed", 1, true), list_text())
   os.remove(temp .. "/bin/claude")
   -- Every file is there once, and the old order comes back
   local files = {}

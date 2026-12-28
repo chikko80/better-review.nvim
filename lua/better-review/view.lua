@@ -613,6 +613,13 @@ local function chapter_items(view, width)
       table.insert(items, { depth = depth, text = part, chapter = chapter })
     end
   end
+  if view.chapters.old then
+    say(view.chapters.old, 0)
+    for _, item in ipairs(items) do
+      item.group = "ReviewYellow"
+    end
+    table.insert(items, { depth = 0, text = "" })
+  end
   say(view.chapters.story, 0)
   table.insert(items, { depth = 0, text = "" })
   for _, file in ipairs(view.files) do
@@ -776,7 +783,8 @@ function View:render_files()
       end
     elseif item.text then
       lines[lnum + 1] = item.text ~= "" and indent .. item.text or ""
-      table.insert(marks, item.chapter and { lnum, 0, #lines[lnum + 1], "ReviewMuted" } or nil)
+      local group = item.group or item.chapter and "ReviewMuted"
+      table.insert(marks, group and { lnum, 0, #lines[lnum + 1], group } or nil)
     else
       local arrow = item.closed and "▶" or "▼"
       lines[lnum + 1] = ("%s%s %s"):format(indent, arrow, item.name)
