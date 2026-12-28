@@ -1244,6 +1244,10 @@ test("with winbuf.nvim there is one row of files over the whole review", functio
   eq(vim.fn.strcharpart(row, 0, vim.fn.strcharlen(want)), want)
   eq({ row:find("+1 -1", 1, true), top_row():find("5 Better cart", 1, true) }, {})
   assert(top_row():find("+1 -1", 1, true), top_row())
+  vim.g.review_same_changes = true -- not in the row with the files, which may be full
+  vim.cmd("redraw!")
+  assert(top_row():find(" same ", 1, true) and not on_top:find(" same ", 1, true), top_row())
+  vim.g.review_same_changes = nil
   package.loaded["winbuf.render"] = nil
   vim.cmd("redraw!")
 end)
@@ -3317,14 +3321,21 @@ test("shows only some commits, and loses no comment and no mark", function()
   local function bar()
     return vim.api.nvim_eval_statusline(vim.wo[view].winbar, { winid = view, use_winbar = true }).str
   end
+  local function box_line() -- what is on, and which commits: always there, no matter how many files are open
+    local win = vim.fn.bufwinid("review://commits/")
+    return vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true }).str
+  end
   eq(box(), { " ✓ #  third", " ✓ #  second", " ✓ #  change" })
+  vim.g.review_same_changes = true
+  assert(box_line():find("Commits .* same ") and not bar():find("same", 1, true), box_line())
+  vim.g.review_same_changes = nil
   eq(#vim.api.nvim_tabpage_list_wins(0), 5) -- list, both halves, their divider, box
 
   -- With one file, the line above it does not say it again
   assert(bar():find("+", 1, true), bar())
   keys("zo")
-  eq(bar():find("[+]%d"), nil)
-  assert(bar():find("file 1 of", 1, true), bar())
+  eq(vim.wo[view].winbar, "")
+  assert(box_line():find("file 1 of", 1, true), box_line())
   package.loaded["winbuf.render"] = { tabs = function() return {} end } -- then that is in its row, and the line goes
   keys("zozo")
   eq({ vim.wo[view].winbar, vim.fn.getwininfo(view)[1].winbar }, { "", 0 })
@@ -3342,7 +3353,7 @@ test("shows only some commits, and loses no comment and no mark", function()
     return has("line ten\\$")
   end)
   eq(box(), { "   #  third", "   #  second", " ✓ #  change" })
-  assert(bar():find("1 of 3 commits", 1, true), bar())
+  assert(box_line():find("1 of 3 commits", 1, true), box_line())
   eq(above("on sixty"), "line 60")
   local shown_threads, ui_select = require("better-review.commits").place, vim.ui.select
   require("better-review.commits").place = function() return {}, 1 end -- as if it was on a line of a later commit
@@ -3381,7 +3392,7 @@ test("shows only some commits, and loses no comment and no mark", function()
   wait("all commits", function()
     return has("on sixty") and has("on an older version")
   end)
-  assert(not bar():find("of 3 commits", 1, true))
+  assert(not box_line():find("of 3 commits", 1, true))
   assert(list_text():find("▢ M cart.lua 2/4", 1, true), list_text()) -- only a part was reviewed
   assert(has("gone\\$") and has("on an older version"))
   keys("[g[g[g[g")

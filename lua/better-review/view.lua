@@ -316,14 +316,16 @@ local function winbar_cells(text)
 end
 
 ---One row over all three windows, like over a file: winbuf.nvim's files, and the current file at the end
-local function row_cells(view, width, below)
+---@param below boolean? the current file is in a line below
+---@param only_files boolean? the settings that are on too: many open files would leave no room for them
+local function row_cells(view, width, below, only_files)
   local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
   local file, counts = view.current, ""
   if file and not below and not view.one_file then -- it is in the line below then
     local changed = view:changed(file)
     counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
   end
-  local mode = view:badges(width - #cells - 2 - (counts ~= "" and #winbar_cells(counts) + 2 + vim.fn.strdisplaywidth(file.path) or 0))
+  local mode = only_files and "" or view:badges(width - #cells - 2 - (counts ~= "" and #winbar_cells(counts) + 2 + vim.fn.strdisplaywidth(file.path) or 0))
   mode = mode ~= "" and mode .. "%#ReviewPath#  " or ""
   local right = winbar_cells(mode)
   if counts ~= "" then
@@ -385,7 +387,7 @@ local function row_on_top(view)
   end
   local win = view.win.commits or view.win.files
   local first, last = vim.fn.getwininfo(win)[1], vim.fn.getwininfo(view.win.new)[1]
-  local cells = row_cells(view, last.wincol + last.width - first.wincol, true)
+  local cells = row_cells(view, last.wincol + last.width - first.wincol, true, true)
   return put(win, cells_text(cells, 1, #cells))
 end
 
@@ -530,7 +532,7 @@ function View:set_mode(text)
 end
 
 ---The frame's top line; below the box with the commits it has no line, there is one right above it
-local function title_of(view, win, on_top)
+local function title_of(view, win)
   local function escape(text)
     return (text:gsub("%%", "%%%%"))
   end
@@ -541,7 +543,7 @@ local function title_of(view, win, on_top)
   end
   ---@param used integer columns of the other things in the line
   local function badges(used)
-    local text = win == view.win.new and not (on_top or view.win.commits and row_of_files(view)) and view:badges(vim.fn.winwidth(win) - used) or ""
+    local text = win == view.win.new and not view.win.commits and view:badges(vim.fn.winwidth(win) - used) or ""
     return text ~= "" and " " .. text .. "%*" or ""
   end
   local file = view.current
@@ -580,9 +582,9 @@ function M.title()
   if not on_top and row_of_files(view) and (win == view.win.commits or not view.win.commits) then
     return row_part(view, win)
   elseif win == view.win.commits then
-    return "%*─ %#ReviewMuted#Commits %*"
+    return "%*─ %#ReviewMuted#Commits %*%=" .. view:badges(vim.fn.winwidth(win) - 12) .. "%*─"
   end
-  return title_of(view, win, on_top)
+  return title_of(view, win)
 end
 
 -- File list ------------------------------------------------------------------
@@ -2208,9 +2210,9 @@ function View:toggle_space()
   api.nvim__redraw({ winbar = true })
 end
 
----The lines above the two halves say which file it is. With one file they would only repeat the line below.
+---The lines above the two halves say which file it is. With one file they would only repeat the line below, and the rest is above the commits.
 function View:show_titles()
-  local none = self.one_file and self.win.commits and row_of_files(self) -- it would be empty
+  local none = self.one_file and self.win.commits -- it would be empty
   for _, name in ipairs({ "old", "new" }) do
     if self.win[name] and api.nvim_win_is_valid(self.win[name]) then
       vim.wo[self.win[name]][0].winbar = none and "" or TITLE

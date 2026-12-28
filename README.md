@@ -413,7 +413,7 @@ If in doubt, the file is not marked either:
 
 ### Less to read
 
-All of this is off until you turn it on. The top line has a word for each that is on, also for ignored spaces: ` spaces · comments · tests `.
+All of this is off until you turn it on. The line of the box with the commits (without the box: the one above the code) has a word for each that is on, also for ignored spaces: ` spaces · comments · tests `.
 
 - **Tests** (`fold_tests`, `\t`): test files start closed. In Rust, the changes in a `#[cfg(test)]` module are one line, also in a new file: `▶ tests · 5 changes · 120 changed lines`. `Enter` opens it. They are not reviewed by themselves: `m` on that line marks all of them, `r` the whole file. Test files are those in `test/` and `tests/`, and names like `cart_test.go`, `test_cart.py`, `cart.test.ts`, `cart_spec.rb` and `tests.rs`. Tests with an open comment stay open.
 - **Comments** (`hide_comments`, `\/`): lines that are only a code comment are left out of the changes, and one line says so: `⋯ 2 comment lines hidden`. `Enter` shows them. A change of nothing but comments does not have to be reviewed, and a file with only those is marked: `✓ only comments`. It is as careful as [above](#only-comments-changed): comments that do something stay, and in a file that treesitter does not understand nothing is hidden. A line of code with a comment behind it is always shown, and so is a line with an open comment of the review.
