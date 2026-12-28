@@ -1282,6 +1282,11 @@ function View:go_back()
     return api.nvim_feedkeys(vim.v.count1 .. vim.keycode("<C-o>"), "n", false)
   end
   self.back[#self.back] = nil
+  self:return_to(last)
+end
+
+---@param last { row: table, above: integer, col: integer } above: how many rows of the window are above it
+function View:return_to(last)
   local file = last.row.file and vim.iter(self.files):find(function(f)
     return f.path == last.row.file.path
   end)
@@ -1293,6 +1298,39 @@ function View:go_back()
   self.only = (self.all[i].file or self.visible[1] or {}).path
   self:fill()
   self:go(i - self.offset, math.max(1, i - self.offset - last.above), last.col)
+end
+
+local FOLDS = { "folded", "opened", "revealed" }
+
+---Where the user is and what is open of these files, for recall()
+function View:remember(files)
+  self:save_position()
+  local at, paths = self.saved, {}
+  for _, file in ipairs(files) do
+    paths[file.path] = {}
+    for _, name in ipairs(FOLDS) do
+      paths[file.path][name] = vim.deepcopy(self[name][file.path])
+    end
+  end
+  return { row = self.rows[at.lnum], above = at.lnum - at.topline, col = at.col, win = api.nvim_get_current_win(), cursor = api.nvim_win_get_cursor(0), paths = paths }
+end
+
+---Opens and closes the files as they were, and goes back there
+function View:recall(step)
+  for path, was in pairs(step.paths) do
+    for _, name in ipairs(FOLDS) do
+      self[name][path] = was[name]
+    end
+  end
+  self:render_files()
+  self:render()
+  if api.nvim_win_is_valid(step.win) then
+    api.nvim_set_current_win(step.win)
+  end
+  self:return_to(step)
+  if step.win == self.win.files and step.win == api.nvim_get_current_win() then
+    api.nvim_win_set_cursor(0, { math.min(step.cursor[1], api.nvim_buf_line_count(0)), step.cursor[2] })
+  end
 end
 
 ---Switches between one file and all of them in one long scroll. The cursor stays on its line.

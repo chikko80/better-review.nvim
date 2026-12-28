@@ -45,6 +45,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Ask about the selected lines (`V`, `a`), not in tuicr's list
 - Skip files where only comments changed (the setting `skip_comment_only`), not in tuicr's list
 - Mark all changes that are the same with one key (the setting `same_changes`, `M`), not in tuicr's list
+- Take back the last marks (the setting `undo_marks`, `u`), not in tuicr's list
 - Hide changes of code comments (the setting `hide_comments`), not in tuicr's list
 - Close tests to one line (the setting `fold_tests`), not in tuicr's list
 - Skip files that were only moved (the setting `skip_moved_files`), not in tuicr's list

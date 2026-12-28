@@ -9,7 +9,7 @@ local defaults = {
   next_comment = "]t", prev_comment = "[t",
   next_commit = "]g", prev_commit = "[g",
   next_in_stack = "]s", prev_in_stack = "[s",
-  open = "<CR>", fold = "za", reviewed = "r", reviewed_change = "m", reviewed_same = "M",
+  open = "<CR>", fold = "za", reviewed = "r", reviewed_change = "m", reviewed_same = "M", undo_mark = "u",
   comment = "c", comment_all = "C", answer = "a", delete_comment = "dd", resolve = "x", list_comments = "A",
   ask = "a", -- with lines selected
   start_review = "R", send = "S",

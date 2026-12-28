@@ -78,10 +78,22 @@ local function set(marks, file, reviewed, changes)
 end
 
 ---@param list { file: table, reviewed: boolean, changes: table<string, boolean>? }[]
+---@return table<string, string[]|false> before what was saved for these files, see restore()
 function M.set_all(id, list)
-  local marks = store.read(id) -- again: another nvim may have added some
+  local marks, before = store.read(id), {} -- again: another nvim may have added some
   for _, one in ipairs(list) do
+    before[one.file.path] = marks[one.file.path] or false
     set(marks, one.file, one.reviewed, one.changes)
+  end
+  store.write(id, nil, marks)
+  return before
+end
+
+---@param before table<string, string[]|false> see set_all
+function M.restore(id, before)
+  local marks = store.read(id)
+  for path, list in pairs(before) do
+    marks[path] = list or nil
   end
   store.write(id, nil, marks)
 end

@@ -25,7 +25,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "hide_drafts", "hide_commits", "map",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "undo_marks", "hide_drafts", "hide_commits", "map",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -150,10 +150,15 @@ function Review:toggle_reviewed_change()
   self:mark_changes({ { file = row.file, keys = keys } }, row.file, not (row.file.reviewed or row.file.marked[row.key]))
 end
 
+---What the key does without us
+local function vims_own(action)
+  vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. vim.keycode(keymap.of(action)[1]), "n", false)
+end
+
 ---Like toggle_reviewed_change, for this change and all that are the same, in all files
 function Review:toggle_reviewed_same()
-  if vim.g.review_same_changes ~= true then -- what the key does without us
-    return vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. vim.keycode(keymap.of("reviewed_same")[1]), "n", false)
+  if vim.g.review_same_changes ~= true then
+    return vims_own("reviewed_same")
   end
   local row = self.view:row()
   local same = row and row.key and row.what ~= "tests" and self.view:same_as(row.file, row.key)
@@ -197,20 +202,45 @@ end
 
 ---@param list table[] see marks.set_all
 function Review:mark(list)
-  marks.set_all(self.id, list)
+  local step = vim.g.review_undo_marks == true and self.view:remember(vim.tbl_map(function(one)
+    return one.file
+  end, list))
+  local before, reviewed = marks.set_all(self.id, list), store.read(self.id, "reviewed")
   for _, one in ipairs(list) do
     self.view.revealed[one.file.path] = nil
   end
-  if vim.iter(self.view.files):all(function(other)
+  local noted = vim.iter(self.view.files):all(function(other)
     return other.reviewed
-  end) then
-    self:note_reviewed(self.shown)
+  end) and self:note_reviewed(self.shown)
+  if step then
+    step.marks, step.reviewed = before, noted and reviewed or nil
+    table.insert(self.steps, step)
   end
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   self:show_info()
   if win == self.view.win.files then
     vim.api.nvim_win_set_cursor(win, { math.min(cursor[1], vim.api.nvim_buf_line_count(0)), cursor[2] })
   end
+end
+
+---Takes back the last marking, as it was before, and goes back to where that was
+function Review:undo_mark()
+  if vim.g.review_undo_marks ~= true then
+    return vims_own("undo_mark")
+  end
+  local step = table.remove(self.steps)
+  if not step then
+    return warn("No marks to take back")
+  end
+  marks.restore(self.id, step.marks)
+  if step.reviewed then
+    store.write(self.id, "reviewed", next(step.reviewed) and step.reviewed or vim.empty_dict())
+  end
+  self:load_marks(self.view.files)
+  self.view:recall(step)
+  self:show_info()
+  local count = vim.tbl_count(step.marks)
+  vim.notify(("Took back the last marks, in %d file%s"):format(count, count == 1 and "" or "s"))
 end
 
 function Review:fail(err)
@@ -222,10 +252,12 @@ end
 
 ---Notes up to which commit the user has reviewed. Called when all files are marked, and for an approval.
 ---@param shown table? what was on screen then, see commits.version
+---@return boolean? noted
 function Review:note_reviewed(shown)
   local sha = shown and not self.against and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
   if sha then
     store.write(self.id, "reviewed", { head = sha })
+    return true
   end
 end
 
@@ -351,12 +383,19 @@ function Review:load(opening)
   end))
 end
 
----@param version table see commits.version
-function Review:show_files(files, version)
-  self.shown = version
+function Review:load_marks(files)
   marks.load(self.id, files, function(file)
     return self.view:to_review(file)
   end)
+end
+
+---@param version table see commits.version
+function Review:show_files(files, version)
+  self.shown = version
+  if files ~= self.view.files then -- other commits: the old steps may not fit anymore
+    self.steps = {}
+  end
+  self:load_marks(files)
   for _, file in ipairs(files) do
     local folded, opened = self.view.folded, self.view.opened
     if file.reviewed then
@@ -1391,6 +1430,9 @@ keys = {
   { "n", "reviewed_same", function(view)
     view.review:toggle_reviewed_same()
   end, "the same for all changes like this one (with the setting same_changes)" },
+  { "n", "undo_mark", function(view)
+    view.review:undo_mark()
+  end, "take back the last marks (with the setting undo_marks)" },
   { { "n", "x" }, "comment", function(view)
     view.review:comment()
   end, "comment; on a comment: change yours; on a file's name: on the file" },
@@ -1525,7 +1567,7 @@ local function create(title, fields)
   end
   local in_box = vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys))
   local view = view_module.open(title, keymap.resolve(keys), keymap.resolve(in_box))
-  local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, elsewhere = 0, view = view, forge = forge_of(fields.repo) }, fields), Review)
+  local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, steps = {}, elsewhere = 0, view = view, forge = forge_of(fields.repo) }, fields), Review)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true

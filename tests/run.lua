@@ -3511,6 +3511,12 @@ test("after a rebase, what makes the same change is still reviewed", function()
   store.write(id, "reviewed", { head = ("0"):rep(40) }) -- not even here any more
   not_marked()
   assert(said("are gone (a rebase?)"))
+  vim.g.review_undo_marks = true
+  keys("ggrr") -- all files are reviewed again: that is noted, and u takes it back too
+  assert(last() and last() ~= ("0"):rep(40), last())
+  keys("u")
+  eq(last(), ("0"):rep(40))
+  vim.g.review_undo_marks = nil
   keys("q")
   store.write(id, "reviewed", vim.empty_dict())
   store.write(id, nil, vim.empty_dict())
@@ -4963,6 +4969,59 @@ test("code map: in place of the file list, but only for Rust", function()
   map.fetch = fetch
   done("map")
   vim.opt.rtp:remove(site)
+end)
+
+test("u takes back the last marks, one step for each key press", function()
+  local function file(from)
+    return numbered(60, { [10] = from, [40] = from .. " b" })
+  end
+  local before, after = {}, {}
+  for _, name in ipairs({ "a", "b", "c" }) do
+    before[name .. ".lua"], after[name .. ".lua"] = file("old_name(1)"), file("new_name(1)")
+  end
+  local view = local_review("undo", before, after)
+  local store = require("better-review.store")
+  local id = view.review.id
+  local function state()
+    return { store.read(id), store.read(id, "reviewed").head, vim.tbl_map(function(f) return { f.reviewed, f.marked } end, view.files) }
+  end
+  messages = {}
+  keys("ggru")
+  eq({ said("No marks"), said("Took back"), view.files[1].reviewed, #view.review.steps }, { false, false, true, 0 }) -- vim's own u
+  keys("ggr")
+  vim.g.review_undo_marks, vim.g.review_same_changes = true, true
+  view:show(view.files)
+  for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file, view.toggle_hide_reviewed }) do
+    layout(view)
+    local steps = {}
+    local pressed = { "gg/new_name<CR>M", "gg/new_name<CR>m", "m", "r", "ggr", "r", "ggr" }
+    for _, key in ipairs(layout == view.toggle_hide_reviewed and vim.list_slice(pressed, 1, 4) or pressed) do -- then all are hidden
+      local go, press = key:match("^(.*)(.)$")
+      keys(go)
+      table.insert(steps, { state(), view:row(), vim.fn.line("w0") })
+      keys(press)
+      assert(not vim.deep_equal(state()[1], steps[#steps][1][1]), key)
+    end
+    for i = #steps, 1, -1 do
+      keys("u")
+      eq(state(), steps[i][1])
+      eq({ i, view:row().file.path, view:row().kind, view:row().new }, { i, steps[i][2].file.path, steps[i][2].kind, steps[i][2].new })
+      eq({ i, vim.fn.line("w0") }, { i, steps[i][3] })
+    end
+    messages = {}
+    keys("u")
+    eq(said("No marks to take back"), true)
+    layout(view)
+  end
+  keys("ggrrr")
+  eq(#view.review.steps, 3)
+  view.review:show_files(vim.list_slice(view.files), view.review.shown)
+  local marked = state()
+  messages = {}
+  keys("u")
+  eq({ said("No marks to take back"), vim.deep_equal(state(), marked) }, { true, true })
+  vim.g.review_same_changes = nil
+  done("undo_marks")
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
