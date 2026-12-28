@@ -14,7 +14,7 @@ local threads = require("better-review.threads")
 
 local api = vim.api
 local ns = api.nvim_create_namespace("better-review")
-local FILES_WIDTH, MAP_WIDTH = 34, 80
+local FILES_WIDTH, MAP_WIDTH, CHAPTERS_WIDTH = 34, 80, 50
 local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
 local TITLE = "%!v:lua.require'better-review.view'.title()"
@@ -194,7 +194,7 @@ local function draw_row(view, win, buf, lnum)
     draw_header(view, buf, lnum, row, side)
   end
   if row.kind ~= "blank" then
-    mark_row(win, buf, lnum, row.kind == "header" and "ReviewHeader" or row.what == "tests" and row.change and "ReviewBlue" or "ReviewMuted")
+    mark_row(win, buf, lnum, row.kind == "header" and "ReviewHeader" or row.title_of_chapter and "ReviewPath" or row.what == "tests" and row.change and "ReviewBlue" or "ReviewMuted")
   end
 end
 
@@ -419,7 +419,10 @@ function View:find_risks()
   if self.whole then
     self.risks, self.risks_of = {}, nil
   elseif self.risks_of ~= self.files then -- else only a setting was switched
-    self.risks, self.risks_of = risks.find(self.files), self.files
+    self.found_risks, self.risks_of = risks.find(self.files), self.files
+  end
+  if not self.whole then
+    self.risks = vim.list_extend(vim.list_slice(self.chapters and self.chapters.spots or {}), self.found_risks)
   end
 end
 
@@ -437,6 +440,7 @@ function View:place_risks()
       elseif row.kind == "line" and row[risk.side] == risk.line and (not self.one_column or rows.side(row) == risk.side) then
         row.risk = row.risk and row.risk ~= risk.text and row.risk .. ", " .. risk.text or risk.text
         row.risk_side = risk.side
+        row.spot = risk.why and risk or row.spot
       end
     end
   end
@@ -511,7 +515,7 @@ local function title_of(view, win)
   local line = view.win.commits and " " or "─"
   if win == view.win.files then
     local warnings = #view.risks > 0 and ("%%#ReviewYellow#! %d "):format(#view.risks) or ""
-    return ("%%*%s %%#ReviewMuted#%s · %d %s%%*"):format(line, view.map and "Map · files" or "Files", #view.files, warnings)
+    return ("%%*%s %%#ReviewMuted#%s · %d %s%%*"):format(line, view.map and "Map · files" or view.chapters and "Chapters · files" or "Files", #view.files, warnings)
   end
   ---@param used integer columns of the other things in the line
   local function badges(used)
@@ -598,6 +602,42 @@ local function tree_items(files, closed)
     end
   end
   walk(root, 0)
+  return items
+end
+
+---The files by chapter, see chapters.lua. The files in it have only their name, with the folder where two are the same.
+local function chapter_items(view, width)
+  local items, count = {}, {}
+  local function say(text, depth, chapter)
+    for _, part in ipairs(threads.wrap(text, math.max(10, width - 2 - 2 * depth))) do
+      table.insert(items, { depth = depth, text = part, chapter = chapter })
+    end
+  end
+  say(view.chapters.story, 0)
+  table.insert(items, { depth = 0, text = "" })
+  for _, file in ipairs(view.files) do
+    local name = vim.fs.basename(file.path)
+    count[name] = (count[name] or 0) + 1
+  end
+  for i, chapter in ipairs(view.chapters.list) do
+    local closed = view.closed_chapters[chapter.title]
+    if closed == nil then
+      closed = chapter.skim
+    end
+    local done = #vim.tbl_filter(function(file)
+      return file.reviewed
+    end, chapter.files)
+    local state = done == #chapter.files and "✓" or ("%d/%d%s"):format(done, #chapter.files, chapter.skim and " skim" or "")
+    table.insert(items, { depth = 0, name = ("%d %s"):format(i, chapter.title), chapter = chapter, closed = closed, state = state, done = state == "✓" })
+    if not closed then
+      say(chapter.why, 1, chapter)
+      for _, file in ipairs(chapter.files) do
+        local name = vim.fs.basename(file.path)
+        name = count[name] > 1 and vim.fs.joinpath(vim.fs.basename(vim.fs.dirname(file.path)), name) or name
+        table.insert(items, vim.tbl_contains(view.visible, file) and { depth = 1, name = name, file = file } or nil)
+      end
+    end
+  end
   return items
 end
 
@@ -691,7 +731,10 @@ function View:render_files()
   for _, risk in ipairs(self.risks) do
     with_risk[risk.file] = true
   end
-  for _, line in ipairs(risks.lines(self.risks)) do
+  local spots = vim.tbl_map(function(spot) -- each has its own line, or they would get lost among the others
+    return { text = "! " .. spot.text, risk = spot }
+  end, self.chapters and self.chapters.spots or {})
+  for _, line in ipairs(vim.list_extend(spots, risks.lines(self.risks))) do
     table.insert(lines, " " .. line.text)
     table.insert(marks, { #lines - 1, 0, #lines[#lines], "ReviewYellow" })
     self.items[#lines] = { risk = line.risk }
@@ -700,7 +743,9 @@ function View:render_files()
   if self.map then
     self:render_map(lines, marks)
   end
-  for _, item in ipairs(self.map and {} or tree_items(self.visible, self.closed_dirs)) do
+  local win = self.win.files
+  local width = win and api.nvim_win_is_valid(win) and api.nvim_win_get_width(win) or CHAPTERS_WIDTH
+  for _, item in ipairs(self.map and {} or self.chapters and chapter_items(self, width) or tree_items(self.visible, self.closed_dirs)) do
     local indent = " " .. ("  "):rep(item.depth)
     local lnum = #lines
     self.items[lnum + 1] = item
@@ -729,10 +774,23 @@ function View:render_files()
       elseif status ~= "" then
         table.insert(marks, { lnum, from + 1, from + 2, group })
       end
+    elseif item.text then
+      lines[lnum + 1] = item.text ~= "" and indent .. item.text or ""
+      table.insert(marks, item.chapter and { lnum, 0, #lines[lnum + 1], "ReviewMuted" } or nil)
     else
       local arrow = item.closed and "▶" or "▼"
       lines[lnum + 1] = ("%s%s %s"):format(indent, arrow, item.name)
       table.insert(marks, { lnum, #indent, #indent + #arrow, "ReviewPath" })
+      if item.chapter then
+        local text = lines[lnum + 1]
+        local risky = vim.iter(item.chapter.files):any(function(file)
+          return with_risk[file]
+        end)
+        lines[lnum + 1] = text .. "  " .. item.state .. (item.closed and risky and " !" or "")
+        table.insert(marks, { lnum, #indent, #text, "ReviewPath" })
+        table.insert(marks, { lnum, #text, #text + 2 + #item.state, item.done and "ReviewGreen" or "ReviewMuted" })
+        table.insert(marks, { lnum, #text + 2 + #item.state, #lines[lnum + 1], "ReviewYellow" })
+      end
     end
   end
   set_lines(buf, lines)
@@ -814,7 +872,13 @@ end
 
 ---How wide the file list or the map is; a small split needs its room for code
 function View:files_width(total)
-  return math.min(self.map and MAP_WIDTH or FILES_WIDTH, math.floor(total * (self.map and 0.4 or 0.25)))
+  local width, part = FILES_WIDTH, 0.25
+  if self.map then
+    width, part = MAP_WIDTH, 0.4
+  elseif self.chapters then
+    width, part = CHAPTERS_WIDTH, 0.3
+  end
+  return math.min(width, math.floor(total * part))
 end
 
 ---Gives the file list or the map its width, and both halves the same of the rest
@@ -847,6 +911,40 @@ function View:show_map(on)
   end
 end
 
+---Sorts the list and the code by chapters, or not anymore. Takes effect with the next show()
+---@param sorted table? see chapters.sort
+function View:set_chapters(sorted)
+  local switched = (self.chapters == nil) ~= (sorted == nil)
+  self.chapters = sorted
+  if switched and not self.map and self:on_screen() then
+    self:size_files()
+    self:place_divider()
+  end
+end
+
+---Puts the title of each chapter above its first file
+function View:place_chapters()
+  local above = {}
+  for i, chapter in ipairs(self.chapters and self.chapters.list or {}) do
+    local first = vim.iter(chapter.files):find(function(file)
+      return vim.tbl_contains(self.visible, file)
+    end)
+    if first then
+      above[first] = { { kind = "chapter", file = first, title_of_chapter = true, text = ("%d %s%s"):format(i, chapter.title, chapter.skim and " (skim)" or "") } }
+      for _, part in ipairs(threads.wrap(chapter.why, self:comment_width())) do
+        table.insert(above[first], { kind = "chapter", file = first, text = part })
+      end
+      table.insert(above[first], { kind = "blank", file = first })
+    end
+  end
+  if next(above) then
+    self.all = vim.iter(self.all):map(function(row)
+      local with = row.kind == "header" and vim.list_slice(above[row.file] or {}) or {}
+      return vim.list_extend(with, { row })
+    end):flatten():totable()
+  end
+end
+
 ---Highlights the file under the cursor of the code in the list.
 function View:show_current()
   if self.map then
@@ -861,7 +959,8 @@ function View:show_current()
     api.nvim_win_set_cursor(self.win.files, { 1, 0 }) -- its line looks marked too
   end
   for lnum, item in pairs(self.items) do
-    if self.current and item.file == self.current then
+    local inside = item.closed and item.chapter and vim.tbl_contains(item.chapter.files, self.current)
+    if self.current and (item.file == self.current or inside) then
       self.current_mark = api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { line_hl_group = "ReviewCurrent" })
       if self.win.files and api.nvim_get_current_win() ~= self.win.files then
         api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
@@ -1215,6 +1314,7 @@ function View:render(before)
       row.comments = count[row.file.path]
     end
   end
+  self:place_chapters()
   self:place_risks()
   self:fill()
   local lnum = not at_top and before and (before.file or before.thread) and rows.find(self.rows, before) or 1
@@ -1452,14 +1552,18 @@ function View:file()
 end
 
 ---All files in the folder under the cursor in the file list, also in the folders in it, and those that are hidden
+---or in the chapter
 ---@return table[] files none if there is no folder
----@return string? path
+---@return string? which "in src/"
 function View:folder()
   local item = not self.map and api.nvim_get_current_win() == self.win.files and self.items[api.nvim_win_get_cursor(0)[1]]
+  if item and item.chapter then
+    return item.chapter.files, ('in "%s"'):format(item.chapter.title)
+  end
   local dir = item and item.dir or nil
   return dir and vim.tbl_filter(function(file)
     return vim.startswith(file.path, dir .. "/")
-  end, self.files) or {}, dir
+  end, self.files) or {}, dir and ("in %s/"):format(dir)
 end
 
 ---All files of the same type as the one whose name is under the cursor, in the code or in the file list
@@ -1484,7 +1588,11 @@ end
 function View:go_to_file(file, mark)
   for lnum, row in ipairs(self.all) do
     if row.kind == "header" and row.file == file then
-      return self:reach(lnum, lnum, nil, mark)
+      local top = lnum
+      while self.all[top - 1] and self.all[top - 1].file == file do -- the title of its chapter
+        top = top - 1
+      end
+      return self:reach(lnum, top, nil, mark)
     end
   end
 end
@@ -1685,7 +1793,10 @@ function View:toggle()
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
   end
-  if row and row.kind == "closed" then
+  if row and row.spot then
+    return require("better-review.description").float(("**%s**\n\n%s\n\nClaude's guess, it can be wrong. Only you see it."):format(row.spot.text, row.spot.why),
+      ("%s:%d"):format(row.file.path, row.spot.line), "close")
+  elseif row and row.kind == "closed" then
     return self:open_closed(row)
   elseif row and row.file then
     local path = row.file.path
@@ -1709,15 +1820,31 @@ function View:toggle()
     return self:go_to_risk(item.risk)
   elseif item and self.map then
     return self:open_map_item(item)
+  elseif item and item.chapter then
+    return self:toggle_chapter(item.chapter)
   elseif item and item.dir then
     local cursor = api.nvim_win_get_cursor(0)
     self.closed_dirs[item.dir] = not item.closed or nil
     self:render_files()
     api.nvim_win_set_cursor(0, cursor)
-  elseif item then
+  elseif item and item.file then
     api.nvim_set_current_win(self.win.new)
     self:go_to_file(item.file)
   end
+end
+
+---Opens or closes a chapter in the file list; the cursor goes to its title
+function View:toggle_chapter(chapter)
+  local function title()
+    for lnum, item in pairs(self.items) do
+      if item.chapter == chapter and not item.text then
+        return lnum, item.closed
+      end
+    end
+  end
+  self.closed_chapters[chapter.title] = not select(2, title())
+  self:render_files()
+  api.nvim_win_set_cursor(self.win.files, { title(), 0 })
 end
 
 ---Draws the map again; the cursor stays on its function, type or file
@@ -2482,7 +2609,7 @@ end
 function M.open(title, keys, box_keys, whole)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false,

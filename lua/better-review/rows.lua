@@ -267,6 +267,8 @@ function M.text(row, side)
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
   elseif row.kind == "comment" then
     return side == row.side and row.text or ""
+  elseif row.kind == "chapter" then
+    return side ~= "old" and row.text or ""
   elseif row.kind == "gap" then
     return ("  ⋯ %d lines hidden"):format(row.to - row.from + 1)
   end

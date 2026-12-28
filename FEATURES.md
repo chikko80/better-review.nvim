@@ -48,6 +48,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Mark all changes that are the same with one key (`M`), not in tuicr's list
 - Mark all files of one type, like `.md`, with one key (`M` on the name of one), not in tuicr's list
 - Take back the last marks (`u`), not in tuicr's list
+- Claude reads it first: files in chapters, and suspicious spots (`\p`), not in tuicr's list
 - Warn about removed tests and checks, and about new `unwrap()`, `unsafe` and ignored warnings (`]w`), not in tuicr's list
 - Hide changes of code comments (the setting `hide_comments`), not in tuicr's list
 - Close tests to one line (the setting `fold_tests`), not in tuicr's list

@@ -301,6 +301,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; remembered |
 | `\a` `\d` | `add_file` `remove_file` | add files, take this one out; only for [whole files](#whole-files) |
 | `\m` | `toggle_map` | the [code map](#code-map) in place of the file list; remembered |
+| `\p` | `toggle_chapters` | [chapters](#chapters): Claude sorts the files into the order to read them; again: folders |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `\/` | `toggle_comments` | hide changes of code comments, or show them, see [Less to read](#less-to-read); remembered |
 | `\t` | `toggle_tests` | close tests to one line, or show them, see [Less to read](#less-to-read); remembered |
@@ -379,6 +380,8 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
 | `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. A new session from the list of `S` uses it too. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `claude_command` | `claude` | What starts a new session from the list of `S`, typed into your shell, so an alias works too. Then `claude_config` does not count for it. |
+| `claude_model` | not set | The model that answers questions with `a` and sorts the [chapters](#chapters), for example `"opus"`, `"sonnet"` or a full name. Not set: the default of Claude Code. |
+| `claude_effort` | not set | How long it thinks about them: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Not set: the default of Claude Code. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
 | `rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
 
@@ -399,6 +402,14 @@ Everything that changes something on GitLab or GitHub says so while it is on its
 Coming back to the terminal tab with the review (if it tells nvim about that) looks for new commits and comments. Your line and the commits you picked stay, and nothing happens while you write a comment.
 
 Opening a review again goes back to the line where you closed it, but what you opened or closed by hand is as at first. If that line is gone, it goes to the closest one.
+
+### Chapters
+
+For a merge request with many files: `\p` lets Claude read it first. That takes a few minutes, and you can go on meanwhile. Then the files are in chapters, in the order to read them, in the list and in the code. Above the first file of a chapter is what it does. `r` on a chapter in the list marks all its files as reviewed, `Enter` closes or opens it. Chapters where a quick look is enough say `skim`, and are closed in the list at first; their code is there as always.
+
+It also names up to 5 suspicious spots. Each has a line at the top of the list, and `Enter` goes there. In the code a few words are behind the line, like with the other warnings, and `Enter` says more. They can be wrong, and only you see them.
+
+Claude only sorts and hints: nothing is marked as reviewed by itself, and a file that it forgot is in `Not sorted`. So are files that are new after more commits. The chapters are saved with the review. If the code, the model or the effort has changed since, `\p` asks whether Claude should read it again. It can only read the code, and all changes are sent to it, as with a question about the whole merge request.
 
 ### Code map
 

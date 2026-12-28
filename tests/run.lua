@@ -4470,6 +4470,88 @@ test("a asks Claude about the selected lines", function()
   keys("gg")
 end)
 
+test("chapters: Claude sorts the files and names suspicious spots, and none gets lost", function()
+  local chapters = require("better-review.chapters")
+  local function has(text)
+    return vim.iter(vim.api.nvim_buf_get_lines(vim.fn.bufnr("%"), 0, -1, false)):any(function(line) return line:find(text, 1, true) ~= nil end)
+  end
+  open("5")
+  wait("folder", function() return list_text():find("folder: ready", 1, true) or list_text():find("another commit", 1, true) end)
+  local win = vim.api.nvim_get_current_win()
+  local before = list_text()
+  local answer = {
+    story = "The cart counts better.",
+    chapters = {
+      { title = "The cart", why = "It counts lines.", skim = false, files = { "src/cart.lua", "src/cart.lua", "nope.lua" } },
+      { title = "Nothing", why = "Only wrong names.", skim = false, files = { "nope.lua" } },
+    },
+    spots = {
+      { file = "src/cart.lua", line = 7, code = "  line 50 changed", title = "a wrong count", why = "It may count twice." },
+      { file = "src/cart.lua", line = 1, code = "not there", title = "made up", why = "No such line." },
+      { file = "nope.lua", line = 1, code = "x", title = "made up", why = "No such file." },
+    },
+  }
+  local function claude(result)
+    write(temp .. "/claude.json", vim.json.encode(result))
+    write(temp .. "/bin/claude", ("#!/bin/sh\necho \"$@\" > %s/ask.args; cat > %s/ask.in; cat %s/claude.json\n"):format(temp, temp, temp), true)
+  end
+  claude({ is_error = true, result = "no credit" })
+  messages = {}
+  keys("\\p")
+  wait("error", function() return said("No chapters: no credit") end)
+  eq(list_text(), before)
+  claude({ structured_output = answer })
+  vim.g.review_claude_model, vim.g.review_claude_effort = "sonnet", "low"
+  keys("\\p")
+  wait("chapters", function() return list_text():find("1 The cart  0/1", 1, true) end)
+  local args = vim.fn.readfile(temp .. "/ask.args")[1]
+  assert(args:find("--model sonnet", 1, true) and args:find("--effort low", 1, true) and args:find("--json-schema", 1, true), args)
+  local list = list_text()
+  assert(list:find("The cart counts better.", 1, true) and list:find("! maybe: a wrong count", 1, true) and list:find("2 Not sorted  0/", 1, true), list)
+  assert(not list:find("Nothing", 1, true), list)
+  assert(has("1 The cart") and has("It counts lines."))
+  -- The spot is found by its code, the number was wrong
+  keys("gg]w")
+  eq(vim.api.nvim_get_current_line(), "line 50 changed")
+  keys("<CR>")
+  assert(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("It may count twice.", 1, true))
+  keys("q")
+  eq(vim.api.nvim_get_current_win(), win)
+  -- r on a chapter marks its files
+  vim.api.nvim_set_current_win(vim.fn.bufwinid("review://files/"))
+  vim.fn.search("1 The cart")
+  keys("r")
+  assert(list_text():find("1 The cart  ✓", 1, true), list_text())
+  vim.fn.search("1 The cart", "b")
+  keys("r<CR>")
+  assert(list_text():find("▶ 1 The cart  0/1 !", 1, true), list_text())
+  keys("<CR>")
+  vim.api.nvim_set_current_win(win)
+  -- Another model: it asks. Else it only switches
+  vim.g.review_claude_model = nil
+  local ui_select, prompt = vim.ui.select, nil
+  vim.ui.select = function(items, opts, cb) prompt = opts.prompt cb(items[1], 1) end
+  keys("\\p")
+  assert(not list_text():find("The cart  ", 1, true) and not has("It counts lines."), list_text())
+  eq(list_text(), before)
+  keys("\\p")
+  vim.ui.select, vim.g.review_claude_effort = ui_select, nil
+  eq(prompt, "Another model or effort is set now")
+  assert(list_text():find("1 The cart  0/1", 1, true))
+  keys("\\p")
+  os.remove(temp .. "/bin/claude")
+  -- Every file is there once, and the old order comes back
+  local files = {}
+  for _, path in ipairs({ "a", "b", "c", "d" }) do
+    table.insert(files, { path = path, hunks = {} })
+  end
+  local function paths() return table.concat(vim.tbl_map(function(file) return file.path end, files)) end
+  local sorted = chapters.sort({ story = "", spots = {}, chapters = { { title = "1", files = { "d", "b" } }, { title = "2", files = { "b", "a" } } } }, files)
+  eq({ paths(), #sorted.list, sorted.list[3].title }, { "dbac", 3, "Not sorted" })
+  eq({ chapters.sort(nil, files), paths() }, { nil, "abcd" })
+  keys("gg")
+end)
+
 test("setup: the same settings, but not over what was toggled, and it knows typos", function()
   local store = require("better-review.store")
   local before, command = store.read("settings"), vim.g.review_claude_command

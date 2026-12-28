@@ -1,6 +1,7 @@
 -- Ties it together: opens a merge request (on GitHub a pull request, but the code says merge request), prepares its folder, and does what the keys say.
 -- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
 -- One of whole files (`:Review file`) is like that too, with `whole`: there are no changes and no commits in it.
+local chapters = require("better-review.chapters")
 local commits = require("better-review.commits")
 local diff = require("better-review.diff")
 local drafts = require("better-review.drafts")
@@ -26,7 +27,7 @@ local function set(name, value)
 end
 
 local SETTINGS = {
-  "keys", "claude_config", "claude_command", "projects", "rex_session",
+  "keys", "claude_config", "claude_command", "claude_model", "claude_effort", "projects", "rex_session",
   -- How it starts, each has a key to switch it
   "one_file", "one_column", "map", "hide_reviewed", "hide_drafts", "hide_commits", "hide_comments", "fold_tests", "skip_moved_files", "ignore_space", "grey_unfolded",
 }
@@ -145,11 +146,11 @@ function Review:toggle_reviewed()
   if file then
     return self:toggle_files({ file }, file)
   end
-  local files, dir = self.view:folder()
+  local files, which = self.view:folder()
   if #files == 0 then
     return warn("There is no file here")
   end
-  self:toggle_files(files, nil, ("in %s/"):format(dir)) -- a closed folder does not show it
+  self:toggle_files(files, nil, which) -- a closed folder does not show it
 end
 
 ---Marks these files as reviewed. Only if all of them are, it takes the marks away.
@@ -457,6 +458,7 @@ function Review:show_files(files, version)
   local picked = version.picked
   self.view.part = version.new and "new since you told an agent" or picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
   self.view:show_map(self.wants_map and #files > 0 and not require("better-review.map").problem(files))
+  self.view:set_chapters(chapters.sort(self.chapters.on and self.chapters or nil, files))
   local empty = self.whole and ("No files here. %s adds some"):format(keymap.show("add_file"))
   self.view:show(files, #files == 0 and (empty or self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
   if self.start and #files > 0 then
@@ -502,6 +504,60 @@ function Review:toggle_map()
   set("map", on)
   self.view:show_map(on)
   self:load_map()
+end
+
+---The chapters in place of the folders, or back. Claude reads the change only if it has not yet, or if the user wants it again.
+function Review:toggle_chapters()
+  if not self.shown or not self.full or #self.full == 0 then
+    return warn(self.full and "There are no files to sort" or "Still loading, try again in a second")
+  elseif self.reading then
+    return warn("Claude is still reading")
+  elseif self.view.chapters and not self.view.map then
+    return self:show_chapters(false)
+  elseif not self.chapters.chapters then
+    return self:read_chapters()
+  end
+  local why = chapters.outdated(self.chapters, self.mr.tree or self.mr.head)
+  if not why then
+    return self:show_chapters(true)
+  end
+  vim.ui.select({ "Show the chapters from before", "Let Claude read it again" }, { prompt = why }, function(_, choice)
+    if choice == 1 then
+      self:show_chapters(true)
+    elseif choice == 2 then
+      self:read_chapters()
+    end
+  end)
+end
+
+---@param on boolean
+function Review:show_chapters(on)
+  self.chapters.on = on
+  store.write(self.id, "chapters", self.chapters)
+  self.wants_map = self.wants_map and not on
+  self:show_files(self.view.files, self.shown)
+  vim.api.nvim__redraw({ winbar = true })
+end
+
+function Review:read_chapters()
+  if not self.folder.path then
+    return warn(self.folder.err or "The folder is still being prepared, try again in a second")
+  end
+  local head = self.mr.tree or self.mr.head
+  local finish = status.start("Claude reads the changes, you can go on…", "Chapters")
+  self.reading = chapters.ask(self.folder.path, self.view.title, self.full, self.view.description, function(err, saved)
+    self.reading = nil
+    if self.view.closed then
+      return finish("Stopped, the review is closed", vim.log.levels.WARN)
+    elseif err then
+      return finish("No chapters: " .. err, vim.log.levels.ERROR)
+    end
+    saved.head = head
+    self.chapters = saved
+    self:show_chapters(true)
+    local spots = #self.view.chapters.spots
+    finish(("%d chapters, %s"):format(#self.view.chapters.list, spots == 0 and "nothing suspicious found" or ("%d suspicious spot%s, see the list"):format(spots, spots == 1 and "" or "s")))
+  end)
 end
 
 ---Shows a function that the review does not change
@@ -1429,7 +1485,7 @@ local open
 local ONLY_WHOLE = { add_file = true, remove_file = true }
 for _, action in ipairs({ "next_change", "prev_change", "next_warning", "prev_warning", "reviewed_change", "reviewed_same", "next_commit", "prev_commit",
   "commits", "toggle_commits", "next_in_stack", "prev_in_stack", "description", "session", "start_review", "toggle_one_column", "toggle_spaces",
-  "toggle_grey", "toggle_comments", "toggle_tests", "toggle_moved_files", "toggle_map" }) do
+  "toggle_grey", "toggle_comments", "toggle_tests", "toggle_moved_files", "toggle_map", "toggle_chapters" }) do
   ONLY_WHOLE[action] = false
 end
 
@@ -1644,6 +1700,9 @@ keys = {
   { "n", "toggle_map", function(view)
     view.review:toggle_map()
   end, "code map: the changed functions in the order they are called / file list (Rust)" },
+  { "n", "toggle_chapters", function(view)
+    view.review:toggle_chapters()
+  end, "chapters: Claude sorts the files into the order to read them, and names suspicious spots / folders" },
   { "n", "next_in_stack", step_in_stack(1), "next merge request of the stack, it builds on this one" },
   { "n", "prev_in_stack", step_in_stack(-1), "the merge request before in the stack" },
   { "n", "add_file", function(view)
@@ -1738,7 +1797,8 @@ local function create(title, fields)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
-  review.wants_map = not review.whole and vim.g.review_map == true
+  review.chapters = review.whole and {} or store.read(review.id, "chapters")
+  review.wants_map = not review.whole and vim.g.review_map == true and not review.chapters.on
   view.open_function = function(fn)
     review:open_function(fn)
   end
@@ -1750,6 +1810,9 @@ local function create(title, fields)
   end))
   view.on_close = function()
     answers:close()
+    if review.reading then
+      review.reading:kill("sigterm")
+    end
     review:save_place()
     remember()
   end
