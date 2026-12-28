@@ -336,14 +336,14 @@ test("picks from the open merge requests", function()
   local before_menu = mutations()
   local mr_abc = { iid = "5", title = "Better cart", author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
   menu() -- closed without choosing
-  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft" } })
+  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Sort into chapters" } })
   eq(mutations(), before_menu)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
   menu(4)
   listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   eq(mutations(), before_menu + 1)
   menu()
-  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready" })
+  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready", "Sort into chapters" })
   messages = {}
   menu(3)
   assert(said("not ready: ◌ draft"), vim.inspect(messages))
@@ -490,7 +490,7 @@ test("the overview switches to those that are merged or closed, and back", funct
   vim.ui.select = function(items, opts) offered = vim.tbl_map(opts.format_item, items) end
   keys("S")
   vim.ui.select, messages = ui_select, {}
-  eq(offered, { "Open the review" })
+  eq(offered, { "Open the review", "Sort into chapters" })
   keys("<C-S-d>")
   keys("<C-S-m>")
   eq({ said("!5 is merged"), said("Not merged, !5 is not ready: ◌ merged") }, { true, true })
@@ -4559,6 +4559,83 @@ test("chapters: Claude sorts the files and names suspicious spots, and none gets
   local sorted = chapters.sort({ story = "", spots = {}, chapters = { { title = "1", files = { "d", "b" } }, { title = "2", files = { "b", "a" } } } }, files)
   eq({ paths(), #sorted.list, sorted.list[3].title }, { "dbac", 3, "Not sorted" })
   eq({ chapters.sort(nil, files), paths() }, { nil, "abcd" })
+  keys("gg")
+end)
+
+test("the overview lets Claude sort several into chapters in the background, and says how it goes", function()
+  local store, chapters = require("better-review.store"), require("better-review.chapters")
+  local id = "gitlab.example.com/acme/web/shop!"
+  open("5")
+  local win = vim.api.nvim_get_current_win()
+  local key = vim.iter(vim.api.nvim_buf_get_keymap(0, "n")):find(function(one) return one.lhs == "\\p" end)
+  local _, view = debug.getupvalue(key.callback, 2)
+  local before = list_text()
+  view.review.chapters = {}
+  store.write(id .. "5", "chapters", vim.empty_dict())
+  local head = vim.json.decode(table.concat(vim.fn.readfile(temp .. "/mr.json"), "\n")).diff_refs.head_sha
+  local list = vim.fn.readfile(temp .. "/list.json", "b")
+  local nodes = {}
+  for _, iid in ipairs({ "5", "6", "7" }) do
+    table.insert(nodes, { iid = iid, title = "T" .. iid, author = { name = "Bo" }, diffHeadSha = head, detailedMergeStatus = "MERGEABLE" })
+  end
+  write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = nodes } } } }))
+  local function claude(result)
+    write(temp .. "/claude.json", vim.json.encode(result))
+    write(temp .. "/bin/claude", ("#!/bin/sh\ncat > /dev/null; ls > %s/claude.ls; sleep 0.3; cat %s/claude.json\n"):format(temp, temp), true)
+  end
+  local function line_of(iid)
+    return vim.iter(vim.api.nvim_buf_get_lines(0, 0, -1, false)):find(function(l) return l:find("!" .. iid .. " ", 1, true) end) or ""
+  end
+  local ui_select, offered, title = vim.ui.select, nil, nil
+  local function menu(press, pick)
+    vim.ui.select = function(items, opts, cb)
+      offered, title = vim.tbl_map(opts.format_item, items), opts.prompt
+      cb(items[pick], pick)
+    end
+    vim.fn.search("!5 ")
+    keys(press)
+    vim.ui.select = ui_select
+  end
+  store.write(id .. "7", "chapters", { chapters = { { title = "x", why = "", files = {} } }, spots = {}, story = "", head = "older" })
+  vim.cmd("Review")
+  wait("list", function() return line_of(7):find("● old chapters", 1, true) end)
+  assert(not line_of(5):find("chapters", 1, true), line_of(5))
+  -- It fails: the list says so, and the menu why
+  claude({ is_error = true, result = "no credit" })
+  messages = {}
+  menu("S", 5)
+  assert(line_of(5):find("↻ chapters", 1, true), line_of(5))
+  wait("failed", function() return line_of(5):find("✗ chapters", 1, true) end)
+  assert(said("No chapters for !5: no credit"))
+  menu("S")
+  eq(offered[5], "Sort into chapters again (failed: no credit)")
+  -- Two of three
+  claude({ structured_output = { story = "S", spots = {}, chapters = { { title = "The cart", why = "W", skim = false, files = { "src/cart.lua" } } } } })
+  menu("VjS", 1)
+  eq({ title, offered }, { "2 selected", { "Sort all 2 into chapters" } })
+  eq(vim.fn.mode(), "n")
+  wait("both", function() return line_of(5):find("✓ chapters", 1, true) and line_of(6):find("✓ chapters", 1, true) end)
+  assert(vim.tbl_contains(vim.fn.readfile(temp .. "/claude.ls"), "src")) -- it had the code
+  eq(store.read(id .. "6", "chapters").head, head)
+  menu("VjjS")
+  eq(offered, { "Sort 1 into chapters, those without new ones", "Sort all 3 into chapters again" })
+  -- The review that was open has them too
+  wait("in the review", function() return list_text():find("1 The cart  0/1", 1, true) end)
+  -- One that crashed is not read forever
+  chapters.set_reading(id .. "7", { pid = 99999999 })
+  eq({ chapters.state(id .. "7", head) }, { "failed", "it was stopped" })
+  chapters.set_reading(id .. "7", nil)
+  eq(chapters.state(id .. "7", head), "old")
+  vim.api.nvim_set_current_win(win)
+  open("5")
+  keys("\\p")
+  eq(list_text(), before)
+  view.review.chapters = {}
+  for _, iid in ipairs({ 5, 6, 7 }) do
+    store.write(id .. iid, "chapters", vim.empty_dict())
+  end
+  vim.fn.writefile(list, temp .. "/list.json", "b")
+  os.remove(temp .. "/bin/claude")
   keys("gg")
 end)
 

@@ -1,6 +1,7 @@
 -- Claude reads the change first: it sorts the files into chapters, in the order to read them, and names suspicious spots.
 -- It only sorts and hints. Every file is shown, also one that it forgot, and nothing is marked as reviewed.
 local claude = require("better-review.claude")
+local store = require("better-review.store")
 local M = {}
 local MAX_SPOTS = 5
 
@@ -54,6 +55,47 @@ function M.ask(folder, title, files, description, cb)
     answer.by = by
     cb(nil, answer)
   end)
+end
+
+---Notes that Claude is reading it, for every nvim, or why it failed
+---@param reading { pid: integer?, err: string? }? pid: of the nvim that waits for the answer; nil: it is done
+function M.set_reading(id, reading)
+  store.write(id, "reading", reading and vim.tbl_extend("force", reading, { at = os.time() }) or vim.empty_dict())
+end
+
+---@param id string of the review
+---@param head string? the newest commit
+---@return "reading"|"failed"|"current"|"old"|nil state nil: there are none
+---@return string? err
+function M.state(id, head)
+  local reading = store.read(id, "reading")
+  -- shortcut: after a crash another program may have that number, so an hour is the most
+  if reading.pid and os.time() - reading.at < 3600 and vim.uv.kill(reading.pid, 0) == 0 then
+    return "reading"
+  elseif reading.err or reading.pid then
+    return "failed", reading.err or "it was stopped"
+  end
+  local saved = store.read(id, "chapters")
+  return saved.chapters and (saved.head == head and "current" or "old") or nil
+end
+
+---Lets Claude read these in the background, also after this nvim is closed
+---@param list { id: string, repo: table, iid: integer }[]
+---@return string? err
+function M.start(list)
+  local main = vim.fs.joinpath(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))), "chapters_main.lua")
+  local settings = { claude_config = vim.g.review_claude_config, claude_model = vim.g.review_claude_model, claude_effort = vim.g.review_claude_effort }
+  local job = vim.json.encode({ list = list, settings = next(settings) and settings or vim.empty_dict() })
+  for _, one in ipairs(list) do
+    M.set_reading(one.id, { pid = vim.uv.os_getpid() }) -- until the other nvim is there
+  end
+  local ok, err = pcall(vim.system, { vim.v.progpath, "--clean", "--headless", "-l", main, job }, { detach = true, stdout = false, stderr = false })
+  if not ok then
+    for _, one in ipairs(list) do
+      M.set_reading(one.id, { err = tostring(err) })
+    end
+    return tostring(err)
+  end
 end
 
 ---@return string? why a new answer may be better than the saved one

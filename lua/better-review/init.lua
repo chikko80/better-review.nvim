@@ -514,7 +514,7 @@ end
 function Review:toggle_chapters()
   if not self.shown or not self.full or #self.full == 0 then
     return warn(self.full and "There are no files to sort" or "Still loading, try again in a second")
-  elseif self.reading then
+  elseif self.reading or chapters.state(self.id) == "reading" then
     return warn("Claude is still reading")
   elseif self.view.chapters and not self.view.map then
     return self:show_chapters(false)
@@ -548,9 +548,11 @@ function Review:read_chapters()
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
   end
   local head = self.mr.tree or self.mr.head
+  chapters.set_reading(self.id, { pid = vim.uv.os_getpid() })
   local finish = status.start("Claude reads the changes, you can go on…", "Chapters")
   self.reading = chapters.ask(self.folder.path, self.view.title, self.full, self.view.description, function(err, saved)
     self.reading = nil
+    chapters.set_reading(self.id, nil)
     if self.view.closed then
       return finish("Stopped, the review is closed", vim.log.levels.WARN)
     elseif err then
@@ -562,6 +564,15 @@ function Review:read_chapters()
     local spots = #self.view.chapters.spots
     finish(("%d chapters, %s"):format(#self.view.chapters.list, spots == 0 and "nothing suspicious found" or ("%d suspicious spot%s, see the list"):format(spots, spots == 1 and "" or "s")))
   end)
+end
+
+---After the overview let Claude read it, here or in another nvim: shows the new chapters
+function Review:take_chapters()
+  local saved = store.read(self.id, "chapters")
+  if self.shown and not self.reading and saved.chapters and not vim.deep_equal(saved.chapters, self.chapters.chapters) then
+    self.chapters = saved
+    self:show_chapters(true)
+  end
 end
 
 ---Shows a function that the review does not change
@@ -1812,8 +1823,15 @@ local function create(title, fields)
       review:show_threads()
     end
   end))
+  local sorted = assert(vim.uv.new_fs_poll())
+  sorted:start(store.path(review.id, "chapters"), 1000, vim.schedule_wrap(function()
+    if not view.closed and not review.whole then
+      review:take_chapters()
+    end
+  end))
   view.on_close = function()
     answers:close()
+    sorted:close()
     if review.reading then
       review.reading:kill("sigterm")
     end
@@ -1902,6 +1920,7 @@ end
 local function overview(repo, popup)
   local list, rex = require("better-review.list"), require("better-review.rex")
   list.show(repo, {
+    id = id_of,
     last = function(repo, mr)
       return store.read(id_of(repo, mr.iid), "reviewed").head
     end,

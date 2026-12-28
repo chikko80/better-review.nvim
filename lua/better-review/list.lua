@@ -2,6 +2,7 @@
 -- That of all projects has them below their project, with the session behind them.
 local forge_of = require("better-review.forge")
 local agents = require("better-review.agents")
+local chapters = require("better-review.chapters")
 local keymap = require("better-review.keys")
 local git = require("better-review.git")
 local status = require("better-review.status")
@@ -87,6 +88,18 @@ local function approval(mr)
   end
 end
 
+local CHAPTERS = {
+  reading = { "↻ chapters", "ReviewBlue" }, failed = { "✗ chapters", "ReviewRed" },
+  current = { "✓ chapters", "ReviewGreen" }, old = { "● old chapters", "ReviewYellow" },
+}
+
+---@param row { mr: table, project: review.Project }
+---@return string? state see chapters.state
+---@return string? err
+local function chapters_of(row)
+  return chapters.state(shown.on.id(row.project.repo, row.mr.iid), row.mr.head)
+end
+
 ---The merge requests to show, with their `columns`. Each has parts: text and highlight group
 ---@return { mr: table, project: review.Project, session: table?, place: review.Place?, columns: table[] }[]
 ---@return integer[] wide
@@ -108,7 +121,7 @@ local function entries_of(projects, hide_drafts)
     local mr, head = entry.mr, shown.on.last(entry.project.repo, entry.mr)
     entry.columns = {
       { { forge_of(entry.project.repo).sign .. mr.iid } },
-      { not head and { shown.closed and "○ not reviewed" or "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" }, approval(mr) },
+      vim.list_extend({ not head and { shown.closed and "○ not reviewed" or "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } }, vim.iter({ approval(mr) or false, CHAPTERS[chapters_of(entry)] or false }):filter(function(part) return part end):totable()),
       require("better-review.merge").lines(mr.merge, mr.open, entry.place and entry.place.below ~= nil),
     }
     for i, parts in ipairs(entry.columns) do
@@ -152,6 +165,50 @@ local function merge(row)
   end, function()
     M.load({ row.project })
   end)
+end
+
+local watching = false
+---While Claude reads some of them: looks every 2 seconds whether it is done
+local function watch()
+  local function reading()
+    return vim.tbl_filter(function(row) return row.mr and chapters_of(row) == "reading" end, vim.tbl_values(shown.rows))
+  end
+  local before = reading()
+  if watching or #before == 0 then
+    return
+  end
+  watching = true
+  vim.defer_fn(function()
+    watching = false
+    local buf = vim.fn.bufnr("^" .. NAME .. "$")
+    if buf < 0 or #vim.fn.win_findbuf(buf) == 0 then
+      return -- the next render() goes on
+    elseif #reading() ~= #before and vim.fn.mode() == "n" then
+      for _, row in ipairs(before) do
+        local state, err = chapters_of(row)
+        if state == "failed" then
+          vim.notify(("No chapters for %s%d: %s"):format(forge_of(row.project.repo).sign, row.mr.iid, err), vim.log.levels.ERROR)
+        end
+      end
+      M.render()
+    end
+    watch()
+  end, 2000)
+end
+
+---@param rows table[]
+local function sort_into_chapters(rows)
+  local todo = vim.tbl_filter(function(row) return chapters_of(row) ~= "reading" end, rows)
+  if #todo == 0 then
+    return vim.notify("Claude is still reading", vim.log.levels.WARN)
+  end
+  local err = chapters.start(vim.tbl_map(function(row)
+    return { id = shown.on.id(row.project.repo, row.mr.iid), repo = row.project.repo, iid = row.mr.iid }
+  end, todo))
+  if err then
+    vim.notify("Claude could not be started: " .. err, vim.log.levels.ERROR)
+  end
+  M.render()
 end
 
 ---@return string? why it cannot be approved yet
@@ -414,6 +471,11 @@ local function render(back_to, to_top, scroll_up)
     local up = (first or scroll_up) and at <= api.nvim_win_get_height(win)
     api.nvim_win_call(win, function() vim.fn.winrestview({ topline = up and 1 or cursor.top }) end)
   end
+  watch()
+end
+
+function M.render()
+  render()
 end
 
 ---Asks which sessions made these, and shows it
@@ -720,6 +782,32 @@ local function open(row)
   shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil)
 end
 
+---@param choices table[] text, what it does, and whether it is grey
+local function choose(choices, prompt, arg)
+  vim.ui.select(choices, {
+    prompt = prompt,
+    format_item = function(choice, colors) -- colors: only the picker of snacks.nvim can show them
+      return colors and { { choice[1], choice[3] and "ReviewMuted" or nil } } or choice[1]
+    end,
+    snacks = { win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } } }, -- else it takes two
+  }, function(choice)
+    if choice then
+      choice[2](arg)
+    end
+  end)
+end
+
+---What can be done with all selected ones
+local function menu_of_many(rows)
+  local todo = vim.tbl_filter(function(row) return chapters_of(row) ~= "current" end, rows)
+  local choices = {}
+  if #todo > 0 and #todo < #rows then
+    table.insert(choices, { ("Sort %d into chapters, those without new ones"):format(#todo), function() sort_into_chapters(todo) end })
+  end
+  table.insert(choices, { ("Sort all %d into chapters%s"):format(#rows, #todo < #rows and " again" or ""), function() sort_into_chapters(rows) end })
+  choose(choices, ("%d selected"):format(#rows))
+end
+
 ---What can be done with the merge request under the cursor
 local function menu(row)
   local mr = row.mr
@@ -734,20 +822,28 @@ local function menu(row)
   if shown.closed then
     choices = { choices[1] }
   end
+  local state, err = chapters_of(row)
+  local about = { reading = " (Claude is reading)", failed = (" again (failed: %s)"):format(cut((err or ""):gsub("%s+", " "), 60)), current = " again", old = " again (new commits)" }
+  table.insert(choices, { "Sort into chapters" .. (about[state] or ""), function() sort_into_chapters({ row }) end, state == "reading" })
   if row.session then
     table.insert(choices, { "Go to the Claude session", go_to_session })
   end
-  vim.ui.select(choices, {
-    prompt = ("%s%d %s"):format(forge_of(row.project.repo).sign, mr.iid, mr.title),
-    format_item = function(choice, colors) -- colors: only the picker of snacks.nvim can show them
-      return colors and { { choice[1], choice[3] and "ReviewMuted" or nil } } or choice[1]
-    end,
-    snacks = { win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } } }, -- else it takes two
-  }, function(choice)
-    if choice then
-      choice[2](row)
-    end
-  end)
+  choose(choices, ("%s%d %s"):format(forge_of(row.project.repo).sign, mr.iid, mr.title), row)
+end
+
+---The menu of the selected ones
+local function selected_menu()
+  local from, to = vim.fn.line("v"), vim.fn.line(".")
+  vim.cmd("normal! \27")
+  local rows = {}
+  for lnum = math.min(from, to), math.max(from, to) do
+    table.insert(rows, shown.rows[lnum] and shown.rows[lnum].mr and shown.rows[lnum] or nil)
+  end
+  if #rows > 1 then
+    menu_of_many(rows)
+  elseif rows[1] then
+    menu(rows[1])
+  end
 end
 
 local keys = {
@@ -761,7 +857,8 @@ local keys = {
     render()
   end, "show all again" },
   { "n", "list_open", on_mr(open), "open it" },
-  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, Claude session" },
+  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, chapters, Claude session" },
+  { "x", "list_menu", selected_menu, "menu of the selected ones: chapters" },
   { "n", "session", function()
     local row = shown.rows[vim.fn.line(".")]
     if row then

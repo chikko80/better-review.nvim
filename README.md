@@ -20,7 +20,9 @@ Review GitLab merge requests and GitHub pull requests in Neovim **with LSP suppo
 
 The [overview](#overview) says what is ready to merge, what you have reviewed, and which [Claude Code](https://claude.com/claude-code) session made it. There is also one of [all your projects](#all-projects). The projects and Claude Code sessions in these recordings are made up, waiting is cut short, and the yellow captions are only there.
 
-What comes later is in [FEATURES.md](FEATURES.md). Pull requests that bring the Rex parts to other terminals are welcome.
+What comes later is in [FEATURES.md](FEATURES.md).
+
+**Some features are built for one AI agent and one terminal.** Questions about the code, [chapters](#chapters), handing comments to an [agent](#agents) and the sessions in the overview only work with [Claude Code](https://claude.com/claude-code), and what opens or finds tabs only in Rex. Everything else works without them. Pull requests that add other agents or terminals are welcome.
 
 > **GitHub support is new and untested in daily use.** It was only tried on a small test project so far. If something is wrong, please open an issue.
 
@@ -325,7 +327,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | Key | Name | |
 |---|---|---|
 | `Enter` | `list_open` | open the merge request |
-| `S` | `list_menu` | menu: open, approve, merge, draft or ready, go to the Claude Code session |
+| `S` | `list_menu` | menu: open, approve, merge, draft or ready, sort into [chapters](#chapters), go to the Claude Code session. With several lines selected (`V`): sort all of them into chapters |
 | `/` | `list_filter` | show only what matches |
 | `p` | `list_paste` | go to the merge request whose link or number you copied; pasting with the terminal (`Cmd-v`) does the same |
 | `Esc` | `list_show_all` | show all again |
@@ -411,6 +413,8 @@ For a merge request with many files: `\p` lets Claude read it first. That takes 
 It also names up to 5 suspicious spots. Each has a line at the top of the list, and `Enter` goes there. In the code a few words are behind the line, like with the other warnings, and `Enter` says more. They can be wrong, and only you see them.
 
 Claude only sorts and hints: nothing is marked as reviewed by itself, and a file that it forgot is in `Not sorted`. So are files that are new after more commits. The chapters are saved with the review. If the code has changed since, the list says so. Then, or with another model or effort, `\p` asks whether Claude should read it again. It can only read the code, and all changes are sent to it, as with a question about the whole merge request.
+
+The [overview](#overview) can start it too: `S` on a merge request, or on several that are selected with `V`. Claude reads 3 at a time in the background, also after nvim is closed. The overview says how it goes: `↻ chapters` while it reads, then `✓ chapters`, `● old chapters` if there are new commits since, and `✗ chapters` if it failed; `S` says why.
 
 ### Code map
 
