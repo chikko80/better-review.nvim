@@ -78,6 +78,14 @@ local function in_stacks(entries)
   return out
 end
 
+---@return { [1]: string, [2]: string }? text and highlight group, nil if nobody has approved it
+local function approval(mr)
+  local count = mr.approvals or 0 -- a list from an older version has none
+  if count > 0 then
+    return mr.approved and { "✓ approved", "ReviewGreen" } or { ("● %d approval%s"):format(count, count == 1 and "" or "s"), "ReviewYellow" }
+  end
+end
+
 ---The merge requests to show, with their `columns`. Each has parts: text and highlight group
 ---@return { mr: table, project: review.Project, session: table?, place: review.Place?, columns: table[] }[]
 ---@return integer[] wide
@@ -99,7 +107,7 @@ local function entries_of(projects, hide_drafts)
     local mr, head = entry.mr, shown.on.last(entry.project.repo, entry.mr)
     entry.columns = {
       { { forge_of(entry.project.repo).sign .. mr.iid } },
-      { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" } },
+      { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" }, approval(mr) },
       require("better-review.merge").lines(mr.merge, mr.open, entry.place and entry.place.below ~= nil),
     }
     for i, parts in ipairs(entry.columns) do

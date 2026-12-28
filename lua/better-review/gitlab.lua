@@ -40,8 +40,8 @@ end
 
 local OPEN_MRS = "project(fullPath: $p%d) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
   .. "iid title targetBranch sourceBranch sourceProjectId targetProjectId sourceBranchProtected draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
-  .. "headPipeline { status } author { name } } } }"
-local AT_ONCE = 5 -- GitLab refuses to answer more than 6 such projects in one call
+  .. "headPipeline { status } author { name } approved approvedBy { nodes { id } } } } }"
+local AT_ONCE = 4 -- GitLab allows a "complexity" of 250 in one call, and one such project is about 57
 
 ---The open merge requests of projects on the same host, last changed first.
 ---@param repos table[]
@@ -71,6 +71,8 @@ function M.open_mrs(repos, cb)
             -- nil: others cannot build on it. A fork has its own branches, and a protected one is like main
             source = mr.sourceProjectId == mr.targetProjectId and not mr.sourceBranchProtected and mr.sourceBranch or nil,
             open = (mr.resolvableDiscussionsCount or 0) - (mr.resolvedDiscussionsCount or 0),
+            -- `approved` alone is also true if the project needs no approval and nobody gave one
+            approvals = #(vim.tbl_get(mr, "approvedBy", "nodes") or {}), approved = mr.approved == true,
             merge = { -- see merge.lua
               state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
               status = mr.detailedMergeStatus and mr.detailedMergeStatus:lower(),

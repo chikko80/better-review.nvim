@@ -455,9 +455,9 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens and when you come back to it; the open threads also change along with `x`.
 
-The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`.
+The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. `✓ approved` is there if somebody approved it, and `● 1 approval` if it needs more than that.
 
-`/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
+`/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, `!approved` those that are approved, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
 
 `S` opens a menu for the merge request under the cursor: approve it, merge it, make it ready or a draft again, go to its Claude Code session. What is not possible yet says why, and is grey with the picker of snacks.nvim: approving needs that you have reviewed all of it. Two of them also have a key: `Ctrl-Shift-d` is draft or ready, `Ctrl-Shift-m` is merge. `Ctrl-d` hides all drafts, or shows them again (remembered, `hide_drafts`).
 

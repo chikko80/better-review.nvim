@@ -435,6 +435,22 @@ test("picks from the open merge requests", function()
   vim.cmd("bwipeout")
 end)
 
+test("the overview says what is approved, but not where nobody did it", function()
+  fake_wt("exit 1\n")
+  local function mr(iid, approved, by)
+    return { iid = iid, title = "T" .. iid, author = { name = "Ann" }, diffHeadSha = "x", detailedMergeStatus = "MERGEABLE", approved = approved, approvedBy = { nodes = by } }
+  end
+  write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = { mr("1", true, { { id = "a" } }), mr("2", true, {}), mr("3", false, { { id = "a" } }) } } } } }))
+  vim.cmd("Review")
+  local want = {
+    "    !1  ○ to review  ✓ approved    ✓ ready  T1  (Ann)",
+    "    !2  ○ to review                ✓ ready  T2  (Ann)",
+    "    !3  ○ to review  ● 1 approval  ✓ ready  T3  (Ann)",
+  }
+  wait("list", function() return vim.deep_equal(vim.tbl_filter(function(l) return l:find("^    !") end, vim.api.nvim_buf_get_lines(0, 0, -1, false)), want) end)
+  vim.cmd("bwipeout review://overview")
+end)
+
 test("stacks: what builds on what", function()
   local stacks = require("better-review.stacks")
   local function mr(iid, source, target, title)
@@ -495,7 +511,7 @@ test("a stack in the list, and from one to the next in a review", function()
     return vim.deep_equal(vim.iter(text:gmatch("\n?[ │└]+(!%d+)  ")):totable(), { "!34", "!35", "!36", "!30", "!31", "!33" })
   end)
   vim.g.review_stacks_last = nil
-  vim.fn.search("!31")
+  vim.fn.search("│ !31")
   keys("<CR>")
   local function at(want)
     wait(want, function() return (list_text():find(want, 1, true)) end)
@@ -673,7 +689,7 @@ test("the list of all projects: from the settings and from Rex, and opening one 
       return { iid = mr[1], title = mr[2], author = { name = "Bo" }, detailedMergeStatus = "MERGEABLE" }
     end, { ... }) } }
   end
-  -- The tabs, then the setting. Five in one call: the sixth is p6 in the second one
+  -- The tabs, then the setting. Four in one call: the fifth is p5 in the second one
   list = { p1 = mrs({ 5, "Five" }), p2 = mrs({ 7, "Seven" }, { 5, ("Long "):rep(60) }), p3 = vim.NIL, p4 = mrs({ 1, "One" }), p5 = mrs(), p6 = mrs() }
   write(temp .. "/list.json", vim.json.encode({ data = list }))
 
@@ -4457,7 +4473,7 @@ on_github("the list: what is in the way, draft and merging", function()
   gh_answer("list", { data = { repository = { viewerDefaultMergeMethod = "SQUASH", pullRequests = { nodes = {
     node(1), node(2, { isDraft = true, reviewThreads = { nodes = { { isResolved = true }, { isResolved = false } } } }),
     node(3, { mergeable = "CONFLICTING", mergeStateStatus = "DIRTY" }), node(4, { mergeStateStatus = "BLOCKED", commits = checks("FAILURE") }),
-    node(5, { mergeStateStatus = "BLOCKED", reviewDecision = "REVIEW_REQUIRED" }), node(6, { mergeable = "UNKNOWN" }),
+    node(5, { mergeStateStatus = "BLOCKED", reviewDecision = "REVIEW_REQUIRED", latestOpinionatedReviews = { nodes = { { state = "APPROVED" }, { state = "DISMISSED" } } } }), node(6, { mergeable = "UNKNOWN" }),
     node(7, { mergeStateStatus = "BLOCKED" }), node(8, { mergeStateStatus = "BEHIND", commits = checks("SUCCESS") }),
     node(9, { mergeStateStatus = "UNSTABLE", commits = checks("PENDING") }), node(10, { reviewDecision = "CHANGES_REQUESTED" }),
   } } } } })
@@ -4467,7 +4483,7 @@ on_github("the list: what is in the way, draft and merging", function()
   eq(vim.tbl_map(function(text)
     return vim.trim((text:gsub("^    #%d+%s+○ to review%s+", ""):gsub("%s+Better cart  %(bo%)$", "")))
   end, vim.api.nvim_buf_get_lines(0, 3, -1, false)), {
-    "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● approval missing", "◌ checking…",
+    "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● 1 approval  ● approval missing", "◌ checking…",
     "● blocked by the rules of the branch", "● behind the target branch", "● checks running", "● changes requested",
   })
   local confirm, question = vim.fn.confirm, nil
