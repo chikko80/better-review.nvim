@@ -13,7 +13,8 @@ local M = {}
 ---What is one row, unless there is an open thread in it. `changes`: those of a file, `marked`: whether one is reviewed and
 ---closed, `tests`: a name for the closed tests that one is in, if it is
 ---`comments`: the lines of a change that are only a comment, if those are hidden (see only_comments.lines)
----@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?), comments: (fun(file: table, change: table): table?) }?
+---`same`: how many such changes there are in the review, if there are others
+---@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?), comments: (fun(file: table, change: table): table?), same: (fun(file: table, change: table): integer?) }?
 function M.build(files, unfolded, folded, comments, one_column, about, ignore_space, rules)
   comments = comments or function()
     return {}
@@ -175,6 +176,7 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
         if is_next and push_tests() then
           -- goes on behind them
         elseif is_next then
+          local top = #rows + 1
           local found = rules and rules.comments(file, change)
           local threads = rules and not (found and found.all) and rules.marked(file, change) and threads_in(change)
           if threads then
@@ -198,6 +200,9 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
           end
           for _, pair in ipairs(one_column and {} or pairs_) do
             push({ kind = "line", old = pair[1], new = pair[2], change = true, pair = pair, key = change.key })
+          end
+          if rows[top] then
+            rows[top].same = rules and rules.same(file, change)
           end
           old, new, next_change = old + change.old_n, new + change.new_n, next_change + 1
         else

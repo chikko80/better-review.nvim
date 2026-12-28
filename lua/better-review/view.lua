@@ -131,12 +131,31 @@ local function draw_header(view, buf, lnum, row, side)
   })
 end
 
+---"58× the same" behind the first row of a change, in the half where the line has room for it; else over its end
+local function draw_same(view, win, buf, lnum, row, side)
+  local text, half, pos = (" %d× the same"):format(row.same), "new", "right_align"
+  for _, name in ipairs(view.one_column and { side } or { "old", "new" }) do
+    local other = view.one_column and win or view.win[name]
+    local info = vim.fn.getwininfo(other)[1]
+    local room = info.width - info.textoff + api.nvim_win_call(other, vim.fn.winsaveview).leftcol
+    if vim.fn.strdisplaywidth(rows.text(row, name) .. text) <= room then
+      half, pos = name, "eol"
+    end
+  end
+  if view.one_column or side == half then
+    api.nvim_buf_set_extmark(buf, ns, lnum, 0, { ephemeral = true, virt_text = { { text, "ReviewMuted" } }, virt_text_pos = pos, hl_mode = "combine" })
+  end
+end
+
 local function draw_row(view, win, buf, lnum)
   local row = view.rows[lnum + 1]
   if not row then
     return
   end
   local side = side_of(view, buf, row)
+  if row.same then
+    draw_same(view, win, buf, lnum, row, side)
+  end
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
   end
@@ -382,6 +401,37 @@ function View:to_review(file)
   return vim.tbl_filter(function(change)
     return not (only_comments.lines(file, change) or {}).all
   end, all), #all
+end
+
+---Finds the changes that are in the review more than once. Other spaces, and comments that are hidden, do not count.
+function View:find_same()
+  self.same = {} ---@type table<string, { file: table, key: string }[]> all of them, by path and key of each
+  if vim.g.review_same_changes ~= true then
+    return
+  end
+  local by_text = {}
+  for _, file in ipairs(self.files) do
+    for _, change in ipairs(diff.is_generated(file) and {} or self:to_review(file)) do
+      local hidden, text = vim.g.review_hide_comments == true and only_comments.lines(file, change), {}
+      for _, side in ipairs({ "old", "new" }) do
+        for line = change[side], change[side] + change[side .. "_n"] - 1 do
+          if not (hidden and hidden[side][line]) then
+            table.insert(text, side .. vim.trim((file[side .. "_lines"][line]:gsub("%s+", " "))))
+          end
+        end
+      end
+      text = table.concat(text, "\n")
+      by_text[text] = by_text[text] or {}
+      table.insert(by_text[text], { file = file, key = change.key })
+      self.same[file.path .. "\n" .. change.key] = by_text[text]
+    end
+  end
+end
+
+---@return { file: table, key: string }[]? nil if it is there only once
+function View:same_as(file, key)
+  local list = self.same[file.path .. "\n" .. key]
+  return list and #list > 1 and list or nil
 end
 
 ---What the top line says about the whole review
@@ -874,6 +924,7 @@ end
 ---Shows other files, or a message while there are none; the cursor stays on the same line of code.
 function View:show(files, message)
   self.files, self.message = files, message
+  self:find_same()
   self:render_files()
   self:render()
 end
@@ -979,6 +1030,10 @@ function View:render(before)
     end,
     marked = function(file, change)
       return file.marked and file.marked[change.key] and not self:is_opened(file, change.key)
+    end,
+    same = function(file, change)
+      local list = self:same_as(file, change.key)
+      return list and #list
     end,
     comments = function(file, change)
       return vim.g.review_hide_comments == true and not self:is_opened(file, "comments " .. change.key) and only_comments.lines(file, change) or nil
@@ -1243,15 +1298,23 @@ function View:open_closed(row)
   self:render()
 end
 
----After a single change was marked as reviewed, or not anymore: folds or opens it, and goes on to the next one to review.
-function View:marked_change(file, key)
-  local path, marked = file.path, file.marked[key]
-  self.opened[path] = type(self.opened[path]) == "table" and self.opened[path] or {} -- true: all were open
-  self.opened[path][key] = nil
-  if not marked then
-    self.folded[path] = false
-  elseif file.reviewed and not self:open_threads()[path] then
-    self.folded[path] = "auto"
+---After single changes were marked as reviewed, or not anymore: folds or opens them, and goes on to the next one to review.
+---@param list { file: table, keys: table<string, true> }[]
+---@param here table the file under the cursor
+---@param marked boolean
+function View:marked_changes(list, here, marked)
+  local open = self:open_threads()
+  for _, one in ipairs(list) do
+    local file, path = one.file, one.file.path
+    self.opened[path] = type(self.opened[path]) == "table" and self.opened[path] or {} -- true: all were open
+    for key in pairs(one.keys) do
+      self.opened[path][key] = nil
+    end
+    if marked and file.reviewed and not open[path] then
+      self.folded[path] = "auto"
+    elseif not marked and (file == here or self.folded[path] == "auto" and not tests.starts_closed(file)) then
+      self.folded[path] = false
+    end
   end
   self:render()
   if not marked then
@@ -1763,6 +1826,7 @@ function View:toggle_space()
     before = { kind = "line", file = row.file, [side] = row[side], or_gap = true } -- the other half may be another row now
   end
   self.ignore_space = not self.ignore_space
+  self:find_same()
   self:render_files() -- the numbers of changes
   self:render(before)
   local now = self:row()
@@ -2043,7 +2107,7 @@ end
 function M.open(title, keys, box_keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true,
     ignore_space = vim.g.review_ignore_space ~= false,

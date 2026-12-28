@@ -60,8 +60,7 @@ function M.load(id, files, changes_of)
 end
 
 ---@param changes table<string, boolean>? keys of single changes that are reviewed now, or not anymore
-function M.set(id, file, reviewed, changes)
-  local marks = store.read(id) -- again: another nvim may have added some
+local function set(marks, file, reviewed, changes)
   local list = vim.tbl_filter(function(mark)
     local change = vim.startswith(mark, CHANGE) and mark:sub(#CHANGE + 1)
     return mark ~= version(file) and mark ~= NOT .. version(file) and not (change and changes and changes[change] ~= nil)
@@ -75,8 +74,20 @@ function M.set(id, file, reviewed, changes)
     table.insert(list, on and CHANGE .. key or nil)
   end
   marks[file.path] = #list > 0 and list or nil
-  store.write(id, nil, marks)
   file.reviewed, file.marked = reviewed, marked(list)
+end
+
+---@param list { file: table, reviewed: boolean, changes: table<string, boolean>? }[]
+function M.set_all(id, list)
+  local marks = store.read(id) -- again: another nvim may have added some
+  for _, one in ipairs(list) do
+    set(marks, one.file, one.reviewed, one.changes)
+  end
+  store.write(id, nil, marks)
+end
+
+function M.set(id, file, reviewed, changes)
+  M.set_all(id, { { file = file, reviewed = reviewed, changes = changes } })
 end
 
 return M

@@ -25,7 +25,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "hide_drafts", "hide_commits",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -130,7 +130,7 @@ function Review:toggle_reviewed()
       changes[change.key] = on
     end
   end
-  self:mark(file, on, changes)
+  self:mark({ { file = file, reviewed = on, changes = changes } })
   self.view:marked(file)
 end
 
@@ -140,28 +140,64 @@ function Review:toggle_reviewed_change()
   if not (row and row.key) then
     return warn("There is no change here")
   end
-  local file, changes, all, here = row.file, {}, true, { [row.key] = true }
+  local keys = { [row.key] = true }
   for _, change in ipairs(row.changes or {}) do
-    here[change.key] = true
+    keys[change.key] = true
   end
-  local on = not (file.reviewed or file.marked[row.key])
-  for _, change in ipairs(self.view:to_review(file)) do
-    if file.reviewed then
-      changes[change.key] = true -- the others stay reviewed
-    end
-    all = all and (here[change.key] or file.marked[change.key]) ~= nil
-  end
-  for key in pairs(here) do
-    changes[key] = on
-  end
-  self:mark(file, on and all, changes)
-  self.view:marked_change(file, row.key)
+  self:mark_changes({ { file = row.file, keys = keys } }, row.file, not (row.file.reviewed or row.file.marked[row.key]))
 end
 
----@param changes table<string, boolean> see marks.set
-function Review:mark(file, reviewed, changes)
-  marks.set(self.id, file, reviewed, changes)
-  self.view.revealed[file.path] = nil
+---Like toggle_reviewed_change, for this change and all that are the same, in all files
+function Review:toggle_reviewed_same()
+  if vim.g.review_same_changes ~= true then -- what the key does without us
+    return vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. vim.keycode(keymap.of("reviewed_same")[1]), "n", false)
+  end
+  local row = self.view:row()
+  local same = row and row.key and row.what ~= "tests" and self.view:same_as(row.file, row.key)
+  if not same then
+    return self:toggle_reviewed_change()
+  end
+  local list, by_file, count = {}, {}, 0
+  local on = not (row.file.reviewed or row.file.marked[row.key])
+  for _, one in ipairs(same) do
+    if on ~= (one.file.reviewed or one.file.marked[one.key] ~= nil) then
+      if not by_file[one.file] then
+        by_file[one.file] = { file = one.file, keys = {} }
+        table.insert(list, by_file[one.file])
+      end
+      by_file[one.file].keys[one.key] = true
+      count = count + 1
+    end
+  end
+  self:mark_changes(list, row.file, on)
+  vim.notify(("%s: %d change%s in %d file%s"):format(on and "Reviewed" or "Not reviewed anymore", count, count == 1 and "" or "s", #list, #list == 1 and "" or "s"))
+end
+
+---@param list { file: table, keys: table<string, true> }[]
+---@param here table the file under the cursor
+function Review:mark_changes(list, here, on)
+  self:mark(vim.tbl_map(function(one)
+    local file, changes, all = one.file, {}, true
+    for _, change in ipairs(self.view:to_review(file)) do
+      if file.reviewed then
+        changes[change.key] = true -- the others stay reviewed
+      end
+      all = all and (one.keys[change.key] or file.marked[change.key]) ~= nil
+    end
+    for key in pairs(one.keys) do
+      changes[key] = on
+    end
+    return { file = file, reviewed = on and all, changes = changes }
+  end, list))
+  self.view:marked_changes(list, here, on)
+end
+
+---@param list table[] see marks.set_all
+function Review:mark(list)
+  marks.set_all(self.id, list)
+  for _, one in ipairs(list) do
+    self.view.revealed[one.file.path] = nil
+  end
   if vim.iter(self.view.files):all(function(other)
     return other.reviewed
   end) then
@@ -1297,6 +1333,9 @@ keys = {
   { "n", "reviewed_change", function(view)
     view.review:toggle_reviewed_change()
   end, "change is reviewed / not reviewed" },
+  { "n", "reviewed_same", function(view)
+    view.review:toggle_reviewed_same()
+  end, "the same for all changes like this one (with the setting same_changes)" },
   { { "n", "x" }, "comment", function(view)
     view.review:comment()
   end, "comment; on a comment: change yours; on a file's name: on the file" },

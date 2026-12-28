@@ -4718,6 +4718,57 @@ test("changes of comments are hidden, but not those that do something", function
   eq(lines_of("int a;\nint b;\n", "/*\nint a;\n*/\nint b;\n", { old = 1, old_n = 0, new = 1, new_n = 1 }), nil) -- the code below it is gone
 end)
 
+test("M marks all changes that are the same", function()
+  local function file(from)
+    return numbered(30, { [10] = from })
+  end
+  local before, after = {}, {}
+  for _, name in ipairs({ "a", "b", "c" }) do
+    before[name .. ".lua"], after[name .. ".lua"] = file("  old_name(1)"), file("  new_name(1, 2)")
+  end
+  after["b.lua"] = after["b.lua"]:gsub("line 20", "line 20 changed"):gsub("line 30", "    new_name(1, 2)")
+  after["c.lua"] = after["c.lua"]:gsub("  new_name", "      new_name"):gsub("line 20", "  new_name(1, 2)")
+  before["Cargo.lock"], after["Cargo.lock"] = file("  old_name(1)"), file("  new_name(1, 2)")
+  local view = local_review("same", before, after)
+  eq(vim.iter(view.all):any(function(row) return row.same end), false)
+  keys("ggM")
+  eq(#messages > 0 and said("Reviewed:"), false)
+  assert(vim.fn.line(".") > 1, "vim's own M")
+  vim.g.review_same_changes = true
+  view:show(view.files)
+  local function hints()
+    return vim.iter(view.all):map(function(row) return row.same end):totable()
+  end
+  eq(hints(), { 3, 3, 3 })
+  local store, write_, writes = require("better-review.store"), nil, 0
+  write_, store.write = store.write, function(...)
+    writes = writes + (select(2, ...) == nil and select(1, ...) == view.review.id and 1 or 0)
+    return write_(...)
+  end
+  for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file }) do
+    layout(view)
+    view:set_threads(thread_at("c.lua", 10, false))
+    messages, writes = {}, 0
+    keys("gg/_name<CR>M")
+    eq({ writes, said("Reviewed: 3 changes in 3 files") }, { 1, true })
+    eq(vim.tbl_map(function(f) return f.reviewed or view:progress(f) end, vim.list_slice(view.files, 2, 4)), { true, "1/3", "1/2" })
+    assert(vim.iter(view.all):any(function(row) return row.thread end) and vim.tbl_contains(shown_rows(view), "new_name(1, 2)"), "an open comment")
+    eq({ view:row().file.path, view:row().old or view:row().new, view:row().change }, { "b.lua", 20, true })
+    messages = {}
+    keys("gg/✓ reviewed<CR>M")
+    eq({ said("Not reviewed anymore: 3 changes in 3 files"), view.files[2].reviewed, view:progress(view.files[3]) }, { true, false })
+    view:set_threads({})
+    layout(view)
+  end
+  store.write = write_
+  vim.api.nvim_set_current_win(view.win.new)
+  keys("gg/line 20 changed<CR>M") -- only once in here: like m
+  eq(view:progress(view.files[3]), "1/3")
+  view:toggle_space() -- the one in c.lua has other spaces, which never count
+  eq(hints(), { 3, 3, 3 })
+  done("same_changes")
+end)
+
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"

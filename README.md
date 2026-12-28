@@ -61,6 +61,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Mark files as reviewed (`r`): they fold up. If new commits change one, only what is new in it is open again
 - Or mark one change after the other (`m`): each one folds to one line, and stays marked until that change itself is another one
 - Skip files where [only comments changed](#only-comments-changed)
+- Mark all changes that [are the same](#less-to-read) in many files with one key (`M`)
 - Hide [changes of code comments](#less-to-read)
 - Close [tests](#less-to-read) to one line, to read the code first
 - Skip files that [were only moved](#less-to-read)
@@ -262,6 +263,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab and GitHub do not know them |
 | `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. This takes the place of vim's `m` for bookmarks |
+| `M` | `reviewed_same` | the same for this change and all that say the same, in all files, see [Less to read](#less-to-read). Only with the setting `same_changes`, else it is vim's own `M` |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
 | `a` | `answer` | answer a comment, also your own |
@@ -359,6 +361,8 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 ||||||| parent of 5ea3268 (Files that were only moved can count as reviewed (skip_moved_files))
 ||||||| parent of ca4219d (Tests can be closed to one line (fold_tests))
 ||||||| parent of a683b04 (Changes of code comments can be hidden (hide_comments))
+||||||| parent of 862cd69 (Changes that are the same can be marked together (same_changes))
+| `same_changes` | `false` | `true`: a change that is there more than once says so, and `M` marks all of them, see [Less to read](#less-to-read). |
 | `hide_comments` | `false` | `true`: changes of code comments are not shown, see [Less to read](#less-to-read). `\/` switches it, and from then on its last choice counts. |
 | `fold_tests` | `false` | `true`: tests are closed to one line, see [Less to read](#less-to-read). `\t` switches it, and from then on its last choice counts. |
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
@@ -401,6 +405,7 @@ All of this is off until you turn it on.
 
 - **Tests** (`fold_tests`, `\t`): test files start closed. In Rust, the changes in a `#[cfg(test)]` module are one line, also in a new file: `▶ tests · 5 changes · 120 changed lines`. `Enter` opens it. They are not reviewed by themselves: `m` on that line marks all of them, `r` the whole file. Test files are those in `test/` and `tests/`, and names like `cart_test.go`, `test_cart.py`, `cart.test.ts`, `cart_spec.rb` and `tests.rs`. Tests with an open comment stay open.
 - **Comments** (`hide_comments`, `\/`): lines that are only a code comment are left out of the changes, and one line says so: `⋯ 2 comment lines hidden`. `Enter` shows them. A change of nothing but comments does not have to be reviewed, and a file with only those is marked: `✓ only comments`. It is as careful as [above](#only-comments-changed): comments that do something stay, and in a file that treesitter does not understand nothing is hidden. A line of code with a comment behind it is always shown, and so is a line with an open comment of the review.
+- **The same change in many files** (`same_changes`): behind a change that is there more than once it says `58× the same`. `M` marks it and all the others as reviewed, `M` again takes the marks away. It never happens by itself, because the same change can be right in one place and wrong in another. The same means the same removed and added lines, but for spaces. Generated files do not count.
 - **Moved files** (`skip_moved_files`, `\f`): a file that has a new path, but not one changed line, is marked as reviewed by itself: `✓ only moved`. `r` takes the mark away until the file changes again. The line above every moved file also says where it was before.
 
 ### Since your last review
