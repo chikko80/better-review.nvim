@@ -387,6 +387,7 @@ function Review:toggle_rule(name, what)
   set(name, vim.g["review_" .. name] ~= true)
   self.view:close_again(name)
   self:show_files(self.view.files, self.shown)
+  vim.api.nvim__redraw({ winbar = true })
   vim.notify(("%s: %s"):format(what, vim.g["review_" .. name] and "on" or "off"))
 end
 

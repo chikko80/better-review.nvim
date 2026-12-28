@@ -2701,7 +2701,7 @@ test("ignoring spaces: shown like git diff -w, sent like the real diff", functio
   view:toggle_space()
   eq(vim.api.nvim_get_current_line(), "        two();")
   eq(shown(), { 4, 8, 32, 43 })
-  assert(view:badges():find("spaces ignored", 1, true))
+  assert(view:badges():find(" spaces ", 1, true))
   marks.load(id, list)
   eq(a.reviewed, true)
 
@@ -4716,6 +4716,37 @@ test("changes of comments are hidden, but not those that do something", function
     return only.lines({ path = "a.c", old_path = "a.c", status = "M", old_lines = diff.lines(old), new_lines = diff.lines(new), changes = { change } }, change)
   end
   eq(lines_of("int a;\nint b;\n", "/*\nint a;\n*/\nint b;\n", { old = 1, old_n = 0, new = 1, new_n = 1 }), nil) -- the code below it is gone
+end)
+
+test("the top line has a word for each setting that is on, and in a narrow window these are cut first", function()
+  local view = local_review("words", { ["a.lua"] = "a\n" }, { ["a.lua"] = "a a\n" })
+  local function top(room)
+    return (view:badges(room):gsub("%%#.-#", ""))
+  end
+  view.ignore_space = false
+  eq(top(), "")
+  view.ignore_space = true
+  keys("\\/\\t\\f")
+  vim.g.review_same_changes = true
+  view:set_mode("REVIEW")
+  view.part = "2 of 5 commits"
+  eq(top(), " spaces · comments · tests · moved files · same  2 of 5 commits  REVIEW ")
+  eq(top(55), " spaces · comments · tests · …  2 of 5 commits  REVIEW ")
+  eq(top(10), " 2 of 5 commits  REVIEW ")
+  local wide = vim.o.columns
+  for _, columns in ipairs({ 260, 150, 120 }) do
+    vim.o.columns = columns
+    vim.cmd("wincmd =")
+    local win = view.win.new
+    local shown = vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true, maxwidth = vim.fn.winwidth(win) })
+    assert(shown.str:find("2 of 5 commits  REVIEW .*%+1 %-1"), shown.str)
+    eq({ columns, shown.str:find("same", 1, true) ~= nil }, { columns, columns == 260 })
+  end
+  vim.o.columns = wide
+  vim.g.review_same_changes = nil
+  view:set_mode(nil)
+  keys("\\/\\t\\f")
+  done("fold_tests")
 end)
 
 test("M marks all changes that are the same", function()

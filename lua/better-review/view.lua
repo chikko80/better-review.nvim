@@ -311,12 +311,15 @@ end
 ---One row over all three windows, like over a file: winbuf.nvim's files, and the current file at the end
 local function row_cells(view, width, below)
   local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
-  local mode = view:badges()
-  mode = mode ~= "" and mode .. "%#ReviewPath#  " or ""
-  local right, file = winbar_cells(mode), view.current
+  local file, counts = view.current, ""
   if file and not below and not view.one_file then -- it is in the line below then
     local changed = view:changed(file)
-    local counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
+    counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
+  end
+  local mode = view:badges(width - #cells - 2 - (counts ~= "" and #winbar_cells(counts) + 2 + vim.fn.strdisplaywidth(file.path) or 0))
+  mode = mode ~= "" and mode .. "%#ReviewPath#  " or ""
+  local right = winbar_cells(mode)
+  if counts ~= "" then
     local room = width - #cells - #right - #winbar_cells(counts) - 2
     local path = file.path
     if vim.fn.strdisplaywidth(path) > room then
@@ -434,11 +437,36 @@ function View:same_as(file, key)
   return list and #list > 1 and list or nil
 end
 
+local RULES = { -- setting, and its word in the top line while it is on
+  { "ignore_space", "spaces" },
+  { "hide_comments", "comments" },
+  { "skip_comment_only", "comment files" },
+  { "fold_tests", "tests" },
+  { "skip_moved_files", "moved files" },
+  { "same_changes", "same" },
+}
+
 ---What the top line says about the whole review
-function View:badges()
+---@param room integer? columns; the settings that are on are cut to it, the rest is not
+function View:badges(room)
   local _, i = self:only_file()
-  return (i and ("%%#ReviewMuted# file %d of %d "):format(i, #self.visible) or "")
-    .. (self.ignore_space and "%#ReviewPart# spaces ignored " or "") .. (self.part and "%#ReviewPart# " .. self.part .. " " or "") .. (self.mode and "%#ReviewBadge# " .. self.mode .. " " or "")
+  local before = i and ("%%#ReviewMuted# file %d of %d "):format(i, #self.visible) or ""
+  local after = (self.part and "%#ReviewPart# " .. self.part .. " " or "") .. (self.mode and "%#ReviewBadge# " .. self.mode .. " " or "")
+  local words = {}
+  for _, rule in ipairs(RULES) do
+    local on = vim.g["review_" .. rule[1]] == true
+    if rule[1] == "ignore_space" then
+      on = self.ignore_space
+    end
+    table.insert(words, on and rule[2] or nil)
+  end
+  room = (room or math.huge) - #winbar_cells(before .. after)
+  local text = #words > 0 and " " .. table.concat(words, " · ") .. " " or ""
+  while #words > 0 and vim.fn.strdisplaywidth(text) > room do
+    table.remove(words)
+    text = #words > 0 and " " .. table.concat(words, " · ") .. " · … " or ""
+  end
+  return before .. (text ~= "" and "%#ReviewPart#" .. text or "") .. after
 end
 
 function View:frame_group()
@@ -475,10 +503,14 @@ local function title_of(view, win, on_top)
   if win == view.win.files then
     return ("%%*%s %%#ReviewMuted#Files · %d %%*"):format(line, #view.files)
   end
-  local mode = win == view.win.new and not (on_top or view.win.commits and row_of_files(view)) and view:badges() or ""
-  mode = mode ~= "" and " " .. mode .. "%*" or ""
+  ---@param used integer columns of the other things in the line
+  local function badges(used)
+    local text = win == view.win.new and not (on_top or view.win.commits and row_of_files(view)) and view:badges(vim.fn.winwidth(win) - used) or ""
+    return text ~= "" and " " .. text .. "%*" or ""
+  end
   local file = view.current
   if not file then
+    local mode = badges(vim.fn.strdisplaywidth(view.title) + 5)
     local title, room = view.title, vim.fn.winwidth(win) - #winbar_cells(mode) - 4
     if vim.fn.strdisplaywidth(title) > room then -- nvim would cut its start
       title = room > 10 and vim.fn.strcharpart(title, 0, room - 1) .. "…" or ""
@@ -486,15 +518,16 @@ local function title_of(view, win, on_top)
     return "%*" .. line .. " %#ReviewPath#" .. escape(title) .. mode .. " %*"
   end
   if view.one_file then -- the line above the file says it already
-    return "%*" .. line .. mode
+    return "%*" .. line .. badges(3)
   end
   local path = "%*" .. line .. " %#ReviewPath#%<" .. escape(file.path) .. " %*"
   local changed = view:changed(file)
   local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%*%s"):format(changed.added, changed.removed, line)
+  local used = vim.fn.strdisplaywidth(("+%d -%d"):format(changed.added, changed.removed)) + 4
   if view.one_column then
-    return path .. mode .. counts
+    return path .. badges(used + vim.fn.strdisplaywidth(file.path) + 3) .. counts
   end
-  return win == view.win.old and path or "%*" .. mode .. counts
+  return win == view.win.old and path or "%*" .. badges(used) .. counts
 end
 
 ---'winbar': the frame's top line with the current file, and the row of files if winbuf.nvim is there
