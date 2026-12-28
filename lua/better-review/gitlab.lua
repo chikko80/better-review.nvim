@@ -41,12 +41,15 @@ end
 local OPEN_MRS = "project(fullPath: $p%d) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
   .. "iid title targetBranch sourceBranch sourceProjectId targetProjectId sourceBranchProtected draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
   .. "headPipeline { status } author { name } approved approvedBy { nodes { id } } } } }"
+-- Only what the list says about those that are not open: with the rest GitLab needs four times as long
+local CLOSED_MRS = "project(fullPath: $p%d) { mergeRequests(state: all, sort: UPDATED_DESC, first: 100) { nodes { iid title targetBranch state diffHeadSha author { name } } } }"
 local AT_ONCE = 4 -- GitLab allows a "complexity" of 250 in one call, and one such project is about 57
 
 ---The open merge requests of projects on the same host, last changed first.
 ---@param repos table[]
+---@param closed boolean? those that are merged or closed instead: what is not open of the last 100
 ---@param cb fun(answers: { err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, source: string?, merge: table, open: integer }[]? }[]) one for each project
-function M.open_mrs(repos, cb)
+function M.open_mrs(repos, cb, closed)
   -- shortcut: the newest 100 of each only, read more pages once a project has more open ones
   local answers = {}
   local function ask(first) -- one call after the other: glab fails if another one renews its login at the same moment
@@ -57,7 +60,7 @@ function M.open_mrs(repos, cb)
     local variables, fields, args = {}, {}, {}
     for i = first, last do
       table.insert(variables, ("$p%d: ID!"):format(i))
-      table.insert(fields, ("p%d: %s"):format(i, OPEN_MRS:format(i)))
+      table.insert(fields, ("p%d: %s"):format(i, (closed and CLOSED_MRS or OPEN_MRS):format(i)))
       vim.list_extend(args, { "-f", ("p%d=%s"):format(i, repos[i].path) })
     end
     local query = ("query(%s) { %s }"):format(table.concat(variables, ", "), table.concat(fields, " "))
@@ -65,6 +68,7 @@ function M.open_mrs(repos, cb)
       local ok, answer = pcall(vim.json.decode, out, { luanil = { object = true } })
       for i = first, last do
         local list = not err and ok and vim.tbl_get(answer, "data", "p" .. i, "mergeRequests", "nodes")
+        list = closed and list and vim.tbl_filter(function(mr) return mr.state ~= "opened" end, list) or list
         answers[i] = not list and { err = err or "GitLab gave no list of merge requests" } or { mrs = vim.tbl_map(function(mr)
           return {
             iid = tonumber(mr.iid), title = mr.title, author = mr.author and mr.author.name or "?", head = mr.diffHeadSha, target = mr.targetBranch,
@@ -74,7 +78,7 @@ function M.open_mrs(repos, cb)
             -- `approved` alone is also true if the project needs no approval and nobody gave one
             approvals = #(vim.tbl_get(mr, "approvedBy", "nodes") or {}), approved = mr.approved == true,
             merge = { -- see merge.lua
-              state = "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
+              state = mr.state or "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
               status = mr.detailedMergeStatus and mr.detailedMergeStatus:lower(),
               pipeline = mr.headPipeline and mr.headPipeline.status and mr.headPipeline.status:lower(),
             },

@@ -93,10 +93,13 @@ local function merge_state(pr)
 end
 
 ---@param cb fun(err: string?, mrs: table[]?)
-local function open_mrs(repo, cb)
+---@param closed boolean? see M.open_mrs
+local function open_mrs(repo, cb, closed)
   -- shortcut: the newest 100 only, and 100 threads of each, read more pages once a project has more
-  ask(repo, nil, "viewerDefaultMergeMethod defaultBranchRef { name } pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { "
-    .. FIELDS:gsub("body ", "") .. "headRefName isCrossRepository headRef { branchProtectionRule { id } } reviewThreads(first: 100) { nodes { isResolved } } latestOpinionatedReviews(first: 100) { nodes { state } } } }", function(err, answer)
+  local fields = closed and "number title state baseRefName headRefOid author { login } " -- only what the list says about them
+    or FIELDS:gsub("body ", "") .. "headRefName isCrossRepository headRef { branchProtectionRule { id } } reviewThreads(first: 100) { nodes { isResolved } } latestOpinionatedReviews(first: 100) { nodes { state } } "
+  ask(repo, nil, ("viewerDefaultMergeMethod defaultBranchRef { name } pullRequests(states: %s, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { %s} }"):format(
+    closed and "[MERGED, CLOSED]" or "OPEN", fields), function(err, answer)
     local project = vim.tbl_get(answer or {}, "data", "repository")
     if err or not project then
       return cb(err or "GitHub gave no list of pull requests")
@@ -106,7 +109,7 @@ local function open_mrs(repo, cb)
       return {
         iid = pr.number, title = pr.title, author = pr.author and pr.author.login or "ghost", head = pr.headRefOid, target = pr.baseRefName,
         source = not pr.isCrossRepository and not main and pr.headRefName or nil, -- nil: others cannot build on it
-        open = #vim.tbl_filter(function(thread) return not thread.isResolved end, pr.reviewThreads.nodes),
+        open = #vim.tbl_filter(function(thread) return not thread.isResolved end, vim.tbl_get(pr, "reviewThreads", "nodes") or {}),
         approvals = #vim.tbl_filter(function(review) return review.state == "APPROVED" end, vim.tbl_get(pr, "latestOpinionatedReviews", "nodes") or {}),
         approved = pr.reviewDecision ~= "REVIEW_REQUIRED" and pr.reviewDecision ~= "CHANGES_REQUESTED",
         merge = merge_state(pr), method = project.viewerDefaultMergeMethod:lower(),
@@ -117,8 +120,9 @@ end
 
 ---The open pull requests, last changed first.
 ---@param repos table[]
+---@param closed boolean? those that are merged or closed instead
 ---@param cb fun(answers: { err: string?, mrs: table[]? }[]) one for each project
-function M.open_mrs(repos, cb)
+function M.open_mrs(repos, cb, closed)
   local answers, waiting = {}, #repos
   for i, repo in ipairs(repos) do
     open_mrs(repo, function(err, mrs)
@@ -126,7 +130,7 @@ function M.open_mrs(repos, cb)
       if waiting == 0 then
         cb(answers)
       end
-    end)
+    end, closed)
   end
 end
 

@@ -451,6 +451,83 @@ test("the overview says what is approved, but not where nobody did it", function
   vim.cmd("bwipeout review://overview")
 end)
 
+test("the overview switches to those that are merged or closed, and back", function()
+  fake_wt("exit 1\n")
+  local function answer(...)
+    write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = vim.tbl_map(function(mr)
+      return { iid = mr[1], title = mr[2], state = mr[3], author = { name = "Ann" }, diffHeadSha = "x", detailedMergeStatus = "MERGEABLE" }
+    end, { ... }) } } } }))
+  end
+  local function rows()
+    return vim.tbl_filter(function(l) return l:find("^    !") end, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+  end
+  local function listed(want)
+    wait("list: " .. vim.inspect(want), function() return vim.deep_equal(rows(), want) and vim.fn.getline(1):find("up to date", 1, true) ~= nil end)
+  end
+  local open_ones = { "    !8  ○ to review  ✓ ready  Eight  (Ann)", "    !9  ○ to review  ✓ ready  Nine  (Ann)" }
+  answer({ "8", "Eight" }, { "9", "Nine" })
+  vim.cmd("Review")
+  listed(open_ones)
+  eq(vim.fn.maparg("<C-t>", "n"), "") -- only with the setting
+  assert(not vim.fn.getline(2):find("Ctrl-t", 1, true), vim.fn.getline(2))
+  vim.cmd("bwipeout review://overview")
+  vim.g.review_closed_list = true
+  vim.cmd("Review")
+  listed(open_ones)
+  assert(vim.fn.getline(2):find("Ctrl-t merged and closed", 1, true), vim.fn.getline(2))
+  messages = {}
+  vim.api.nvim_paste("5", true, -1)
+  assert(said("5 is not in the list: not open, Ctrl-t shows the others"), vim.inspect(messages))
+  vim.fn.search("Nine")
+
+  local store = require("better-review.store")
+  store.write("gitlab.example.com/acme/web/shop!5", "reviewed", { head = "x" })
+  answer({ "27", "Seven", "closed" }, { "9", "Nine", "opened" }, { "5", "Five", "merged" })
+  keys("<C-t>")
+  assert(vim.fn.getline(1):find("Merged and closed merge requests · shop  ↻ loading…", 1, true), vim.fn.getline(1))
+  local closed_ones = { "    !27  ○ not reviewed  ◌ closed  Seven  (Ann)", "    !5   ✓ reviewed      ◌ merged  Five  (Ann)" }
+  listed(closed_ones)
+  assert(line():find("!27", 1, true), line())
+  local calls = vim.fn.readfile(temp .. "/glab.log")
+  assert(calls[#calls]:find("state: all", 1, true), calls[#calls])
+  vim.api.nvim_paste("https://gitlab.example.com/acme/web/shop/-/merge_requests/5/diffs", true, -1)
+  assert(line():find("Five", 1, true), line())
+  local ui_select, offered = vim.ui.select, nil
+  vim.ui.select = function(items, opts) offered = vim.tbl_map(opts.format_item, items) end
+  keys("S")
+  vim.ui.select, messages = ui_select, {}
+  eq(offered, { "Open the review" })
+  keys("<C-S-d>")
+  keys("<C-S-m>")
+  eq({ said("!5 is merged"), said("Not merged, !5 is not ready: ◌ merged") }, { true, true })
+  local hide_drafts = vim.g.review_hide_drafts
+  keys("<C-d>")
+  eq(vim.g.review_hide_drafts, hide_drafts)
+  keys("<CR>")
+  wait("opened", function() return vim.fn.search("line ten", "nw") > 0 end)
+  keys("q")
+  listed(closed_ones)
+  assert(line():find("Five", 1, true), line())
+
+  answer({ "8", "Eight" }, { "9", "Nine" })
+  keys("<C-t>")
+  eq({ rows(), line() }, { open_ones, open_ones[2] }) -- at once, on the same line
+  listed(open_ones)
+  answer({ "5", "Five", "merged" }) -- a late answer of one list does not get into the other
+  keys("<C-t>")
+  keys("<C-t>")
+  vim.wait(300)
+  assert(vim.fn.getline(1):find("Open merge requests", 1, true), vim.fn.getline(1))
+  keys("<C-t>")
+  wait("closed", function() return #rows() == 1 end)
+  answer({ "8", "Eight" }, { "9", "Nine" })
+  vim.cmd("Review") -- always starts with the open ones
+  listed(open_ones)
+  store.write("gitlab.example.com/acme/web/shop!5", "reviewed", vim.empty_dict())
+  vim.g.review_closed_list = nil
+  vim.cmd("bwipeout review://overview")
+end)
+
 test("stacks: what builds on what", function()
   local stacks = require("better-review.stacks")
   local function mr(iid, source, target, title)
@@ -479,6 +556,13 @@ test("stacks: what builds on what", function()
     return got.mrs[1].source
   end
   eq({ source({}), source({ isCrossRepository = true }) or "-", source({ headRefName = "main" }) or "-", source({ headRef = { branchProtectionRule = { id = "x" } } }) or "-" }, { "a", "-", "-", "-" })
+  write(temp .. "/bin/gh", "#!/bin/sh\necho \"$@\" > " .. temp .. "/gh.log\ncat <<'E'\n" .. vim.json.encode({ data = { repository = { viewerDefaultMergeMethod = "MERGE",
+    pullRequests = { nodes = { { number = 2, title = "Old", state = "MERGED", headRefOid = "x", baseRefName = "main" } } } } } }) .. "\nE\n", true)
+  local old
+  require("better-review.github").open_mrs({ { host = "github.com", path = "acme/shop", root = repo } }, function(answers) old = answers[1] end, true)
+  wait("merged ones", function() return old end)
+  eq({ old.mrs[1].iid, old.mrs[1].merge.state, old.mrs[1].open }, { 2, "merged", 0 })
+  assert(table.concat(vim.fn.readfile(temp .. "/gh.log")):find("states: [MERGED, CLOSED]", 1, true))
   os.remove(temp .. "/bin/gh")
   -- One branch into two others, a fork or a protected branch (no source), and a circle
   eq(told({ mr(1, "a", "main"), mr(2, "a", "old"), mr(3, "b", "a") }), { "a 1/2 - 0", [3] = "a 2/2 1 0" })

@@ -20,7 +20,8 @@ local ns = api.nvim_create_namespace("better-review.overview")
 ---@field err string?
 ---@field loads integer?
 
----@type { all: boolean, popup: boolean, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, wanted: string?, running: integer, err: string?, before: integer? }
+---`closed`: those that are merged or closed. `other`: the list of the open ones for it, and the other way round; `at`: link of the one the cursor was on there
+---@type { all: boolean, popup: boolean, closed: boolean?, other: table?, at: string?, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, wanted: string?, running: integer, err: string?, before: integer? }
 local shown -- there is one overview: a second :Review in another project takes its place
 
 local function text_of(parts)
@@ -93,7 +94,7 @@ local function entries_of(projects, hide_drafts)
   local wide, entries = { 0, 0, 0 }, {}
   for _, project in ipairs(projects) do
     local forge = forge_of(project.repo)
-    local places = stacks.of(project.mrs or {})
+    local places = shown.closed and {} or stacks.of(project.mrs or {}) -- a branch name may have been used again
     for _, place in pairs(places) do
       look_at(place.stack, project.repo)
     end
@@ -107,7 +108,7 @@ local function entries_of(projects, hide_drafts)
     local mr, head = entry.mr, shown.on.last(entry.project.repo, entry.mr)
     entry.columns = {
       { { forge_of(entry.project.repo).sign .. mr.iid } },
-      { not head and { "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" }, approval(mr) },
+      { not head and { shown.closed and "○ not reviewed" or "○ to review", "ReviewMuted" } or head == mr.head and { "✓ reviewed", "ReviewGreen" } or { "● new commits", "ReviewYellow" }, approval(mr) },
       require("better-review.merge").lines(mr.merge, mr.open, entry.place and entry.place.below ~= nil),
     }
     for i, parts in ipairs(entry.columns) do
@@ -129,6 +130,9 @@ end
 ---Switches one between draft and ready
 local function toggle_draft(row)
   local mr, repo = row.mr, row.project.repo
+  if shown.closed then
+    return vim.notify(("%s%d is %s"):format(forge_of(repo).sign, mr.iid, mr.merge.state), vim.log.levels.WARN)
+  end
   local draft, forge = not mr.merge.draft, forge_of(repo)
   local name = forge.sign .. mr.iid
   local finish = status.start((draft and "Making %s a draft…" or "Marking %s as ready…"):format(name), false, forge.name)
@@ -238,7 +242,8 @@ local function render(back_to, to_top, scroll_up)
   if not buf then
     return
   end
-  local hidden, projects = vim.g.review_hide_drafts == true, shown.projects
+  local closed = shown.closed == true
+  local hidden, projects = vim.g.review_hide_drafts == true and not closed, shown.projects
   local what = shown.all and "merge request" or forge_of(projects[1].repo).what
   local lines, marks, rows = {}, {}, {}
   ---@param parts { [1]: string, [2]: string? }[] text and highlight group
@@ -257,10 +262,11 @@ local function render(back_to, to_top, scroll_up)
     add({ { " " .. (old and "Not up to date: " or "") .. err:gsub("%s*\n%s*", " "), "ReviewRed" } })
   end
 
-  add({ { (" Open %ss · %s"):format(what, shown.all and "all projects" or vim.fs.basename(projects[1].repo.path)), "ReviewPath" }, { "  " }, freshness(), { hidden and "  no drafts" or "", "ReviewMuted" },
+  add({ { (" %s %ss · %s"):format(closed and "Merged and closed" or "Open", what, shown.all and "all projects" or vim.fs.basename(projects[1].repo.path)), "ReviewPath" }, { "  " }, freshness(), { hidden and "  no drafts" or "", "ReviewMuted" },
     { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" } })
-  add({ { (" %s open · %s menu · %s filter · %s go to the Claude session · %s %s drafts"):format(keymap.show("list_open"), keymap.show("list_menu"),
-    keymap.show("list_filter"), keymap.show("session"), keymap.show("list_hide_drafts"), hidden and "show" or "hide"), "ReviewMuted" } })
+  add({ { (" %s open · %s menu · %s filter · %s go to the Claude session"):format(keymap.show("list_open"), keymap.show("list_menu"), keymap.show("list_filter"), keymap.show("session"))
+    .. (closed and "" or (" · %s %s drafts"):format(keymap.show("list_hide_drafts"), hidden and "show" or "hide"))
+    .. (vim.g.review_closed_list == true and (" · %s %s"):format(keymap.show("list_closed"), closed and "the open ones" or "merged and closed") or ""), "ReviewMuted" } })
   if shown.err then
     add_error(shown.err)
   end
@@ -348,7 +354,7 @@ local function render(back_to, to_top, scroll_up)
     end
     if #none > 0 then
       add({ { "" } })
-      add({ { (hidden and " Only drafts, or nothing open: " or " Nothing open: ") .. table.concat(none, ", "), "ReviewMuted" } })
+      add({ { (closed and " Nothing merged or closed: " or hidden and " Only drafts, or nothing open: " or " Nothing open: ") .. table.concat(none, ", "), "ReviewMuted" } })
     elseif #projects == 0 and shown.running == 0 then
       add({ { "" } })
       add({ { " No projects. Put their folders in vim.g.review_projects", "ReviewMuted" } })
@@ -360,9 +366,13 @@ local function render(back_to, to_top, scroll_up)
     end
     if not any and (project.mrs or not project.err) then
       add({ { "" } })
-      add({ { not project.mrs and " Loading…" or #project.mrs > 0 and " Only drafts" or (" No open %ss"):format(what), "ReviewMuted" } })
+      add({ { not project.mrs and " Loading…" or #project.mrs > 0 and " Only drafts" or (closed and " No merged or closed %ss" or " No open %ss"):format(what), "ReviewMuted" } })
     end
-    for _, group in ipairs(by_session(entries)) do
+    if closed and #entries > 0 then -- the last changed first, not by session
+      add({ { "" } })
+      add_entries(entries, titles)
+    end
+    for _, group in ipairs(closed and {} or by_session(entries)) do
       add({ { "" } })
       if group.session then
         add({ { " " .. group.session.name, "ReviewHeader" }, { "  " }, agents.status(group.session) }, { session = group.session })
@@ -476,7 +486,8 @@ local function jump(text, waited)
     return not waited and vim.notify(("%d is not in the old list, waiting for the new one…"):format(iid))
   end
   vim.notify(hidden and ("%d is a draft, and drafts are hidden: %s shows them"):format(iid, keymap.show("list_hide_drafts"))
-    or ("%d is not in the list: not open"):format(iid), vim.log.levels.WARN)
+    or shown.closed and ("%d is not in the list: it has only the last ones"):format(iid)
+    or ("%d is not in the list: not open%s"):format(iid, vim.g.review_closed_list == true and (", %s shows the others"):format(keymap.show("list_closed")) or ""), vim.log.levels.WARN)
 end
 
 ---So that the next one has something to show at once
@@ -543,7 +554,7 @@ function M.load(projects, done, tries)
         end
         if this == shown then
           render()
-          if this.all then
+          if this.all and not this.closed then
             save()
           end
           if this.wanted then
@@ -559,7 +570,7 @@ function M.load(projects, done, tries)
         return show()
       end
       name_sessions(this, links, show)
-    end)
+    end, this.closed)
   end
 end
 
@@ -589,6 +600,20 @@ local function refresh()
       render()
     end
   end)
+end
+
+---Switches between the open ones, and those that are merged or closed
+local function toggle_closed()
+  local from = shown
+  from.at, from.wanted = link_of(from.rows[vim.fn.line(".")]), nil
+  from.other = from.other or {
+    all = from.all, popup = from.popup, on = from.on, closed = true, other = from, sessions = {}, rows = {}, running = 0,
+    projects = vim.tbl_map(function(project) return { repo = project.repo } end, from.projects),
+  }
+  shown = from.other
+  shown.before = from.before
+  render(shown.at)
+  refresh()
 end
 
 ---@param fn fun(row: table) with a merge request in it
@@ -660,6 +685,9 @@ local function menu(row)
     { ready and "Merge" or ("Merge (not ready: %s)"):format(why), merge, not ready },
     { mr.merge.draft and "Mark as ready" or "Make it a draft", toggle_draft },
   }
+  if shown.closed then
+    choices = { choices[1] }
+  end
   if row.session then
     table.insert(choices, { "Go to the Claude session", go_to_session })
   end
@@ -694,7 +722,11 @@ local keys = {
       go_to_session(row)
     end
   end, "go to the Claude session that made it" },
+  { "n", "list_closed", toggle_closed, "merged and closed ones / the open ones" },
   { "n", "list_hide_drafts", function()
+    if shown.closed then
+      return
+    end
     shown.on.hide_drafts(vim.g.review_hide_drafts ~= true)
     render()
   end, "hide drafts / show them" },
@@ -767,7 +799,8 @@ local function create()
   vim.bo[buf].filetype, vim.bo[buf].undolevels, vim.bo[buf].modifiable = "review-overview", -1, false
   vim.b[buf].winbuf_include, vim.b[buf].winbuf_name = true, "Merge requests"
   vim.b[buf].snacks_main = true -- pickers open files here, else in the window of the sidebar
-  for _, key in ipairs(keymap.resolve(keys)) do
+  local own = vim.tbl_filter(function(key) return key[2] ~= "list_closed" or vim.g.review_closed_list == true end, keys)
+  for _, key in ipairs(keymap.resolve(own)) do
     vim.keymap.set(key[1], key[2], key[3], { buffer = buf, nowait = true, desc = key[4] })
   end
   local group = api.nvim_create_augroup("better-review.overview", {})
@@ -792,6 +825,9 @@ end
 function M.show(repo, on, popup)
   require("better-review.colors").setup()
   local all = repo == nil
+  if shown and shown.closed then
+    shown = shown.other
+  end
   if not shown or shown.all ~= all or repo and not git.is_same(shown.projects[1].repo, repo) then
     shown = { all = all, popup = popup == true, projects = all and store.read("projects").list or { repo and { repo = repo } }, on = on, sessions = {}, rows = {}, running = 0 }
     if #shown.projects > 0 and all then

@@ -329,6 +329,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Esc` | `list_show_all` | show all again |
 | `gs` | `session` | go to the Claude Code session that made it; also in a review |
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |
+| `Ctrl-t` | `list_closed` | the merged and closed merge requests, and back to the open ones. Only with the setting `closed_list` |
 | `Ctrl-Shift-d` | `list_draft` | ready, or a draft again |
 | `Ctrl-Shift-m` | `list_merge` | merge |
 | `q` | `close` | back to the file before |
@@ -372,6 +373,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
 | `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
 | `hide_drafts` | `false` | In the overview: `true` hides drafts. `Ctrl-d` switches it, and from then on its last choice counts. |
+| `closed_list` | `false` | In the overview: `true` lets `Ctrl-t` switch to the merge requests that are merged or closed, the last changed first, and back. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100. |
 | `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |
 | `map` | `false` | `true`: the [code map](#code-map) in place of the file list. `\m` switches it, and from then on its last choice counts. |
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
