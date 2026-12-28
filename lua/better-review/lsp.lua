@@ -60,10 +60,24 @@ local function uses_of(locations, about)
   return out
 end
 
+---vim.ui.select, with the cursor back where it was: closing a picker that was in insert mode moves it one to the left,
+---and then it looks as if the user had moved on
+local function select(items, opts, choose)
+  local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
+  vim.ui.select(items, opts, function(item)
+    if vim.api.nvim_get_current_win() == win then
+      pcall(vim.api.nvim_win_set_cursor, win, cursor) -- there may be fewer lines now
+    end
+    if item then
+      choose(item)
+    end
+  end)
+end
+
 ---@param go fun(location: table)
 local function pick_use(uses, go)
   local any = uses[1].in_review
-  vim.ui.select(uses, {
+  select(uses, {
     prompt = ("%d uses%s"):format(#uses, any and " (● in this review)" or ""),
     format_item = function(use, with_colors) -- snacks.nvim takes parts too
       local out = { { any and (use.in_review and "● " or "  ") or "", "ReviewGreen" }, { ("%s:%d"):format(use.name, use.line), "ReviewPath" }, { "  " .. use.code } }
@@ -75,9 +89,7 @@ local function pick_use(uses, go)
       win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } }, -- else it takes two
     },
   }, function(use)
-    if use then
-      go(use.location)
-    end
+    go(use.location)
   end)
 end
 
@@ -189,16 +201,14 @@ function M.definition(opts)
       if not opts.still_here() then
         return
       end
-      return vim.ui.select(locations, {
+      return select(locations, {
         prompt = "Definitions",
         format_item = function(l)
           local path, range = place(l)
           return ("%s:%d"):format(vim.fs.basename(path), range.start.line + 1)
         end,
       }, function(choice)
-        if choice then
-          show(client, choice)
-        end
+        show(client, choice)
       end)
     end
     -- While loading, servers answer "nothing" too: believe it once the server was idle for a moment

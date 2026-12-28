@@ -3169,6 +3169,8 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   vim.ui.select = function(items, opts, on_choice)
     offered = vim.tbl_map(opts.format_item, items)
     table.insert(offered, 1, opts.prompt)
+    local at = vim.api.nvim_win_get_cursor(0)
+    vim.api.nvim_win_set_cursor(0, { at[1], math.max(0, at[2] - 1) }) -- as closing a picker in insert mode does
     on_choice(items[choice])
   end
   target = { "/src/cart.lua", 51, 3 } -- where the cursor is
