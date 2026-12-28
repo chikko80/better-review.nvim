@@ -43,6 +43,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 35, 36: Give comments to a running agent, which fixes them and answers (`S`). Copying them as text is gone, this replaces it
 - In local changes: show only what changed since an agent was told, and look for changes when coming back to the tab (not in tuicr)
 - Ask about the selected lines (`V`, `a`), not in tuicr's list
+- Skip files where only comments changed (the setting `skip_comment_only`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Stacks: together in the overview, and a key to the next one (`]s`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list

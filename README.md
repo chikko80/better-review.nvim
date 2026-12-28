@@ -56,7 +56,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - File list with folders; click a file to go to it
 - Next and previous file or change, always landing at the same place on the screen
 - Show only some of the commits: pick them in a box above the code, or step through them one by one
-- Mark files as reviewed (`r`): they fold up, and stay marked until new commits change them
+- Mark files as reviewed (`r`): they fold up. If new commits change one, only what is new in it is open again
 - Or mark one change after the other (`m`): each one folds to one line, and stays marked until that change itself is another one
 - Skip files where [only comments changed](#only-comments-changed)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
@@ -253,7 +253,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file or change: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
 | `]s` `[s` | `next_in_stack` `prev_in_stack` | next, previous merge request of the [stack](#stacks), in place of this one |
-| `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
+| `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a reviewed change: show it; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab and GitHub do not know them |
 | `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. This takes the place of vim's `m` for bookmarks |
@@ -341,6 +341,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `\g` switches it, and from then on its last choice counts. |
 | `one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
 | `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
+| `hide_drafts` | `false` | In the overview: `true` hides drafts. `Ctrl-d` switches it, and from then on its last choice counts. |
 | `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
 | `description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
@@ -368,7 +369,7 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Only comments changed
 
-With `skip_comment_only = true`, a file where only comments (or empty lines) changed is marked as reviewed by itself. It is closed, and its line says `✓ only comments`. `Enter` opens it, and `r` takes the mark away for good.
+With `skip_comment_only = true`, a file where only comments (or empty lines) changed is marked as reviewed by itself. It is closed, and its line says `✓ only comments`. `Enter` opens it, and `r` takes the mark away until the file changes again.
 
 It works for every language whose treesitter parser is installed and knows comments. Tried with Rust, Python, TypeScript, TSX, JavaScript, Lua, C, Bash, Vim script, TOML, YAML, JSON with comments, RON, HTML and XML. Without the parser (`:TSInstall go`), and in Markdown, nothing is marked.
 
@@ -383,7 +384,7 @@ If in doubt, the file is not marked either:
 
 ![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](https://github.com/user-attachments/assets/407fb791-6c19-458e-9c51-ab8ba46e2893)
 
-Your last review is the last time you were done: all files were marked (`r`), or you approved. Looking, marking only some files, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown, and the files whose changes are the same as then keep their mark. If nothing else has changed, it stays `✓ reviewed`; the overview knows it after you have opened it once.
+Your last review is the last time you were done: all files were marked (`r`, or `m` on all their changes), or you approved. Looking, marking only a part, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown, and the files whose changes are the same as then keep their mark. If nothing else has changed, it stays `✓ reviewed`; the overview knows it after you have opened it once.
 
 It counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
 
