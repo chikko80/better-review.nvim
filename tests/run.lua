@@ -1339,10 +1339,37 @@ test("m marks one change, folds it and goes on; all of them mark the file", func
     assert(has("line ten") and has("added too") and not has("✓ reviewed"))
     layout(view)
   end
-  keys("gg")
+  view:go_to_file(cart)
+  keys("/line ten<CR>m")
+  view:go_to_file(cart)
+  keys("m") -- on no change: only goes to the next one that is not reviewed
+  eq({ line(), view:progress(cart) }, { "line 50 changed", "1/3" })
+  keys("gg/✓ reviewed<CR>m") -- not reviewed anymore
+  eq(view:progress(cart), nil)
+  keys("<Tab>")
   messages = {}
-  keys("m")
+  keys("m") -- in the file list
   assert(said("There is no change here"))
+  keys("<Tab><Tab>")
+end)
+
+test("the halves get back to the same line when nvim has moved only one", function()
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  local function top(side)
+    return vim.fn.getwininfo(view.win[side])[1].topline
+  end
+  view:go(20, 10)
+  for _, side in ipairs({ "old", "new" }) do
+    vim.api.nvim_set_current_win(view.win[side])
+    local other = side == "old" and "new" or "old"
+    local at = top(side)
+    vim.wo[view.win[other]][0].scrollbind = false
+    vim.api.nvim_win_call(view.win[other], function() vim.fn.winrestview({ topline = at + 4, lnum = at + 8 }) end)
+    vim.wo[view.win[other]][0].scrollbind = true
+    eq(top(other), at + 4)
+    vim.api.nvim_exec_autocmds("WinScrolled", {})
+    eq({ top(side), top(other) }, { at, at })
+  end
 end)
 
 test("a change with a comment: an open one keeps it open, a resolved one is counted and found", function()

@@ -135,10 +135,13 @@ function Review:toggle_reviewed()
 end
 
 ---Marks the change under the cursor as reviewed, or takes the mark away; on closed tests all of theirs. With all of them the file is reviewed.
+---Where no change is, it goes to the next one that is not reviewed.
 function Review:toggle_reviewed_change()
   local row = self.view:row()
-  if not (row and row.key) then
+  if not row then
     return warn("There is no change here")
+  elseif not row.key then
+    return self.view:jump("open_change", 1)
   end
   local keys = { [row.key] = true }
   for _, change in ipairs(row.changes or {}) do

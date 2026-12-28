@@ -1231,9 +1231,9 @@ local function is_open_change(list, i)
   return is_change(list, i) and not file.reviewed and not (file.marked and file.marked[list[i].key])
 end
 
-local jumps = { file = is_header, to_review = is_to_review, change = is_change, comment = is_comment }
+local jumps = { file = is_header, to_review = is_to_review, change = is_change, open_change = is_open_change, comment = is_comment }
 
----@param what "file"|"to_review"|"change"|"comment"
+---@param what "file"|"to_review"|"change"|"open_change"|"comment"
 ---@param step 1|-1
 function View:jump(what, step)
   local matches = jumps[what]
@@ -1534,7 +1534,41 @@ function View:click()
   end
 end
 
----Sideways: both halves show the same columns. Up and down is done by 'scrollbind'.
+---Puts both halves on the same line again. 'scrollbind' keeps the distance they have, and with 'splitkeep' nvim
+---moves each one on its own when its height changes (the box with the commits, a smaller terminal).
+function View:align()
+  local old, new = self.win.old, self.win.new
+  if self.one_column or not self:on_screen() or not api.nvim_win_is_valid(old or -1) then
+    return
+  end
+  local from, to = new, old
+  if api.nvim_get_current_win() == old then
+    from, to = old, new
+  end
+  if vim.go.virtualedit ~= "all" and (vim.wo[from].virtualedit == "all" or vim.wo[to].virtualedit == "all") then -- on its way, see follow_cursor
+    if not self.aligning then
+      self.aligning = true
+      vim.defer_fn(function()
+        self.aligning = false
+        self:align()
+      end, 30)
+    end
+    return
+  end
+  local view = api.nvim_win_call(from, vim.fn.winsaveview)
+  if view.topline == api.nvim_win_call(to, vim.fn.winsaveview).topline then
+    return
+  end
+  api.nvim_win_call(to, function()
+    vim.fn.winrestview({ topline = view.topline, lnum = view.lnum })
+  end)
+  for _, win in ipairs({ old, new }) do -- 'scrollbind' still has where they were before
+    vim.wo[win][0].scrollbind = false
+    vim.wo[win][0].scrollbind = true
+  end
+end
+
+---Sideways: both halves show the same columns. Up and down is done by 'scrollbind', see also align().
 ---@param scrolled table<string, table> |v:event| of WinScrolled
 function View:follow_sideways(scrolled)
   if self.one_column then
@@ -2212,6 +2246,7 @@ function M.open(title, keys, box_keys)
   on("WinScrolled", {}, function()
     if self:on_screen() then
       self:follow_sideways(vim.v.event)
+      self:align()
       if self.no_animation and vim.g.review_adaptive_scrolling ~= false then
         self:animate(true)
       end
