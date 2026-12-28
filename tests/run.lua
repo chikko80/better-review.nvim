@@ -1195,15 +1195,15 @@ test("a jump keeps both sides together", function()
     eq(top[1], top[2])
   end
   eq(lua("return animated"), true)
-  -- A change lands where a file does, also when it was on the screen already
+  eq(lua("return vim.fn.line('.') - vim.fn.line('w0')"), 4) -- a file: at the top
+  -- A change lands a third down, also when it was on the screen already
   local function row_on_screen()
     vim.wait(100)
     return lua("return vim.fn.line('.') - vim.fn.line('w0')")
   end
-  local file_row = row_on_screen()
   lua("view.rows[vim.fn.line('.') + 10].change = true")
   vim.rpcrequest(child, "nvim_input", ")")
-  eq(row_on_screen(), file_row)
+  eq(row_on_screen(), lua("return math.floor(vim.api.nvim_win_get_height(0) / 3)"))
   lua("view:go(#view.rows - 60, #view.rows - 60)")
   vim.wait(100)
   eq(lua("return { animated, vim.b[view.buf.new].snacks_scroll }"), { false, true }) -- only that long jump
@@ -1512,6 +1512,7 @@ test("m marks one change, folds it and goes on; all of them mark the file", func
     keys("/line ten<CR>m")
     local fifty = view.one_column and "line 50" or "line 50 changed"
     eq(line(), fifty)
+    eq(vim.fn.line(".") - vim.fn.line("w0"), math.min(vim.fn.line(".") - 1, math.floor(vim.api.nvim_win_get_height(0) / 3))) -- a third down
     in_list("▢ M cart.lua 1/3")
     assert(has("  ✓ reviewed · 2 changed lines") and not has("line ten"))
     if not view.one_column then

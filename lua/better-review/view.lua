@@ -1392,6 +1392,11 @@ end
 local jumps = { file = is_header, to_review = is_to_review, change = is_change, open_change = is_open_change, comment = is_comment, warning = is_warning }
 local hidden = { comment = "comments", warning = "risks" } -- where a closed row says how many are in it
 
+---Like reach(), and shows the change a third down the screen: with the code above it, and room for what is below
+function View:reach_change(i, mark)
+  self:reach(i, math.max(1, i - math.floor(api.nvim_win_get_height(self.win.new) / 3)), nil, mark)
+end
+
 ---@param what "file"|"to_review"|"change"|"open_change"|"comment"|"warning"
 ---@param step 1|-1
 function View:jump(what, step)
@@ -1422,8 +1427,12 @@ function View:jump(what, step)
     until not self.all[i] or matches(self.all, i)
     lnum = self.all[i] and i or lnum
   end
+  local mark = api.nvim_get_current_win() ~= self.win.files
+  if matches == is_change or matches == is_open_change then
+    return self:reach_change(lnum, mark)
+  end
   local top = hidden[what] and math.max(1, lnum - 5) or lnum -- it needs the code above it
-  self:reach(lnum, top, nil, api.nvim_get_current_win() ~= self.win.files)
+  self:reach(lnum, top, nil, mark)
 end
 
 ---Shows the lines of a "lines hidden" row from the next render() on
@@ -1588,7 +1597,7 @@ function View:marked_changes(list, here, marked)
   end
   for i = api.nvim_win_get_cursor(self.win.new)[1] + self.offset, #self.all do
     if is_open_change(self.all, i) then
-      return self:reach(i, i, nil, true)
+      return self:reach_change(i, true)
     end
   end
 end
