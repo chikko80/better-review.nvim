@@ -558,7 +558,7 @@ function Review:prepare_folder()
     if self.view.closed or head ~= self.mr.head then
       return
     elseif err then
-      self:set_folder({ text = "failed, no gd", bad = true, err = "No folder for gd: " .. err })
+      self:set_folder({ text = "failed, no gd", bad = true, err = "No folder with the code, so no gd and no questions: " .. err })
       warn(self.folder.err)
     elseif actual ~= head then
       self:set_folder({ text = "on another commit", bad = true, path = path })
@@ -1136,7 +1136,7 @@ function Review:fetch()
     if self.view.closed then
       return
     elseif err then
-      self:set_folder({ text = "failed, no gd", bad = true, err = "No folder for gd: " .. err })
+      self:set_folder({ text = "failed, no gd", bad = true, err = "No folder with the code, so no gd and no questions: " .. err })
       return self:fail(err)
     end
     self:take(mr)

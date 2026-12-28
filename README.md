@@ -242,7 +242,7 @@ Then you pick the session. The one that made the merge request comes first, with
 
 - The diff comes from local git. The first time, `glab` or `gh` is asked for the commits, which takes about a second. After that they are remembered, so the diff is there at once and they are only asked whether something changed.
 - Missing commits are downloaded without changing any branch.
-- In the background, the folder for `gd` is prepared: a worktree that is at the merge request's commit, or else a new one from `wt switch mr:<number>` (`pr:<number>` on GitHub). The file list shows how that goes. An existing folder is never updated by the plugin; if it is on another commit, you get a warning.
+- In the background, the folder for `gd` is prepared: a worktree that is at the merge request's commit, or else a new one from `wt switch mr:<number> --no-hooks` (`pr:<number>` on GitHub), so no commands of the project run. The file list shows how that goes. An existing folder is never updated by the plugin; if it is on another commit, you get a warning.
 - The language server starts at the first `gd`, not on open.
 
 ## Keys

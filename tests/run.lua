@@ -859,14 +859,14 @@ test("a failing wt only costs gd", function()
   eq(#vim.api.nvim_list_tabpages(), 1)
 end)
 
-test("makes the folder with wt, without approving anything for the user", function()
+test("makes the folder with wt, without running or approving commands of the project", function()
   fake_wt(('git -C "$2" worktree add -q "%s" feature >&2\necho \'{"action":"created","path":"%s"}\'\n'):format(worktree, worktree))
   open("https://gitlab.example.com/acme/web/shop/-/merge_requests/5")
   wait("folder", function()
     return list_text():find("folder: ready") ~= nil
   end)
   local calls = vim.fn.readfile(temp .. "/wt.log")
-  eq(calls[#calls], ("-C %s switch mr:5 --no-cd --format json"):format(vim.uv.fs_realpath(repo)))
+  eq(calls[#calls], ("-C %s switch mr:5 --no-cd --no-hooks --format json"):format(vim.uv.fs_realpath(repo)))
   keys("q")
   open("5") -- finds the folder by its commit now
   wait("folder", function()

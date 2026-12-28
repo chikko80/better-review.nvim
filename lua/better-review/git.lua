@@ -313,7 +313,8 @@ function M.worktree(repo, name, sha, cb)
     if vim.fn.executable("wt") == 0 then
       return cb("worktrunk (`wt`) is needed to create the folder, and is not installed")
     end
-    run({ "wt", "-C", repo, "switch", name, "--no-cd", "--format", "json" }, {}, function(wt_err, json)
+    -- no hooks: they may need a yes, which nobody can give here, and a review only reads the code
+    run({ "wt", "-C", repo, "switch", name, "--no-cd", "--no-hooks", "--format", "json" }, {}, function(wt_err, json)
       -- wt reports a folder it made even when a later step failed
       local ok, result = pcall(vim.json.decode, json)
       if not ok or type(result) ~= "table" or not result.path then
