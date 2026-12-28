@@ -152,11 +152,14 @@ function M.text(row, side)
   if row.kind == "line" then
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
-    local text = ("%s [%s]%s"):format(row.file.path, row.file.status, row.file.reviewed and (row.file.only_comments and " ✓ only comments" or " ✓") or "") -- the new half draws over it, but search finds it
+    local file = row.file
+    local moved = vim.g.review_skip_moved_files == true and file.status == "R"
+    local text = ("%s [%s]%s%s"):format(file.path, file.status, moved and " from " .. file.old_path or "",
+      file.reviewed and " ✓" .. (file.skipped and " " .. file.skipped or "") or "") -- the new half draws over it, but search finds it
     if not row.closed then
       return text
     end
-    return "▶ " .. text .. counted(row.changed, "changed line")
+    return "▶ " .. text .. (file.skipped == "only moved" and "" or counted(row.changed, "changed line"))
       .. (row.comments and counted(row.comments, "comment") or "")
   elseif row.kind == "marked" then
     return "  ✓ reviewed" .. counted(row.at.old_n + row.at.new_n, "changed line") .. (row.comments and counted(row.comments, "comment") or "")

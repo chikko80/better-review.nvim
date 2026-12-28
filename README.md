@@ -61,6 +61,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Mark files as reviewed (`r`): they fold up. If new commits change one, only what is new in it is open again
 - Or mark one change after the other (`m`): each one folds to one line, and stays marked until that change itself is another one
 - Skip files where [only comments changed](#only-comments-changed)
+- Skip files that [were only moved](#less-to-read)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
@@ -278,6 +279,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd` or `Ctrl-o` leads to comes back until you mark it again |
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; the top line says "spaces ignored"; remembered |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
+| `\f` | `toggle_moved_files` | files that were only moved count as reviewed, or not, see [Less to read](#less-to-read); remembered |
 | `Tab` | `switch_window` | file list, old half, new half (in one column: file list, code). `Ctrl-i` is the same key in many terminals, so it does not jump forward in here |
 | `q` | `close` | close |
 | `g?` | `help` | help, with your keys |
@@ -350,6 +352,8 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
 | `skip_comment_only` | `false` | `true`: files where [only comments changed](#only-comments-changed) count as reviewed. |
 | `definition_shows_uses` | `false` | `true`: `gd` on a definition lists what uses it, see [LSP support](#lsp-support). |
+||||||| parent of 5ea3268 (Files that were only moved can count as reviewed (skip_moved_files))
+| `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
 | `comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
@@ -382,6 +386,12 @@ If in doubt, the file is not marked either:
 - a comment that does something has changed, like `# noqa`, `// eslint-disable-line`, `// SAFETY:` or `#!/bin/sh`
 - docstrings in Python: they are strings, not comments
 - treesitter does not understand all of the file
+
+### Less to read
+
+All of this is off until you turn it on.
+
+- **Moved files** (`skip_moved_files`, `\f`): a file that has a new path, but not one changed line, is marked as reviewed by itself: `✓ only moved`. `r` takes the mark away until the file changes again. The line above every moved file also says where it was before.
 
 ### Since your last review
 

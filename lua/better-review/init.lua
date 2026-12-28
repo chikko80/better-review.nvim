@@ -24,7 +24,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "hide_drafts", "hide_commits",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -330,6 +330,17 @@ function Review:show_files(files, version)
   end
   self:show_info()
   self:show_threads()
+end
+
+---Switches a setting that says what has to be read, and shows the files again
+---@param what string for the message
+function Review:toggle_rule(name, what)
+  if not self.shown then
+    return warn("Still loading, try again in a second")
+  end
+  set(name, vim.g["review_" .. name] ~= true)
+  self:show_files(self.view.files, self.shown)
+  vim.notify(("%s: %s"):format(what, vim.g["review_" .. name] and "on" or "off"))
 end
 
 ---Keeps where the user is, for the next time
@@ -1323,6 +1334,9 @@ keys = {
     view:toggle_hide_reviewed()
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
+  { "n", "toggle_moved_files", function(view)
+    view.review:toggle_rule("skip_moved_files", "Skip files that only moved")
+  end, "files that only moved are reviewed by themselves / not" },
   { "n", "next_in_stack", step_in_stack(1), "next merge request of the stack, it builds on this one" },
   { "n", "prev_in_stack", step_in_stack(-1), "the merge request before in the stack" },
   { "n", "definition", function(view)

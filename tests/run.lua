@@ -1752,6 +1752,24 @@ test("files where only comments changed", function()
   eq({ only("-- one\n", "-- two\n", "a.unknown"), only("", "-- one\n", nil, "A") }, { false, false })
 end)
 
+test("files that were only moved are marked, until the user takes it away", function()
+  local marks, id = require("better-review.marks"), "host/x/moved!1"
+  local function load(on, new_sha)
+    vim.g.review_skip_moved_files = on
+    local file = { path = "b.lua", old_path = "a.lua", status = "R", old_sha = "1", new_sha = new_sha or "1", old_lines = {}, new_lines = {} }
+    marks.load(id, { file })
+    return file, rows.text({ kind = "header", file = file, closed = true, changed = 0 }, "new")
+  end
+  local file, text = load(nil)
+  eq({ file.reviewed, text }, { false, "▶ b.lua [R] · 0 changed lines" })
+  file, text = load(true)
+  eq({ file.reviewed, text }, { true, "▶ b.lua [R] from a.lua ✓ only moved" })
+  eq(load(true, "2").reviewed, false) -- also one changed line is read
+  marks.set(id, file, false)
+  eq(load(true).reviewed, false)
+  vim.g.review_skip_moved_files = nil
+end)
+
 test("files where only comments changed are marked, until the user takes it away", function()
   local marks, id = require("better-review.marks"), "host/x/only-comments!1"
   local function load(on, new_sha)
