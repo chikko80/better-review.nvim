@@ -507,13 +507,47 @@ test("the overview switches to those that are merged or closed, and back", funct
   keys("<C-t>")
   eq({ rows(), line() }, { open_ones, open_ones[2] }) -- at once, on the same line
   listed(open_ones)
+
+  -- Merged and closed ones are kept for 5 minutes, also for the next nvim
+  local shop = "gitlab.example.com/acme/web/shop"
+  local function asked()
+    return #vim.tbl_filter(function(call) return call:find("state: all", 1, true) ~= nil end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  local before = asked()
+  answer({ "5", "Five", "merged" })
+  keys("<C-t>")
+  assert(vim.fn.getline(1):find("up to date", 1, true), vim.fn.getline(1))
+  vim.wait(300)
+  eq({ rows(), asked() }, { closed_ones, before })
+  keys("<C-t>")
+  answer({ "8", "Eight" }, { "9", "Nine" })
+  listed(open_ones)
+  local kept = store.read(shop, "closed")
+  kept.at = kept.at - 301
+  store.write(shop, "closed", kept)
+  answer({ "5", "Five", "merged" })
+  keys("<C-t>")
+  eq(rows(), closed_ones) -- the old list until the new one is here
+  listed({ "    !5  ✓ reviewed  ◌ merged  Five  (Ann)" })
+  eq(asked(), before + 1)
+
+  answer({ "8", "Eight" }) -- one is not open any more: the kept list lacks it
+  keys("<C-t>")
+  listed({ open_ones[1] })
+  answer({ "9", "Nine", "merged" }, { "5", "Five", "merged" })
+  keys("<C-t>")
+  wait("the new one", function() return #rows() == 2 end)
+  eq(asked(), before + 2)
+
+  kept = store.read(shop, "closed")
+  kept.outdated = true
+  store.write(shop, "closed", kept)
+  keys("<C-t>")
   answer({ "5", "Five", "merged" }) -- a late answer of one list does not get into the other
   keys("<C-t>")
   keys("<C-t>")
   vim.wait(300)
   assert(vim.fn.getline(1):find("Open merge requests", 1, true), vim.fn.getline(1))
-  keys("<C-t>")
-  wait("closed", function() return #rows() == 1 end)
   answer({ "8", "Eight" }, { "9", "Nine" })
   vim.cmd("Review") -- always starts with the open ones
   listed(open_ones)

@@ -329,7 +329,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Esc` | `list_show_all` | show all again |
 | `gs` | `session` | go to the Claude Code session that made it; also in a review |
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |
-| `Ctrl-t` | `list_closed` | the merged and closed merge requests, the last changed first, and back to the open ones. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100 |
+| `Ctrl-t` | `list_closed` | the merged and closed merge requests, the last changed first, and back to the open ones. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100. The list is kept for 5 minutes, or until one of the open ones is merged or closed |
 | `Ctrl-Shift-d` | `list_draft` | ready, or a draft again |
 | `Ctrl-Shift-m` | `list_merge` | merge |
 | `q` | `close` | back to the file before |

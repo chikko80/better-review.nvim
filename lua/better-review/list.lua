@@ -495,6 +495,37 @@ local function save()
   end, shown.projects) })
 end
 
+local KEEP_CLOSED = 5 * 60 -- seconds: merged and closed ones hardly change
+
+---@param repo table
+---@return string for `store`
+local function closed_id(repo)
+  return repo.host .. "/" .. repo.path
+end
+
+---Whether the list of merged and closed ones is still good, so that it is not asked for again
+---@param project review.Project
+local function is_kept(project)
+  return project.fresh and os.time() - project.at < KEEP_CLOSED
+end
+
+---If one is not open any more, the kept list of merged and closed ones lacks it: the next time it is asked for again
+---@param project review.Project with the open ones of before
+---@param mrs table[] the open ones now
+local function outdate_closed(project, mrs)
+  local open = {}
+  for _, mr in ipairs(mrs) do
+    open[mr.iid] = true
+  end
+  if vim.iter(project.mrs or {}):any(function(mr) return not open[mr.iid] end) then
+    local kept = store.read(closed_id(project.repo), "closed")
+    if kept.mrs then
+      kept.outdated = true
+      store.write(closed_id(project.repo), "closed", kept)
+    end
+  end
+end
+
 ---Asks for the merge requests and the sessions again
 ---@param projects review.Project[]
 ---@param done fun(err: string?, mrs: table[]?)? for the first project
@@ -544,6 +575,11 @@ function M.load(projects, done, tries)
         this.running = this.running - 1
         for i, project in ipairs(group) do
           if project.loads == numbers[i] then -- else a later one is on its way
+            if answers[i].mrs and this.closed then
+              store.write(closed_id(project.repo), "closed", { mrs = answers[i].mrs, at = os.time() })
+            elseif answers[i].mrs then
+              outdate_closed(project, answers[i].mrs)
+            end
             project.err, project.mrs = answers[i].err, answers[i].mrs or project.mrs
             if answers[i].mrs then
               project.at, project.fresh = os.time(), true
@@ -572,10 +608,13 @@ function M.load(projects, done, tries)
   end
 end
 
----Asks for everything again: in the overview of all projects also for the projects
+---Asks for everything again, but not for merged and closed ones that are kept: in the overview of all projects also for the projects
 local function refresh()
   local this = shown
-  if this.running > 0 then
+  local function old()
+    return this.closed and vim.tbl_filter(function(project) return not is_kept(project) end, this.projects) or this.projects
+  end
+  if this.running > 0 or this.closed and #this.projects > 0 and #old() == 0 then
     return
   elseif not this.all then
     M.load(this.projects)
@@ -593,7 +632,7 @@ local function refresh()
         return old
       end, repos)
     end
-    M.load(this.projects)
+    M.load(old())
     if this == shown then
       render()
     end
@@ -610,6 +649,15 @@ local function toggle_closed()
   }
   shown = from.other
   shown.before = from.before
+  if shown.closed then
+    for _, project in ipairs(shown.projects) do
+      local kept = store.read(closed_id(project.repo), "closed")
+      if kept.mrs then
+        project.mrs, project.at, project.fresh = kept.mrs, kept.at, not kept.outdated
+      end
+    end
+    name_sessions(shown, links_of(shown.projects), render)
+  end
   render(shown.at)
   refresh()
 end
