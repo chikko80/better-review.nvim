@@ -175,16 +175,14 @@ function M.definition(opts)
       return
     end
     local locations = result and (vim.islist(result) and result or { result }) or {}
-    if vim.g.review_definition_shows_uses == true then
-      local others = vim.tbl_filter(function(location)
-        return not is_here(client, location)
-      end, locations)
-      if method == METHOD and #locations > 0 and #others == 0 then
-        method, idle_since = USES, nil
-        return try()
-      elseif method == USES then
-        locations = others -- some servers name the definition too
-      end
+    local others = vim.tbl_filter(function(location)
+      return not is_here(client, location)
+    end, locations)
+    if method == METHOD and #locations > 0 and #others == 0 then
+      method, idle_since = USES, nil
+      return try()
+    elseif method == USES then
+      locations = others -- some servers name the definition too
     end
     if method == USES and #locations > 1 and opts.still_here() then
       local uses = uses_of(locations, opts.about)

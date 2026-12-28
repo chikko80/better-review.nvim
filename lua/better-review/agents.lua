@@ -397,13 +397,13 @@ function M.tell(root, folder, text, done, maker, what)
         vim.fn.mkdir(dir, "p", tonumber("700", 8))
         local path = ("%s/%s-%d.md"):format(dir, os.date("%Y-%m-%d-%H%M%S"), vim.uv.hrtime() % 1000000)
         vim.fn.writefile(vim.split(text, "\n", { plain = true }), path)
-        local finish = require("better-review.status").start(("Telling %s…"):format(session.name), true, "Agent")
+        local finish = require("better-review.status").start(("Telling %s…"):format(session.name), "Agent")
         local line = "Read " .. path .. " and do what it says."
         local function told(failed)
           if failed then
             return finish(("%s was not told: %s. Your comments are still there"):format(session.name, failed), vim.log.levels.ERROR)
           end
-          finish(session.name .. " has your comments", nil, true)
+          finish(session.name .. " has your comments")
           if done then
             done()
           end

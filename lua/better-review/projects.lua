@@ -23,13 +23,9 @@ function M.find(cb)
     return finish(nil, {})
   end
   rex.tabs(function(err, tabs)
-    local folders = {}
-    for _, tab in ipairs(tabs) do
-      if vim.g.review_rex_tabs ~= "nvim" or tab.name == "nvim" then
-        table.insert(folders, tab.cwd)
-      end
-    end
-    finish(err, folders)
+    finish(err, vim.tbl_map(function(tab)
+      return tab.cwd
+    end, tabs))
   end)
 end
 

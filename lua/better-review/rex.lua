@@ -4,9 +4,9 @@ local run = require("better-review.run")
 local M = {}
 local SCRIPTS = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2))))) .. "/rex/"
 
----@return boolean whether this nvim runs in Rex, and the user wants it to be used
+---@return boolean whether this nvim runs in Rex
 function M.is_here()
-  return vim.g.review_rex_tabs ~= false and vim.env.REX_BLOCK ~= nil and vim.fn.executable("rex") == 1
+  return vim.env.REX_BLOCK ~= nil and vim.fn.executable("rex") == 1
 end
 
 ---@param cb fun(err: string?, sessions: { session_id: string, label: string? }[])

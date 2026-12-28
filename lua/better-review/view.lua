@@ -11,7 +11,6 @@ local only_comments = require("better-review.only_comments")
 local syntax = require("better-review.syntax")
 local tests = require("better-review.tests")
 local threads = require("better-review.threads")
-local description = require("better-review.description")
 
 local api = vim.api
 local ns = api.nvim_create_namespace("better-review")
@@ -170,9 +169,6 @@ local function draw_row(view, win, buf, lnum)
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
   end
-  if row.kind == "about" then -- its colors are in the buffer, see render()
-    return (row.parts or row.side == side) and mark_row(win, buf, lnum, "ReviewComment")
-  end
   if row.kind == "comment" then
     if row.side == side then
       local function mark(from, to, group)
@@ -202,19 +198,8 @@ local function draw_row(view, win, buf, lnum)
   end
 end
 
----The background of a row of the description, between the halves
-local function about_group(view, lnum)
-  return api.nvim_win_get_cursor(view.win.new)[1] == lnum and "ReviewCommentCursor" or "ReviewComment"
-end
-
 local function draw_divider_row(view, buf, lnum)
-  local at = vim.fn.getwininfo(view.win.old)[1].topline + lnum
-  local row = view.rows[at]
-  if row and row.parts then
-    return api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
-      ephemeral = true, virt_text_win_col = 0, virt_text = description.chunks(row.parts.divider, about_group(view, at)),
-    })
-  end
+  local row = view.rows[vim.fn.getwininfo(view.win.old)[1].topline + lnum]
   local text = row and row.kind == "header" and header_rule(view, row)
   api.nvim_buf_set_extmark(buf, ns, lnum, 0, {
     ephemeral = true, virt_text_win_col = 0,
@@ -228,10 +213,8 @@ api.nvim_set_decoration_provider(ns, {
     for buf, view in pairs(by_buf) do
       if buf == view.buf.divider and api.nvim_win_is_valid(view.win.new or -1) and api.nvim_win_is_valid(view.win.divider or -1) and api.nvim_win_is_valid(view.win.old or -1) then
         local old = api.nvim_win_call(view.win.old, vim.fn.winsaveview)
-        local lnum = api.nvim_win_get_cursor(view.win.new)[1]
-        local cursor = view.rows[lnum] and view.rows[lnum].parts and lnum -- its background goes over both halves
-        local shown = { old.topline, old.leftcol, view.rows, cursor or 0 }
-        if not view.shown or shown[1] ~= view.shown[1] or shown[2] ~= view.shown[2] or shown[3] ~= view.shown[3] or shown[4] ~= view.shown[4] then
+        local shown = { old.topline, old.leftcol, view.rows }
+        if not view.shown or shown[1] ~= view.shown[1] or shown[2] ~= view.shown[2] or shown[3] ~= view.shown[3] then
           view.shown = shown -- only then: every redraw asked for here causes another one
           api.nvim__redraw({ win = view.win.divider, valid = false })
         end
@@ -268,15 +251,6 @@ function M.numbers()
     local text = side == "new" and vim.fn.strcharpart(right, 0, NUMBERS_WIDTH)
       or "  " .. ("═"):rep(view:numbers_width() - 3) .. " "
     return "%#" .. (side == "new" and header_group(text) or "ReviewHeaderLine") .. "#" .. text:gsub("%%", "%%%%")
-  end
-  if row and row.parts and side == "new" then
-    return vim.iter(description.chunks(row.parts.numbers, about_group(view, vim.v.lnum))):map(function(chunk)
-      local groups = "%#" .. chunk[2][1] .. "#"
-      for i = 2, #chunk[2] do
-        groups = groups .. "%$" .. chunk[2][i] .. "$" -- on top of the one before
-      end
-      return groups .. (chunk[1] == "%" and "%%" or chunk[1])
-    end):join("")
   end
   local number = row and row[side]
   local bar = " "
@@ -368,7 +342,7 @@ end
 
 ---The row of files of winbuf.nvim, if the review is in it; only our fork has it
 local function row_of_files(view)
-  return not view.own_tab and package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs
+  return package.loaded["winbuf.render"] and package.loaded["winbuf.render"].tabs
 end
 
 ---The part of that row over one of the windows
@@ -422,9 +396,6 @@ end
 ---Finds the changes that are in the review more than once. Other spaces, and comments that are hidden, do not count.
 function View:find_same()
   self.same = {} ---@type table<string, { file: table, key: string }[]> all of them, by path and key of each
-  if vim.g.review_same_changes ~= true then
-    return
-  end
   local by_text = {}
   for _, file in ipairs(self.files) do
     for _, change in ipairs(diff.is_generated(file) and {} or self:to_review(file)) do
@@ -445,7 +416,7 @@ function View:find_same()
 end
 
 function View:find_risks()
-  if vim.g.review_risk_warnings ~= true or self.whole then
+  if self.whole then
     self.risks, self.risks_of = {}, nil
   elseif self.risks_of ~= self.files then -- else only a setting was switched
     self.risks, self.risks_of = risks.find(self.files), self.files
@@ -480,11 +451,8 @@ end
 local RULES = { -- setting, and its word in the top line while it is on
   { "ignore_space", "spaces" },
   { "hide_comments", "comments" },
-  { "skip_comment_only", "comment files" },
   { "fold_tests", "tests" },
   { "skip_moved_files", "moved files" },
-  { "same_changes", "same" },
-  { "risk_warnings", "risks" },
 }
 
 ---What the top line says about the whole review
@@ -1168,27 +1136,6 @@ function View:comment_width()
   return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - self:numbers_width() - 2)
 end
 
----The rows of the description. Side by side it goes over both halves.
-function View:about_rows(width)
-  if not vim.g.review_description_on_top then
-    return {}
-  end
-  local old = not self.one_column and self.win.old
-  if not (old and api.nvim_win_is_valid(old)) then
-    return description.rows(self.description, width, self.description_open)
-  end
-  local left = math.max(1, api.nvim_win_get_width(old) - NUMBERS_WIDTH)
-  local about = description.rows(self.description, left + 1 + NUMBERS_WIDTH + width, self.description_open)
-  description.split(about, { { "old", left }, { "divider", 1 }, { "numbers", NUMBERS_WIDTH } })
-  return about
-end
-
----What the text was wrapped for
-function View:widths()
-  local old = self.win.old
-  return self:comment_width() .. " " .. (old and api.nvim_win_is_valid(old) and api.nvim_win_get_width(old) or 0)
-end
-
 local closes = { fold_tests = "tests ", hide_comments = "comments " } -- setting -> how its names in `opened` start
 
 ---Forgets what the user has opened of the things that a setting closes
@@ -1229,13 +1176,12 @@ function View:render(before)
     self.only = closest.path
   end
   local at, width = threads.index(self.threads, self.files), self:comment_width()
-  self.wrapped = self:widths()
-  local about = self:about_rows(width)
+  self.wrapped = width
   self.all = rows.build(self.visible, self.unfolded, self.folded, function(...)
     return vim.iter(at(...)):map(function(thread)
-      return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
+      return threads.rows(thread, width, self:is_closed(thread))
     end):flatten():totable()
-  end, self.one_column, about, self.ignore_space, {
+  end, self.one_column, self.ignore_space, {
     changes = function(file)
       return self:changes(file)
     end,
@@ -1272,9 +1218,6 @@ function View:render(before)
   self:place_risks()
   self:fill()
   local lnum = not at_top and before and (before.file or before.thread) and rows.find(self.rows, before) or 1
-  if before and before.kind == "about" then
-    lnum = math.max(1, math.min(view.lnum, #about))
-  end
   self:go(lnum, math.max(1, lnum - (view.lnum - view.topline)), view.col)
 end
 
@@ -1313,12 +1256,6 @@ function View:fill()
     set_lines(self.buf[side], vim.tbl_map(function(row)
       return rows.text(row, side_of(self, self.buf[side], row))
     end, self.rows))
-  end
-  for _, side in ipairs({ "old", "new" }) do
-    api.nvim_buf_clear_namespace(self.buf[side], ns, 0, -1)
-    for i, row in ipairs(self.rows) do
-      description.color(self.buf[side], ns, i - 1, row.parts and row.parts[side].marks or side == "new" and row.marks or {})
-    end
   end
   self.current = nil
 end
@@ -1547,7 +1484,7 @@ end
 ---it was before all that.
 function View:preview()
   local lnum = api.nvim_win_get_cursor(0)[1]
-  if vim.g.review_preview_files ~= true or self.map or api.nvim_get_current_win() ~= self.win.files or lnum == self.list_line then
+  if self.map or api.nvim_get_current_win() ~= self.win.files or lnum == self.list_line then
     return
   end
   self.list_line = lnum
@@ -1682,21 +1619,13 @@ function View:commented_rows(first, last)
   return place
 end
 
----Shows all of a long description, or only its start
-function View:toggle_description()
-  self.description_open = not self.description_open
-  self:render()
-end
-
 ---Closes the file under the cursor to its first line, or opens it
 function View:toggle_fold()
   if self.map and api.nvim_get_current_win() == self.win.files then
     return self:toggle_ways()
   end
-  local row, file = self:row(), self:file()
-  if row and row.kind == "about" then
-    self:toggle_description()
-  elseif file then
+  local file = self:file()
+  if file then
     self.opened[file.path] = file.reviewed or self.opened[file.path]
     self.folded[file.path] = not self.folded[file.path]
     self:render()
@@ -1743,9 +1672,7 @@ end
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
   local row = self:row()
-  if row and row.kind == "about" then
-    return self:toggle_description()
-  elseif row and row.thread then
+  if row and row.thread then
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
   end
@@ -2151,11 +2078,7 @@ end
 
 ---Runs `show` in the review's window. The jump list has the review in it, so Ctrl-o leads back.
 function View:open_code(show)
-  if self.own_tab then
-    vim.cmd("tab split")
-  else
-    api.nvim_set_current_win(self.win.new)
-  end
+  api.nvim_set_current_win(self.win.new)
   local ok, err = pcall(show)
   if not ok then
     vim.notify(tostring(err), vim.log.levels.ERROR)
@@ -2363,9 +2286,6 @@ end
 
 ---The review's window was closed (ZZ, :q). If no other file is on the screen, the one from before comes back.
 function View:replace_host()
-  if self.own_tab then
-    return
-  end
   for _, win in ipairs(api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(self.win.files))) do
     if api.nvim_win_get_config(win).relative == "" and is_place(api.nvim_win_get_buf(win)) then
       return
@@ -2435,12 +2355,7 @@ function View:arrive()
   -- A split of one of our windows shows the same again. Put it next to the whole review, with a file in it.
   for _, name in ipairs({ "new", unpack(self:companions()) }) do
     for _, win in ipairs(windows_with(self.buf[name])) do
-      if win ~= self.win[name] and self.own_tab and api.nvim_win_get_tabpage(win) ~= api.nvim_win_get_tabpage(self.win.new) then
-        -- Ctrl-o out of a followed definition: back to the review itself
-        vim.bo[self.buf[name]].buflisted = false
-        api.nvim_set_current_win(self.win[name])
-        api.nvim_win_close(win, true)
-      elseif win ~= self.win[name] then
+      if win ~= self.win[name] then
         local same_row = api.nvim_win_get_position(win)[1] == api.nvim_win_get_position(self.win[name])[1]
         local host = self.win.new
         self:save_position()
@@ -2456,7 +2371,7 @@ function View:arrive()
     end
   end
   self:place_divider()
-  if #self.files > 0 and self:widths() ~= self.wrapped then
+  if #self.files > 0 and self:comment_width() ~= self.wrapped then
     self:render() -- wraps the text again
   end
 end
@@ -2514,10 +2429,6 @@ function View:focus()
         host = win -- the split that has it in its row of files
       end
     end
-    if not host and self.own_tab then
-      vim.cmd("tabnew")
-      vim.bo.bufhidden = "wipe" -- the empty buffer
-    end
     host = host or M.find_window()
     api.nvim_win_set_buf(host, self.buf.new)
     update()
@@ -2539,12 +2450,10 @@ function View:close()
   local from = loaded and vim.b[self.buf.new].review_from -- the overview it was opened from
   from = from and api.nvim_buf_is_loaded(from) and from
   for _, win in ipairs(loaded and windows_with(self.buf.new) or {}) do
-    if from and not self.own_tab then
+    if from then
       api.nvim_win_set_buf(win, from)
     end
-    if self.own_tab and #api.nvim_list_tabpages() > 1 and #api.nvim_tabpage_list_wins(api.nvim_win_get_tabpage(win)) == 1 then
-      api.nvim_win_close(win, true)
-    elseif package.loaded["winbuf.actions"] and not self.own_tab then
+    if package.loaded["winbuf.actions"] then
       package.loaded["winbuf.actions"].close_buf(self.buf.new, true, win)
     else
       api.nvim_win_set_buf(win, from or other_file(win))
@@ -2556,7 +2465,7 @@ function View:close()
   end
 end
 
----Opens a review with nothing in it yet, in the current window or (vim.g.review_own_tab) in a new tab page.
+---Opens a review with nothing in it yet, in the current window.
 ---@param title string
 ---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
 ---@param box_keys table[] the same, for the box with the commits
@@ -2565,20 +2474,17 @@ function M.open(title, keys, box_keys, whole)
   colors.setup()
   local self = setmetatable({
     title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
-    own_tab = vim.g.review_own_tab == true, whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
+    whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do
-    local buf = api.nvim_create_buf(name == "new" and not self.own_tab, true)
+    local buf = api.nvim_create_buf(name == "new", true)
     self.buf[name], by_buf[buf] = buf, self
     vim.bo[buf].buftype, vim.bo[buf].swapfile = "nofile", false
     vim.bo[buf].bufhidden, vim.bo[buf].undolevels = "hide", -1
     vim.bo[buf].filetype = (name == "files" or name == "commits") and "review-" .. name or "review"
     vim.bo[buf].modifiable = false
-    if vim.g.review_adaptive_scrolling == false then
-      vim.b[buf].snacks_scroll = false -- LazyVim's animated scrolling
-    end
     api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
     for _, key in ipairs(name == "commits" and box_keys or keys) do
       vim.keymap.set(key[1], key[2], function()
@@ -2596,8 +2502,8 @@ function M.open(title, keys, box_keys, whole)
       self:click()
     end, { buffer = self.buf.files })
   end
-  vim.b[self.buf.new].winbuf_include = not self.own_tab
-  vim.b[self.buf.new].snacks_main = not self.own_tab -- pickers open files here, else in the window of the sidebar
+  vim.b[self.buf.new].winbuf_include = true
+  vim.b[self.buf.new].snacks_main = true -- pickers open files here, else in the window of the sidebar
   vim.b[self.buf.new].winbuf_name = title
   vim.b[self.buf.new].winbuf_own_row = true
   vim.b[self.buf.commits].snacks_scroll = false -- a key pressed while it is still moving would take another commit
@@ -2643,7 +2549,7 @@ function M.open(title, keys, box_keys, whole)
     if self:on_screen() then
       self:follow_sideways(vim.v.event)
       self:align()
-      if self.no_animation and vim.g.review_adaptive_scrolling ~= false then
+      if self.no_animation then
         self:animate(true)
       end
     end

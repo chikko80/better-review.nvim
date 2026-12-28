@@ -135,7 +135,7 @@ local function toggle_draft(row)
   end
   local draft, forge = not mr.merge.draft, forge_of(repo)
   local name = forge.sign .. mr.iid
-  local finish = status.start((draft and "Making %s a draft…" or "Marking %s as ready…"):format(name), false, forge.name)
+  local finish = status.start((draft and "Making %s a draft…" or "Marking %s as ready…"):format(name), forge.name)
   forge.set_draft(repo, mr.iid, draft, function(err)
     if err then
       return finish(("%s did not change %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
@@ -266,7 +266,7 @@ local function render(back_to, to_top, scroll_up)
     { shown.filter and ("  filter: %s"):format(shown.filter) or "", "ReviewYellow" }, { shown.filter and ("  %s shows all"):format(keymap.show("list_show_all")) or "", "ReviewMuted" } })
   add({ { (" %s open · %s menu · %s filter · %s go to the Claude session"):format(keymap.show("list_open"), keymap.show("list_menu"), keymap.show("list_filter"), keymap.show("session"))
     .. (closed and "" or (" · %s %s drafts"):format(keymap.show("list_hide_drafts"), hidden and "show" or "hide"))
-    .. (vim.g.review_closed_list == true and (" · %s %s"):format(keymap.show("list_closed"), closed and "the open ones" or "merged and closed") or ""), "ReviewMuted" } })
+    .. (" · %s %s"):format(keymap.show("list_closed"), closed and "the open ones" or "merged and closed"), "ReviewMuted" } })
   if shown.err then
     add_error(shown.err)
   end
@@ -316,13 +316,11 @@ local function render(back_to, to_top, scroll_up)
   ---The ones below a heading. Each stack has a name, and a line on the left
   ---@param title_wide integer? see add_entry
   local function add_entries(list, title_wide)
-    if vim.g.review_stacks_last == true then
-      local alone, stacked = {}, {}
-      for _, entry in ipairs(list) do
-        table.insert(entry.place and stacked or alone, entry)
-      end
-      list = vim.list_extend(alone, stacked)
+    local alone, stacked = {}, {}
+    for _, entry in ipairs(list) do
+      table.insert(entry.place and stacked or alone, entry)
     end
+    list = vim.list_extend(alone, stacked)
     local function stack_at(i)
       return list[i] and list[i].place and list[i].place.stack
     end
@@ -487,7 +485,7 @@ local function jump(text, waited)
   end
   vim.notify(hidden and ("%d is a draft, and drafts are hidden: %s shows them"):format(iid, keymap.show("list_hide_drafts"))
     or shown.closed and ("%d is not in the list: it has only the last ones"):format(iid)
-    or ("%d is not in the list: not open%s"):format(iid, vim.g.review_closed_list == true and (", %s shows the others"):format(keymap.show("list_closed")) or ""), vim.log.levels.WARN)
+    or ("%d is not in the list: not open, %s shows the others"):format(iid, keymap.show("list_closed")), vim.log.levels.WARN)
 end
 
 ---So that the next one has something to show at once
@@ -799,8 +797,7 @@ local function create()
   vim.bo[buf].filetype, vim.bo[buf].undolevels, vim.bo[buf].modifiable = "review-overview", -1, false
   vim.b[buf].winbuf_include, vim.b[buf].winbuf_name = true, "Merge requests"
   vim.b[buf].snacks_main = true -- pickers open files here, else in the window of the sidebar
-  local own = vim.tbl_filter(function(key) return key[2] ~= "list_closed" or vim.g.review_closed_list == true end, keys)
-  for _, key in ipairs(keymap.resolve(own)) do
+  for _, key in ipairs(keymap.resolve(keys)) do
     vim.keymap.set(key[1], key[2], key[3], { buffer = buf, nowait = true, desc = key[4] })
   end
   local group = api.nvim_create_augroup("better-review.overview", {})

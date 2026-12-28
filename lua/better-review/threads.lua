@@ -61,8 +61,7 @@ end
 ---The rows of one thread
 ---@param width integer room for the text
 ---@param closed boolean? only one row
----@param style "tuicr"|"box"|nil open to the right and hanging on its line of code, or closed all around
-function M.rows(thread, width, closed, style)
+function M.rows(thread, width, closed)
   local rows = {}
   local note
   ---@param border string group of the box
@@ -72,7 +71,7 @@ function M.rows(thread, width, closed, style)
   local function push(text, border, head, from, author)
     rows[#rows + 1] = {
       kind = "comment", text = text, border = border, head = head, from = from, author = author,
-      filled = style == "box" and not closed, thread = thread, note = note,
+      filled = not closed, thread = thread, note = note,
       side = thread.side or "new",
     }
   end
@@ -86,9 +85,7 @@ function M.rows(thread, width, closed, style)
     push(text, "ReviewMuted", 0, 0)
     return rows
   end
-  local boxed = style == "box"
-  local on_line = thread.path and thread.line and not thread.outdated
-  local lines, inner = {}, 0 -- inner: the longest text, a closed box is as wide as that
+  local lines, inner = {}, 0 -- inner: the longest text, the box is as wide as that
   for i, this in ipairs(thread.notes) do
     local about = { (i > 1 and "↳ " or "") .. this.author, this.at ~= "" and M.age(this.at) or nil }
     if i == 1 then
@@ -102,7 +99,7 @@ function M.rows(thread, width, closed, style)
     table.insert(lines, { note = this, first = i == 1, heading = heading })
     inner = math.max(inner, vim.fn.strdisplaywidth(heading) + 2)
     for _, line in ipairs(vim.split(vim.trim(this.body):gsub("\r", ""):gsub("\t", "  "), "\n", { plain = true })) do
-      for _, part in ipairs(M.wrap(line, width - (boxed and 4 or 3))) do
+      for _, part in ipairs(M.wrap(line, width - 4)) do
         table.insert(lines, { note = this, text = part })
         inner = math.max(inner, vim.fn.strdisplaywidth(part))
       end
@@ -113,20 +110,15 @@ function M.rows(thread, width, closed, style)
     note = line.note
     border = note.private and "ReviewYellow" or "ReviewCommentBorder"
     local size = vim.fn.strdisplaywidth(line.heading or line.text)
-    if boxed and line.heading then
+    if line.heading then
       local text = (line.first and "╭─ " or "├─ ") .. line.heading .. " " .. ("─"):rep(inner - size - 1) .. (line.first and "╮" or "┤")
       push(text, border, #"╭─ ", #"╭─ " + #line.heading, true)
-    elseif boxed then
+    else
       local text = "│ " .. line.text .. (" "):rep(inner - size) .. " │"
       push(text, border, #"│", #text - #"│")
-    elseif line.heading then
-      local corner = (not line.first or on_line) and "├── " or "╭── "
-      push(corner .. line.heading .. " " .. ("─"):rep(width - size - 5), border, #corner, #corner + #line.heading, true)
-    else
-      push("│  " .. line.text, border, #"│")
     end
   end
-  push(boxed and "╰" .. ("─"):rep(inner + 2) .. "╯" or "╰" .. ("─"):rep(width - 1), border, 0, 0)
+  push("╰" .. ("─"):rep(inner + 2) .. "╯", border, 0, 0)
   return rows
 end
 

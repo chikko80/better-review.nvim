@@ -17,7 +17,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 16: File list on the side
 - 17: Jump to next/previous file or change
 - 18: Search in all changes
-- 40: Follow code (`gd`), not in tuicr. On a definition: what uses it (the setting `definition_shows_uses`)
+- 40: Follow code (`gd`), not in tuicr. On a definition: what uses it
 - 41: Open fast (tuicr took about 7 seconds on a merge request with 31 files)
 
 ## Done after that
@@ -27,7 +27,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 6: Continue a saved review: at the line where I stopped
 - 11: Fold files; generated files start folded
 - 12: Show only one file at a time
-- 13: Description in a floating window (`D`), or also on top (a setting)
+- 13: Description in a floating window (`D`)
 - 14: Ignore whitespace changes (`\w`)
 - 22: Mark a file as reviewed
 - 23: Mark a single change as reviewed (`m`)
@@ -44,17 +44,17 @@ It should answer one question: does reading a merge request in nvim feel good?
 - In local changes: show only what changed since an agent was told, and look for changes when coming back to the tab (not in tuicr)
 - Comment on whole files as they are, without a change (`:Review file`), not in tuicr's list
 - Ask about the selected lines (`V`, `a`), a file or the whole merge request (`a`), not in tuicr's list
-- Skip files where only comments changed (the setting `skip_comment_only`), not in tuicr's list
-- Mark all changes that are the same with one key (the setting `same_changes`, `M`), not in tuicr's list
+- Skip files where only comments changed (the setting `hide_comments`), not in tuicr's list
+- Mark all changes that are the same with one key (`M`), not in tuicr's list
 - Mark all files of one type, like `.md`, with one key (`M` on the name of one), not in tuicr's list
-- Take back the last marks (the setting `undo_marks`, `u`), not in tuicr's list
-- Warn about removed tests and checks, and about new `unwrap()`, `unsafe` and ignored warnings (the setting `risk_warnings`, `]w`), not in tuicr's list
+- Take back the last marks (`u`), not in tuicr's list
+- Warn about removed tests and checks, and about new `unwrap()`, `unsafe` and ignored warnings (`]w`), not in tuicr's list
 - Hide changes of code comments (the setting `hide_comments`), not in tuicr's list
 - Close tests to one line (the setting `fold_tests`), not in tuicr's list
 - Skip files that were only moved (the setting `skip_moved_files`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
-- Show the file under the cursor of the file list (the setting `preview_files`), not in tuicr's list
-- Merged and closed ones in the overview (the setting `closed_list`, `Ctrl-t`), not in tuicr's list
+- Show the file under the cursor of the file list, not in tuicr's list
+- Merged and closed ones in the overview (`Ctrl-t`), not in tuicr's list
 - Stacks: together in the overview, and a key to the next one (`]s`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list
 - 38: Changeable keys (the setting `keys`)

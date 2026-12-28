@@ -24,7 +24,7 @@ end
 local function reason(file, changes, total)
   if vim.g.review_skip_moved_files == true and file.status == "R" and file.old_sha == file.new_sha then
     return "only moved"
-  elseif vim.g.review_skip_comment_only == true and require("better-review.only_comments").check(file) or #changes == 0 and total > 0 then
+  elseif vim.g.review_hide_comments == true and (#changes == 0 and total > 0 or require("better-review.only_comments").check(file)) then
     return "only comments"
   end
 end

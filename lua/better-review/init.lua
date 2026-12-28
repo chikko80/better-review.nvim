@@ -26,8 +26,9 @@ local function set(name, value)
 end
 
 local SETTINGS = {
-  "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "preview_files", "ignore_space",
-  "comment_style", "claude_config", "claude_command", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "closed_list", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "undo_marks", "risk_warnings", "hide_drafts", "hide_commits", "map",
+  "keys", "claude_config", "claude_command", "projects", "rex_session",
+  -- How it starts, each has a key to switch it
+  "one_file", "one_column", "map", "hide_reviewed", "hide_drafts", "hide_commits", "hide_comments", "fold_tests", "skip_moved_files", "ignore_space", "grey_unfolded",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -193,20 +194,12 @@ function Review:toggle_reviewed_change()
   self:mark_changes({ { file = row.file, keys = keys } }, row.file, not (row.file.reviewed or row.file.marked[row.key]))
 end
 
----What the key does without us
-local function vims_own(action)
-  vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. vim.keycode(keymap.of(action)[1]), "n", false)
-end
-
 ---Like toggle_reviewed_change, for this change and all that are the same, in all files.
 ---On the name of a file: like toggle_reviewed, for all files of its type.
 function Review:toggle_reviewed_same()
   local files, type = self.view:same_type()
   if type then
     return self:toggle_files(files, self.view:file(), "of type " .. type)
-  end
-  if vim.g.review_same_changes ~= true then
-    return vims_own("reviewed_same")
   end
   local row = self.view:row()
   local same = row and row.key and row.what ~= "tests" and self.view:same_as(row.file, row.key)
@@ -251,7 +244,7 @@ end
 
 ---@param list table[] see marks.set_all
 function Review:mark(list)
-  local step = vim.g.review_undo_marks == true and self.view:remember(vim.tbl_map(function(one)
+  local step = self.view:remember(vim.tbl_map(function(one)
     return one.file
   end, list))
   local before, reviewed = marks.set_all(self.id, list), store.read(self.id, "reviewed")
@@ -261,10 +254,8 @@ function Review:mark(list)
   local noted = vim.iter(self.view.files):all(function(other)
     return other.reviewed
   end) and self:note_reviewed(self.shown)
-  if step then
-    step.marks, step.reviewed = before, noted and reviewed or nil
-    table.insert(self.steps, step)
-  end
+  step.marks, step.reviewed = before, noted and reviewed or nil
+  table.insert(self.steps, step)
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   self:show_info()
   if win == self.view.win.files then
@@ -274,9 +265,7 @@ end
 
 ---@param step 1|-1
 function Review:jump_to_warning(step)
-  if vim.g.review_risk_warnings ~= true then
-    return vims_own(step == 1 and "next_warning" or "prev_warning")
-  elseif #self.view.risks == 0 then
+  if #self.view.risks == 0 then
     return warn("No warnings")
   end
   self.view:jump("warning", step)
@@ -284,9 +273,6 @@ end
 
 ---Takes back the last marking, as it was before, and goes back to where that was
 function Review:undo_mark()
-  if vim.g.review_undo_marks ~= true then
-    return vims_own("undo_mark")
-  end
   local step = table.remove(self.steps)
   if not step then
     return warn("No marks to take back")
@@ -355,7 +341,7 @@ end
 ---@return integer? seen see commits.since
 function Review:since_told(list)
   local told = store.read(self.id, "told")
-  if vim.g.review_only_new == false or not told.head or told.tree == self.mr.tree then
+  if not told.head or told.tree == self.mr.tree then
     return list
   end
   local with, seen = commits.since(list, self.mr, told)
@@ -393,7 +379,7 @@ function Review:load(opening)
       end
       git.diff(root, mr.base, mr.head, step(function(files)
         self:keep_reviewed(list, files, step(function()
-          local last = opening and not self.against and vim.g.review_only_new ~= false and store.read(self.id, "reviewed").head
+          local last = opening and not self.against and store.read(self.id, "reviewed").head
           local seen = last and commits.index(list, last)
           if last and not seen then
             vim.notify("The commits of your last review are gone (a rebase?), so all are shown. Files with the same changes are still marked")
@@ -653,7 +639,7 @@ local leaving = false
 function Review:change(change, say, request, failed)
   table.insert(self.changes, change)
   self:show_threads()
-  local finish = status.start(say[1], false, self.forge.name)
+  local finish = status.start(say[1], self.forge.name)
   request(function(err)
     if err then
       self:forget({ change })
@@ -968,7 +954,7 @@ function Review:send_comments(tell)
   self.sending = true
   local list, mr, files, sent = drafts.open(self.id), self.mr, self.full or {}, 0
   local items = self:open_items(list)
-  local finish = status.start(("Sending %d comment%s…"):format(#list, #list == 1 and "" or "s"), false, self.forge.name)
+  local finish = status.start(("Sending %d comment%s…"):format(#list, #list == 1 and "" or "s"), self.forge.name)
   local function next_one()
     local draft = list[sent + 1]
     local function done(err)
@@ -977,7 +963,7 @@ function Review:send_comments(tell)
         finish(("Sent %d of %d comments, the others are still here. Try again with %s. %s: %s"):format(sent, #list, keymap.show("send"), self.forge.name, err),
           vim.log.levels.ERROR)
       else
-        finish(("Sent %d comments"):format(sent), nil, true)
+        finish(("Sent %d comments"):format(sent))
         self:set_reviewing(false)
       end
       if not self.view.closed then
@@ -1581,11 +1567,11 @@ keys = {
   { { "n", "x" }, "prev_comment", view_key("jump", "comment", -1), "previous comment" },
   { { "n", "x" }, "next_warning", function(view)
     view.review:jump_to_warning(1)
-  end, "next warning (with the setting risk_warnings)" },
+  end, "next warning" },
   { { "n", "x" }, "prev_warning", function(view)
     view.review:jump_to_warning(-1)
-  end, "previous warning (the same)" },
-  { "n", "open", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description; goes to a warning" },
+  end, "previous warning" },
+  { "n", "open", view_key("toggle"), "whole file / only changes; opens hidden lines and comments; goes to a warning" },
   { "n", "reviewed", function(view)
     view.review:toggle_reviewed()
   end, "file or folder is reviewed / not reviewed" },
@@ -1594,10 +1580,10 @@ keys = {
   end, "change is reviewed / not reviewed" },
   { "n", "reviewed_same", function(view)
     view.review:toggle_reviewed_same()
-  end, "the same for all changes like this one (with the setting same_changes); on a file's name: all files of its type" },
+  end, "the same for all changes like this one; on a file's name: all files of its type" },
   { "n", "undo_mark", function(view)
     view.review:undo_mark()
-  end, "take back the last marks (with the setting undo_marks)" },
+  end, "take back the last marks" },
   { { "n", "x" }, "comment", function(view)
     view.review:comment()
   end, "comment; on a comment: change yours; on a file's name: on the file" },

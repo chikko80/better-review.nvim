@@ -5,8 +5,8 @@ local M = {}
 ---@param group string? highlight group of the frame, instead of the one of the level
 ---@param title string
 ---@param stay boolean? until it is replaced
-local function show(on, id, message, level, group, title, stay)
-  local snacks = on and rawget(_G, "Snacks")
+local function show(id, message, level, group, title, stay)
+  local snacks = rawget(_G, "Snacks")
   if snacks and snacks.config.notifier.enabled then -- directly: noice.nvim would make two out of it
     local opts = { id = id, title = title, hl = group and { title = group, icon = group, border = group, footer = group } }
     if stay then
@@ -19,18 +19,13 @@ local function show(on, id, message, level, group, title, stay)
 end
 
 ---@param doing string
----@param always boolean? also if `vim.g.review_notify` is false
 ---@param title string "GitLab"
----@return fun(message: string, level: integer?, always: boolean?) finish errors and warnings are shown in any case
-function M.start(doing, always, title)
-  local on, id = vim.g.review_notify ~= false, "review-" .. vim.uv.hrtime()
-  if on or always then
-    show(on, id, doing, vim.log.levels.INFO, "ReviewBlue", title, true)
-  end
-  return function(message, level, always_too)
-    if on or level or always_too then
-      show(on, id, message, level or vim.log.levels.INFO, not level and "ReviewGreen" or nil, title)
-    end
+---@return fun(message: string, level: integer?) finish
+function M.start(doing, title)
+  local id = "review-" .. vim.uv.hrtime()
+  show(id, doing, vim.log.levels.INFO, "ReviewBlue", title, true)
+  return function(message, level)
+    show(id, message, level or vim.log.levels.INFO, not level and "ReviewGreen" or nil, title)
   end
 end
 

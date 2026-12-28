@@ -1,9 +1,8 @@
--- Pure functions: the description of a merge request -> the rows above the first file.
+-- The description of a merge request, or another markdown text, in a floating window.
 -- Only the markdown that people use there is understood; tables and the rest are shown as written.
 local keys = require("better-review.keys")
 local wrap = require("better-review.threads").wrap
 local M = {}
-local SHORT = 12 -- rows that a long one starts with
 
 ---Bold, code and links of one paragraph
 ---@return string text without the markdown
@@ -79,16 +78,15 @@ end
 
 ---@param text string? markdown
 ---@param width integer room for the text
----@param open (boolean|"all")? all of a long one; "all": and no row to close it again
----@return table[] rows none if it is empty; a mark without `to` goes on to the edge of the window
-function M.rows(text, width, open)
+---@return { text: string, marks: table[] }[] rows none if it is empty; a mark without `to` goes on to the edge of the window
+function M.rows(text, width)
   text = vim.trim((text or ""):gsub("\r", ""):gsub("\t", "    "):gsub("<!%-%-.-%-%->", ""))
   if text == "" then
     return {}
   end
   local rows = {}
   local function push(line, marks)
-    rows[#rows + 1] = { kind = "about", side = "new", text = " " .. line, marks = marks or {} }
+    rows[#rows + 1] = { text = " " .. line, marks = marks or {} }
   end
   local function whole(line, group)
     push(line, { { from = 1, to = #line + 1, group = group } })
@@ -123,7 +121,6 @@ function M.rows(text, width, open)
     end
   end
 
-  whole("Description", "ReviewMuted")
   local fence
   for _, line in ipairs(vim.split(text, "\n", { plain = true })) do
     local mark = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
@@ -138,7 +135,7 @@ function M.rows(text, width, open)
       fence = mark
     elseif line:find("^%s*$") then
       finish()
-      if rows[#rows].text ~= " " then
+      if #rows > 0 and rows[#rows].text ~= " " then
         push("")
       end
     elseif line:find("^%s*|") then
@@ -163,20 +160,11 @@ function M.rows(text, width, open)
   end
   finish()
 
-  if #rows > SHORT + 2 and open ~= "all" then -- fewer are not worth hiding
-    if open then
-      whole("▲ show less", "ReviewMuted")
-    else
-      local more = #rows - SHORT
-      rows = vim.list_slice(rows, 1, SHORT)
-      whole(("⋯ %d more lines"):format(more), "ReviewMuted")
-    end
-  end
   return rows
 end
 
----Puts the colors of a row, or of a part of it, into a buffer
-function M.color(buf, ns, lnum, marks)
+---Puts the colors of a row into a buffer
+local function color(buf, ns, lnum, marks)
   for _, mark in ipairs(marks) do
     vim.api.nvim_buf_set_extmark(buf, ns, lnum, mark.from, {
       end_row = mark.to and lnum or lnum + 1, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url, strict = false,
@@ -193,13 +181,13 @@ function M.float(text, title, action, what)
   local width = math.min(100, vim.o.columns - 4)
   local buf, win = vim.api.nvim_create_buf(false, true), nil
   local function set(new)
-    local rows = vim.list_slice(M.rows(new, width - 1, "all"), 2) -- the title says what it is
+    local rows = M.rows(new, width - 1)
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.tbl_map(function(row)
       return row.text
     end, rows))
     for i, row in ipairs(rows) do
-      M.color(buf, vim.api.nvim_create_namespace("better-review"), i - 1, row.marks)
+      color(buf, vim.api.nvim_create_namespace("better-review"), i - 1, row.marks)
     end
     vim.bo[buf].modifiable = false
     local height = math.min(math.max(1, #rows), math.max(1, math.floor(vim.o.lines * 0.8)))
@@ -214,7 +202,7 @@ function M.float(text, title, action, what)
       style = "minimal", border = "rounded", title = " " .. title .. " ", footer = (" %s close "):format(keys.show(action)), footer_pos = "right",
     }))
   end
-  if #M.rows(text, width - 1, "all") == 0 then
+  if #M.rows(text, width - 1) == 0 then
     return vim.notify(("This %s has no description"):format(what), vim.log.levels.WARN)
   end
   set(text)
@@ -227,55 +215,6 @@ function M.float(text, title, action, what)
     end
   end) })
   return win, set
-end
-
----Cuts the rows where the halves meet, so that they look like one line over both. A row gets `parts`: "old" and "new"
----go into the buffers, "divider" and "numbers" are drawn between them.
----@param widths { [1]: string, [2]: integer }[] each part but the last one, "new"
-function M.split(rows, widths)
-  for _, row in ipairs(rows) do
-    row.parts = {}
-    local at = 0
-    local function cut(name, width)
-      local size, used = 0, 0
-      for _, char in ipairs(vim.fn.split(row.text:sub(at + 1), "\\zs")) do
-        local cells = vim.fn.strdisplaywidth(char)
-        if width and used + cells > width then
-          break
-        end
-        size, used = size + #char, used + cells
-      end
-      local part = { text = row.text:sub(at + 1, at + size) .. (" "):rep((width or 0) - used), marks = {} }
-      for _, mark in ipairs(row.marks) do
-        local from, to = math.max(mark.from - at, 0), mark.to and math.min(mark.to - at, size)
-        if from < (to or #part.text + 1) then
-          table.insert(part.marks, { from = math.min(from, #part.text), to = to, group = mark.group, url = mark.url })
-        end
-      end
-      row.parts[name], at = part, at + size
-    end
-    for _, part in ipairs(widths) do
-      cut(part[1], part[2])
-    end
-    cut("new")
-  end
-end
-
----A part as pieces of text with their highlight groups
----@return { [1]: string, [2]: string[] }[]
-function M.chunks(part, background)
-  local out, at = {}, 0
-  for _, char in ipairs(vim.fn.split(part.text, "\\zs")) do
-    local groups = { background }
-    for _, mark in ipairs(part.marks) do
-      if mark.from <= at and at < (mark.to or math.huge) then
-        table.insert(groups, mark.group)
-      end
-    end
-    table.insert(out, { char, groups })
-    at = at + #char
-  end
-  return out
 end
 
 return M

@@ -35,7 +35,7 @@ The same keys and menus work on GitLab and GitHub: which one it is comes from th
 - **The file is in the merge request**: you jump to that line in the review.
 - **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
 
-With `definition_shows_uses = true` in the [settings](#settings), `gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly.
+`gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly.
 
 There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
 
@@ -53,7 +53,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Review your local changes, before there is a merge request (`:Review local`)
 - Comment on [any file as it is](#whole-files), without a change, and hand the comments to an agent (`:Review file`)
 - All files in one long scroll, side by side (both halves always move together) or in one column
-- The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
+- The description of the merge request in a floating window (`D`): headings, lists, code and links are readable
 - Syntax colors from treesitter, changed words stand out
 - One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
 - File list with folders; click a file to go to it
@@ -161,7 +161,7 @@ Merge requests that build on each other (one goes into the branch of another) ar
      !24  ○ to review  ✓ ready      Something else  (Bo)
 ```
 
-The name is what all titles have in `[ ]` (it is left out in the titles), or else the branch of the first one. If several build on the same one, they are indented below it. If one is blocked by the one before it, only the review says so. A stack is where its last changed merge request would be; with `stacks_last = true` in the [settings](#settings), all stacks are below the others. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
+The name is what all titles have in `[ ]` (it is left out in the titles), or else the branch of the first one. If several build on the same one, they are indented below it. If one is blocked by the one before it, only the review says so. All stacks are below the others. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
 
 ### All projects
 
@@ -171,7 +171,7 @@ The name is what all titles have in `[ ]` (it is left out in the titles), or els
 
 Which projects, and in this order:
 
-- in the [Rex](https://www.superlogical.com/rex) terminal those that are open in one of its tabs, whatever runs there, in the order of the tabs. `rex_tabs = "nvim"`: only where nvim runs. `false`: not at all
+- in the [Rex](https://www.superlogical.com/rex) terminal those that are open in one of its tabs, whatever runs there, in the order of the tabs
 - then the folders in `projects`, in your order
 
 ```lua
@@ -210,7 +210,7 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 
 - It compares with the commit where your branch left the default branch: `origin/HEAD`, or else `origin/main`, `origin/master`, `main` or `master`. The file list says which. On the default branch itself you see what is not pushed.
 - Files count as they are on disk: save them first. Coming back to the terminal tab with the review (if it tells nvim about that), or `:Review local` again, looks for changes. Your line stays where it is, and nothing happens while you write a comment.
-- After `S` gave your comments to an agent, only what changed since is shown (`new since you told an agent`), committed or not, also in a later nvim. Your comments on lines that were changed are on the left, where those lines are. `gc`, then `a` shows everything again. It counts from what was on screen when you told the agent the last time. If that is gone, for example after a rebase, you see everything. `only_new = false` turns this off.
+- After `S` gave your comments to an agent, only what changed since is shown (`new since you told an agent`), committed or not, also in a later nvim. Your comments on lines that were changed are on the left, where those lines are. `gc`, then `a` shows everything again. It counts from what was on screen when you told the agent the last time. If that is gone, for example after a rebase, you see everything.
 - In the box with the commits, the first line is what is not committed.
 - `r` marks belong to the content, so a file stays reviewed when you commit it, and not when it changes: then only what is new in it is open. The same for `m`.
 - `c` writes comments that stay on this computer, one list per folder and branch. `S` gives them to an agent or deletes them all, `x` resolves one, see [Agents](#agents). Sending, approving and the description need a merge request, and say so.
@@ -274,13 +274,13 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file or change: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
 | `]s` `[s` | `next_in_stack` `prev_in_stack` | next, previous merge request of the [stack](#stacks), in place of this one |
-| `]w` `[w` | `next_warning` `prev_warning` | next, previous place of a [warning](#warnings), also in a closed file, test or change: that one opens. After the last one it goes on with the first. Only with the setting `risk_warnings` |
-| `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a reviewed change: show it; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same); on a [warning](#warnings) there: go to the first place of it |
-| `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
+| `]w` `[w` | `next_warning` `prev_warning` | next, previous place of a [warning](#warnings), also in a closed file, test or change: that one opens. After the last one it goes on with the first |
+| `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a reviewed change: show it; on a comment: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same); on a [warning](#warnings) there: go to the first place of it |
+| `za` | `fold` | close the file to one line, or open it; also in the file list |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. On a folder in the file list: all files in it, also in its subfolders; if all of them are reviewed, it takes the marks away. The marks are only on this computer, GitLab and GitHub do not know them |
 | `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. Where no change is, `m` goes to the next one that is not reviewed. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. In the [code map](#code-map): the function under the cursor. This takes the place of vim's `m` for bookmarks |
-| `M` | `reviewed_same` | the same for this change and all that say the same, in all files, see [Less to read](#less-to-read). Only with the setting `same_changes`, else it is vim's own `M`. On the name of a file, also in the file list, and without the setting: all files of its type, like all `.md` files; if all of them are reviewed, it takes the marks away |
-| `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. Only with the setting `undo_marks`, else it is vim's own `u` |
+| `M` | `reviewed_same` | the same for this change and all that say the same, in all files, see [Less to read](#less-to-read). On the name of a file, also in the file list: all files of its type, like all `.md` files; if all of them are reviewed, it takes the marks away |
+| `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
 | `a` | `answer` | answer a comment, also your own. On the name of a file, also in the file list: ask Claude about the file. Anywhere else: about the whole merge request |
@@ -329,7 +329,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Esc` | `list_show_all` | show all again |
 | `gs` | `session` | go to the Claude Code session that made it; also in a review |
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |
-| `Ctrl-t` | `list_closed` | the merged and closed merge requests, and back to the open ones. Only with the setting `closed_list` |
+| `Ctrl-t` | `list_closed` | the merged and closed merge requests, the last changed first, and back to the open ones. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100 |
 | `Ctrl-Shift-d` | `list_draft` | ready, or a draft again |
 | `Ctrl-Shift-m` | `list_merge` | merge |
 | `q` | `close` | back to the file before |
@@ -356,54 +356,45 @@ With lazy.nvim in `opts`, else with `require("better-review").setup({ … })`:
 
 ```lua
 opts = {
-  comment_style = "box",
+  one_column = true,
   keys = { next_file = "}", prev_file = "{" },
 },
 ```
 
-You do not have to call `setup`. Each setting is also a variable, for example `vim.g.review_comment_style`: that way you can change it later, and most show with the next review you open.
+You do not have to call `setup`. Each setting is also a variable, for example `vim.g.review_one_column`: that way you can change it later, and most show with the next review you open.
 
 | Setting | Default | |
 |---|---|---|
 | `keys` | not set | Your own keys, see [Change the keys](#change-the-keys). |
-| `adaptive_scrolling` | `true` | A jump scrolls to a target less than one screen away, and lands at once on anything further. Needs an nvim that animates scrolling (LazyVim does). `false`: always land at once. |
-| `only_new` | `true` | If there are commits since your last review, only those are shown when you open it (`gc`, then `a` shows all). In local changes: what changed since you told an agent. `false`: always all. |
-| `notify` | `true` | Everything that changes something on GitLab or GitHub (comments, resolving, approving, draft, merging) says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red. `false`: only errors, and sending a review, approving and merging. |
 | `grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `\g` switches it, and from then on its last choice counts. |
 | `one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
 | `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
-| `preview_files` | `false` | `true`: moving in the file list (`j`, `k`, a search) shows the file under the cursor in the code. The cursor stays in the list, `Enter` goes to the file, and `Ctrl-o` there goes back to where you were before. |
 | `hide_drafts` | `false` | In the overview: `true` hides drafts. `Ctrl-d` switches it, and from then on its last choice counts. |
-| `closed_list` | `false` | In the overview: `true` lets `Ctrl-t` switch to the merge requests that are merged or closed, the last changed first, and back. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100. |
 | `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |
 | `map` | `false` | `true`: the [code map](#code-map) in place of the file list. `\m` switches it, and from then on its last choice counts. |
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
-| `description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
-| `skip_comment_only` | `false` | `true`: files where [only comments changed](#only-comments-changed) count as reviewed. |
-| `definition_shows_uses` | `false` | `true`: `gd` on a definition lists what uses it, see [LSP support](#lsp-support). |
-| `same_changes` | `false` | `true`: a change that is there more than once says so, and `M` marks all of them, see [Less to read](#less-to-read). |
-| `undo_marks` | `false` | `true`: `u` takes back the last marks, see [Keys](#keys). |
-| `risk_warnings` | `false` | `true`: what is easy to miss is listed above the files, like removed tests, see [Warnings](#warnings). |
 | `hide_comments` | `false` | `true`: changes of code comments are not shown, see [Less to read](#less-to-read). `\/` switches it, and from then on its last choice counts. |
 | `fold_tests` | `false` | `true`: tests are closed to one line, see [Less to read](#less-to-read). `\t` switches it, and from then on its last choice counts. |
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
-| `comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. A new session from the list of `S` uses it too. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `claude_command` | `claude` | What starts a new session from the list of `S`, typed into your shell, so an alias works too. Then `claude_config` does not count for it. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
-| `rex_tabs` | `"all"` | Which Rex tabs make a project one of `:Review all`: `"all"`, or `"nvim"`: only those where nvim runs. `false`: `:Review all` does not use Rex, also not to open one. |
 | `rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
-| `own_tab` | `false` | `true`: the review opens in its own tab page and not like a file: `gt` switches to the code and back, `Enter` in the window of `gd` opens another tab page, and it is not in winbuf.nvim's row. |
-| `stacks_last` | `false` | In the overview: `true` puts all [stacks](#stacks) below the merge requests that are alone. `false`: what was changed last is on top. |
 
 Colors can be set too, see [Colors](#colors).
 
-By default the review behaves like a file: it opens in the current window, `:buffer` or `Ctrl-o` leave it and come back to the same place, and a split puts a file next to it. The file list and the old half follow the window with the new half.
+The review behaves like a file: it opens in the current window, `:buffer` or `Ctrl-o` leave it and come back to the same place, and a split puts a file next to it. The file list and the old half follow the window with the new half.
 
 With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is also in the row of files of its split, and its keys to switch, move and close files work on the review.
 
 `:restart` brings a review back if `'sessionoptions'` contains `globals` (LazyVim sets that).
+
+A jump scrolls to a target less than one screen away, if your nvim animates scrolling (LazyVim does), and lands at once on anything further.
+
+Moving in the file list (`j`, `k`, a search) shows the file under the cursor in the code. The cursor stays in the list, `Enter` goes to the file, and `Ctrl-o` there goes back to where you were before.
+
+Everything that changes something on GitLab or GitHub says so while it is on its way, and then that it worked or why not; with snacks.nvim's notifier in one box that changes: blue, then green or red.
 
 Coming back to the terminal tab with the review (if it tells nvim about that) looks for new commits and comments. Your line and the commits you picked stay, and nothing happens while you write a comment.
 
@@ -421,7 +412,7 @@ It needs the treesitter parser for Rust, and no language server. So it guesses w
 
 ### Only comments changed
 
-With `skip_comment_only = true`, a file where only comments (or empty lines) changed is marked as reviewed by itself. It is closed, and its line says `✓ only comments`. `Enter` opens it, and `r` takes the mark away until the file changes again.
+With `hide_comments = true` (`\/` switches it), a file where only comments (or empty lines) changed is marked as reviewed by itself. It is closed, and its line says `✓ only comments`. `Enter` opens it, and `r` takes the mark away until the file changes again.
 
 It works for every language whose treesitter parser is installed and knows comments. Tried with Rust, Python, TypeScript, TSX, JavaScript, Lua, C, Bash, Vim script, TOML, YAML, JSON with comments, RON, HTML and XML. Without the parser (`:TSInstall go`), and in Markdown, nothing is marked.
 
@@ -434,16 +425,16 @@ If in doubt, the file is not marked either:
 
 ### Less to read
 
-All of this is off until you turn it on. The line of the box with the commits (without the box: the one above the code) has a word for each that is on, also for ignored spaces: ` spaces · comments · tests `.
+The repeated changes always say so, the rest is off until you turn it on. The line of the box with the commits (without the box: the one above the code) has a word for each that is on, also for ignored spaces: ` spaces · comments · tests `.
 
 - **Tests** (`fold_tests`, `\t`): test files start closed. In Rust, the changes in a `#[cfg(test)]` module are one line, also in a new file: `▶ tests · 5 changes · 120 changed lines`. `Enter` opens it. They are not reviewed by themselves: `m` on that line marks all of them, `r` the whole file. Test files are those in `test/` and `tests/`, and names like `cart_test.go`, `test_cart.py`, `cart.test.ts`, `cart_spec.rb` and `tests.rs`. Tests with an open comment stay open.
 - **Comments** (`hide_comments`, `\/`): lines that are only a code comment are left out of the changes, and one line says so: `⋯ 2 comment lines hidden`. `Enter` shows them. A change of nothing but comments does not have to be reviewed, and a file with only those is marked: `✓ only comments`. It is as careful as [above](#only-comments-changed): comments that do something stay, and in a file that treesitter does not understand nothing is hidden. A line of code with a comment behind it is always shown, and so is a line with an open comment of the review.
-- **The same change in many files** (`same_changes`): behind a change that is there more than once it says `58× the same`. `M` marks it and all the others as reviewed, `M` again takes the marks away. It never happens by itself, because the same change can be right in one place and wrong in another. The same means the same removed and added lines, but for spaces. Generated files do not count.
+- **The same change in many files** (`M`): behind a change that is there more than once it says `58× the same`. `M` marks it and all the others as reviewed, `M` again takes the marks away. It never happens by itself, because the same change can be right in one place and wrong in another. The same means the same removed and added lines, but for spaces. Generated files do not count.
 - **Moved files** (`skip_moved_files`, `\f`): a file that has a new path, but not one changed line, is marked as reviewed by itself: `✓ only moved`. `r` takes the mark away until the file changes again. The line above every moved file also says where it was before.
 
 ### Warnings
 
-With `risk_warnings = true`, lines at the top of the file list say what should not be missed, but only what there is:
+Lines at the top of the file list say what should not be missed, but only what there is:
 
 ```
 ! 1 test removed

@@ -104,13 +104,13 @@ end
 function M.approve(repo, iid, head, done)
   local forge = forge_of(repo)
   local name = forge.sign .. iid
-  local finish = status.start(("Approving %s…"):format(name), false, forge.name)
+  local finish = status.start(("Approving %s…"):format(name), forge.name)
   forge.approve(repo, iid, head, function(err)
     if err then
       return finish("Not approved: " .. err, vim.log.levels.ERROR)
     end
     done()
-    finish("Approved " .. name, nil, true)
+    finish("Approved " .. name)
   end)
 end
 
@@ -130,7 +130,7 @@ function M.run(repo, mr, reviewed, load, done)
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
     return
   end
-  local finish = status.start(("Merging %s…"):format(name), true, forge.name)
+  local finish = status.start(("Merging %s…"):format(name), forge.name)
   load(function(load_err, mrs)
     if load_err then
       return finish(("Not merged, %s could not be checked: %s"):format(name, load_err), vim.log.levels.ERROR)
@@ -143,7 +143,7 @@ function M.run(repo, mr, reviewed, load, done)
       if err then
         return finish(("%s did not merge %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
       end
-      finish(("Merged %s into %s"):format(name, mr.target), nil, true)
+      finish(("Merged %s into %s"):format(name, mr.target))
       done()
     end, now.method)
   end)
@@ -162,14 +162,14 @@ function M.run_from_review(repo, iid, head, reviewed, is_open, done)
       cb(answers[1].err, answers[1].mrs)
     end)
   end
-  local finish = status.start(("Looking whether %s can be merged…"):format(name), true, forge.name)
+  local finish = status.start(("Looking whether %s can be merged…"):format(name), forge.name)
   load(function(err, mrs)
     if err then
       return finish(("Not merged, %s could not be checked: %s"):format(name, err), vim.log.levels.ERROR)
     end
     local mr = find(mrs, iid)
     if can_merge(name, mr, head, nil, finish) then
-      finish(name .. " can be merged", nil, true)
+      finish(name .. " can be merged")
       if is_open() then
         M.run(repo, mr, reviewed, load, done)
       end

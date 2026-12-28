@@ -3,7 +3,6 @@ local root = vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").
 vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/better-review.lua")
 vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
-vim.g.review_only_new = false -- its own test turns it on
 vim.g.review_ignore_space = false -- same
 -- Most tests press keys of a config, the last one the defaults
 local own_keys = {
@@ -240,6 +239,7 @@ local function list_text()
 end
 local function open(arg)
   messages = {}
+  require("better-review.store").write("gitlab.example.com/acme/web/shop!" .. arg, "reviewed", vim.empty_dict()) -- else only what is new since then
   vim.cmd("Review " .. arg)
   wait("diff on screen", function()
     return vim.fn.search("line ten", "nw") > 0
@@ -468,12 +468,6 @@ test("the overview switches to those that are merged or closed, and back", funct
   answer({ "8", "Eight" }, { "9", "Nine" })
   vim.cmd("Review")
   listed(open_ones)
-  eq(vim.fn.maparg("<C-t>", "n"), "") -- only with the setting
-  assert(not vim.fn.getline(2):find("Ctrl-t", 1, true), vim.fn.getline(2))
-  vim.cmd("bwipeout review://overview")
-  vim.g.review_closed_list = true
-  vim.cmd("Review")
-  listed(open_ones)
   assert(vim.fn.getline(2):find("Ctrl-t merged and closed", 1, true), vim.fn.getline(2))
   messages = {}
   vim.api.nvim_paste("5", true, -1)
@@ -524,7 +518,6 @@ test("the overview switches to those that are merged or closed, and back", funct
   vim.cmd("Review") -- always starts with the open ones
   listed(open_ones)
   store.write("gitlab.example.com/acme/web/shop!5", "reviewed", vim.empty_dict())
-  vim.g.review_closed_list = nil
   vim.cmd("bwipeout review://overview")
 end)
 
@@ -585,16 +578,8 @@ test("a stack in the list, and from one to the next in a review", function()
   require("better-review.store").write(id .. "30", "reviewed", { head = "abc" })
   answer({ { "33", "c", "b", "[Go] C", nil, nil, "BLOCKED_STATUS" }, { "34", "x", "main", "Alone" }, { "30", "a", "main", "[Go] A" }, { "31", "b", "a", "[Go] B" }, { "35", "main", "live", "Release", nil, true }, { "36", "x", "main", "Fork", 2 } })
   vim.cmd("Review")
-  shows("\n  ┌ Go · 3 merge requests · 1 reviewed · go on with !31\n  │ !30  ✓ reviewed   ✓ ready  A  (Bo)\n  │ !31  ○ to review  ✓ ready  B  (Bo)\n  └ !33  ○ to review           C  (Bo)"
-    .. "\n    !34  ○ to review  ✓ ready  Alone  (Bo)\n    !35  ○ to review  ✓ ready  Release  (Bo)\n    !36  ○ to review  ✓ ready  Fork  (Bo)")
-  -- All stacks below the others, in each project
-  vim.g.review_stacks_last = true
-  vim.cmd("Review")
-  wait("stack last", function()
-    local text = table.concat(vim.api.nvim_buf_get_lines(0, 3, -1, false), "\n")
-    return vim.deep_equal(vim.iter(text:gmatch("\n?[ │└]+(!%d+)  ")):totable(), { "!34", "!35", "!36", "!30", "!31", "!33" })
-  end)
-  vim.g.review_stacks_last = nil
+  shows("\n    !34  ○ to review  ✓ ready  Alone  (Bo)\n    !35  ○ to review  ✓ ready  Release  (Bo)\n    !36  ○ to review  ✓ ready  Fork  (Bo)"
+    .. "\n  ┌ Go · 3 merge requests · 1 reviewed · go on with !31\n  │ !30  ✓ reviewed   ✓ ready  A  (Bo)\n  │ !31  ○ to review  ✓ ready  B  (Bo)\n  └ !33  ○ to review           C  (Bo)")
   vim.fn.search("│ !31")
   keys("<CR>")
   local function at(want)
@@ -813,11 +798,6 @@ esac
   eq(names(), { "font", "blog", "docs" })
   vim.env.REX_BLOCK = "b0"
   eq(names(), { "cart", "api", "edge", "font", "blog", "docs" }) -- a worktree is not a project of its own
-  vim.g.review_rex_tabs = "nvim"
-  eq(names(), { "cart", "edge", "font", "blog", "docs" })
-  vim.g.review_rex_tabs = false
-  eq(names(), { "font", "blog", "docs" })
-  vim.g.review_rex_tabs = nil
 
   local function text()
     return table.concat(vim.api.nvim_buf_get_lines(0, 2, -1, false), "\n")
@@ -1063,7 +1043,7 @@ test("a click in the file list goes to the file, or closes the folder", function
     view = require("better-review.view").open("test", {})
     local files = {}
     for i, path in ipairs({ "a.lua", "dir/b.lua", "dir/c.lua" }) do
-      files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+      files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, old_lines = {}, new_lines = {}, hunks = {}, changes = {} }
     end
     view:show(files)
     vim.api.nvim_set_current_win(view.win.new)
@@ -1134,10 +1114,7 @@ test("moving in the file list shows the file under the cursor, if the setting is
   local function to_code() lua("vim.api.nvim_set_current_win(view.win.new)") end
   to_list()
   press("", { "2 dir/b.lua", "▢ A b.lua" })
-  press("j", { "2 dir/b.lua", "▢ A c.lua" }) -- not without the setting
-  press("k", { "2 dir/b.lua", "▢ A b.lua" })
   to_code()
-  lua("vim.g.review_preview_files = true")
   for i, side in ipairs({ "new", "old", "new", "old" }) do -- the half where Ctrl-o is pressed
     if i == 3 then
       lua("view:toggle_one_file()")
@@ -1172,7 +1149,7 @@ test("a jump keeps both sides together", function()
     local files = {}
     for i = 1, 60 do
       local path = i .. ".lua"
-      files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+      files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, old_lines = {}, new_lines = {}, hunks = {}, changes = {} }
     end
     view:show(files)
     vim.api.nvim_set_current_win(view.win.new)
@@ -1204,7 +1181,7 @@ test("the file list does not follow an animation on its way", function()
   local files = {}
   for i = 1, 5 do
     local path = i .. ".lua"
-    files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+    files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, old_lines = {}, new_lines = {}, hunks = {}, changes = {} }
   end
   view:show(files)
   view:jump("file", 3)
@@ -1269,7 +1246,7 @@ test("the line above a file has no gap, also with a long path and after scrollin
   local long = ("d"):rep(70) .. "/end.lua"
   local files = {}
   for i, path in ipairs({ "a.lua", long, "z.lua" }) do
-    files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, hunks = {}, changes = {} }
+    files[i] = { path = path, old_path = path, status = "M", added = 0, removed = 0, binary = true, old_lines = {}, new_lines = {}, hunks = {}, changes = {} }
   end
   view:show(files)
   local function screen(row)
@@ -1418,10 +1395,10 @@ test("with winbuf.nvim there is one row of files over the whole review", functio
   eq(vim.fn.strcharpart(row, 0, vim.fn.strcharlen(want)), want)
   eq({ row:find("+1 -1", 1, true), top_row():find("5 Better cart", 1, true) }, {})
   assert(top_row():find("+1 -1", 1, true), top_row())
-  vim.g.review_same_changes = true -- not in the row with the files, which may be full
+  vim.g.review_fold_tests = true -- not in the row with the files, which may be full
   vim.cmd("redraw!")
-  assert(top_row():find(" same ", 1, true) and not on_top:find(" same ", 1, true), top_row())
-  vim.g.review_same_changes = nil
+  assert(top_row():find(" tests ", 1, true) and not on_top:find(" tests ", 1, true), top_row())
+  vim.g.review_fold_tests = nil
   package.loaded["winbuf.render"] = nil
   vim.cmd("redraw!")
 end)
@@ -1650,10 +1627,10 @@ end)
 
 test("the description: a little markdown, wrapped", function()
   local description = require("better-review.description")
-  local function brief(text, width, open)
+  local function brief(text, width)
     return vim.tbl_map(function(row)
       return row.text:sub(2)
-    end, vim.list_slice(description.rows(text, width or 80, open), 2))
+    end, description.rows(text, width or 80))
   end
   eq({ description.rows(nil, 80), description.rows(" \r\n<!-- fill\nthis in -->\n", 80) }, { {}, {} })
   eq(brief("# Why\nIt was slow,\nnow it is not.\n\n\n- one\n  more\n  * [x] done\n  * [ ] open\n2. two\n> said\n---\n| a | b |\n```lua\nlocal  x = 1\n```"), {
@@ -1663,7 +1640,7 @@ test("the description: a little markdown, wrapped", function()
 
   local function marked(text, width)
     local out = {}
-    for _, row in ipairs(vim.list_slice(description.rows(text, width or 80), 2)) do
+    for _, row in ipairs(description.rows(text, width or 80)) do
       for _, mark in ipairs(row.marks) do
         table.insert(out, { row.text:sub(mark.from + 1, mark.to), mark.group:sub(7), mark.url })
       end
@@ -1676,110 +1653,38 @@ test("the description: a little markdown, wrapped", function()
   })
   eq(marked("aaaa **bbbb cccccccccccc** d", 10), { { "bbbb", "Header" }, { "cccccccccc", "Header" }, { "cc", "Header" } }) -- over several rows
   eq(marked("2 * 3 ** 4, `open [x] _y_"), {})
-
-  local row = description.rows("aä日本 [link](http://x) end", 80)[2]
-  description.split({ row }, { { "old", 4 }, { "divider", 1 }, { "numbers", 7 } })
-  eq({ row.parts.old.text, row.parts.divider.text, row.parts.numbers.text, row.parts.new.text }, { " aä ", " ", "日本 li", "nk end" })
-  eq({ row.parts.numbers.marks[1].from, row.parts.numbers.marks[1].to, row.parts.new.marks[1].from, row.parts.new.marks[1].to, row.parts.new.marks[1].url },
-    { 7, 9, 0, 2, "http://x" })
-  eq(description.chunks(row.parts.new, "B")[2], { "k", { "B", "ReviewLink" } })
-
-  local long = table.concat(vim.split(("x"):rep(20), ""), "\n\n")
-  eq({ #description.rows(long, 80), description.rows(long, 80)[13].text }, { 13, " ⋯ 28 more lines" })
-  eq(description.rows(long, 80, true)[41].text, " ▲ show less")
 end)
 
-test("the description is above everything, and nothing jumps when it comes", function()
-  vim.g.review_description_on_top = true
+test("the description is in a floating window", function()
   keys("q")
   open("5")
-  vim.fn.search("line ten")
-  local before = vim.fn.winline()
-  local text = "About **carts**, see [the plan](/uploads/plan.md)\n\n" .. ("- point\n"):rep(20)
   local json = vim.json.decode(mr_json(head))
-  json.description = text
+  json.description = "About **carts**, see [the plan](/uploads/plan.md)\n\n" .. ("- point\n"):rep(20)
   write(temp .. "/mr.json", vim.json.encode(json))
   vim.cmd("Review 5")
   local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
-  local function has(whole) -- a row over both halves
-    return vim.iter(view.rows):any(function(row)
-      return row.kind == "about" and row.text == whole
-    end)
-  end
   wait("description", function()
-    return has(" About carts, see the plan")
+    return view.description ~= nil and view.description ~= ""
   end)
-  eq({ line(), vim.fn.winline() }, { "line ten", before })
-
-  keys("gg")
-  eq({ line(), vim.fn.getbufline(view.buf.old, 1)[1]:sub(1, 13) }, { "", " Description " })
-  local link = vim.iter(vim.api.nvim_buf_get_extmarks(view.buf.old, -1, 0, -1, { details = true })):find(function(mark)
+  keys("ggD")
+  eq({ vim.api.nvim_win_get_config(0).relative, line(), vim.fn.line("$") }, { "editor", " About carts, see the plan", 22 })
+  local link = vim.iter(vim.api.nvim_buf_get_extmarks(0, -1, 0, -1, { details = true })):find(function(mark)
     return mark[4].url
   end)
   eq(link[4].url, "https://gitlab.example.com/acme/web/shop/uploads/plan.md")
-  local posts = vim.uv.fs_stat(temp .. "/posts.log")
-  for key, says in pairs({ c = "Go to a line of code, the name of a file or a comment first", d = "Go to a comment of yours", r = "There is no file here", gd = "There is no code here" }) do
-    messages = {}
-    keys(key)
-    assert(said(says), key)
-  end
-  eq(vim.uv.fs_stat(temp .. "/posts.log"), posts)
-  eq(vim.fn.getbufline(view.buf.old, 13)[1]:match("more lines"), "more lines")
-  keys("13G")
-  keys("<CR>")
-  eq({ vim.fn.line("."), vim.fn.getbufline(view.buf.old, 24)[1]:match("show less") }, { 13, "show less" })
   keys("D")
-  eq({ vim.api.nvim_win_get_config(0).relative, line(), vim.fn.line("$") }, { "editor", " About carts, see the plan", 22 })
-  eq(vim.fn.search("less\\|more"), 0)
-  keys("D")
-  eq({ vim.api.nvim_win_get_config(0).relative, vim.fn.line(".") }, { "", 13 })
+  eq(vim.api.nvim_win_get_config(0).relative, "")
   keys("gcD") -- also from the commits
   eq(vim.api.nvim_win_get_config(0).relative, "editor")
   keys("q<Esc>")
-  keys("23Gzs") -- the other layout keeps it open, and the place
-  eq({ vim.fn.line("."), line() }, { 23, " • point" })
-  keys("zszf")
-  eq(vim.fn.line("."), 13)
-  eq(line(), "")
-  keys("}")
-  assert(line():find("[M]", 1, true) or line():find("[A]", 1, true), line())
-
-  local long = "About " .. ("carts "):rep(30)
-  json.description = long
-  write(temp .. "/mr.json", vim.json.encode(json))
-  vim.cmd("Review 5")
-  local function longest()
-    return vim.iter(view.rows):fold(0, function(most, row)
-      return row.kind == "about" and math.max(most, #row.text) or most
-    end)
-  end
-  wait("a long line over both halves", function()
-    return longest() > 100
-  end)
-  vim.o.columns = 100
-  vim.cmd("doautocmd WinResized")
-  wait("wrapped again", function()
-    return longest() > 0 and longest() < 100
-  end)
-  vim.o.columns = 160
-  vim.cmd("doautocmd WinResized")
-  vim.g.review_description_on_top = nil -- the default: only in the floating window
-  view:render()
-  eq(longest(), 0)
-  keys("D")
-  eq(vim.api.nvim_win_get_config(0).relative, "editor")
-  keys("D")
-  vim.g.review_description_on_top = true
-  view:render()
   write(temp .. "/mr.json", mr_json(head))
   vim.cmd("Review 5")
   wait("no description", function()
-    return longest() == 0
+    return (view.description or "") == ""
   end)
   messages = {}
   keys("D")
   assert(said("no description"))
-  vim.g.review_description_on_top = nil
 end)
 
 test("zo shows one file, and every jump goes on in the others", function()
@@ -2005,7 +1910,7 @@ end)
 test("files where only comments changed are marked, until the user takes it away", function()
   local marks, id = require("better-review.marks"), "host/x/only-comments!1"
   local function load(on, new_sha)
-    vim.g.review_skip_comment_only = on
+    vim.g.review_hide_comments = on
     local file = { path = "a.lua", old_path = "a.lua", status = "M", old_sha = "1", new_sha = new_sha or "2", old_lines = { "-- one" }, new_lines = { "-- two" } }
     marks.load(id, { file })
     return file
@@ -2018,7 +1923,7 @@ test("files where only comments changed are marked, until the user takes it away
   eq({ load(true).reviewed, load(true, "3").reviewed }, { false, true }) -- that version only
   marks.set(id, load(true), true)
   eq({ load(true).reviewed, load(nil).reviewed }, { true, true })
-  vim.g.review_skip_comment_only = nil
+  vim.g.review_hide_comments = nil
 end)
 
 test("shows GitLab's comments below their lines", function()
@@ -2056,22 +1961,25 @@ test("shows GitLab's comments below their lines", function()
   end
   eq(after("on a new line"), "line ten")
   eq(after("on a hidden line"), "line 30")
-  eq(after("│  older"), "src/cart.lua [M]")
-  eq(new[2], "│  about everything")
-  assert(vim.startswith(new[1], "╭── Ann · ") and vim.startswith(new[3], "╰──"), new[1])
-  assert(vim.iter(new):any(function(l) return vim.startswith(l, "├── ↳ Ann · ") end))
+  eq(after("│ older"), "src/cart.lua [M]")
+  assert(vim.startswith(new[2], "│ about everything"), new[2])
+  assert(vim.startswith(new[1], "╭─ Ann · ") and vim.startswith(new[3], "╰──"), new[1])
+  assert(vim.iter(new):any(function(l) return vim.startswith(l, "├─ ↳ Ann · ") end))
   assert(vim.iter(new):any(function(l) return l:find("lines 28-30", 1, true) end))
   assert(vim.tbl_contains(new, "✓ Ann: done"))
   assert(not vim.iter(new):any(function(l) return l:find("added 1 commit", 1, true) or l:find("on a removed", 1, true) end))
   local old = vim.api.nvim_buf_get_lines(vim.fn.bufnr("review://old/"), 0, -1, false)
   eq(#old, #new)
   for i, l in ipairs(old) do
-    if l == "│  on a removed line" then
+    if vim.startswith(l, "│ on a removed line") then
       eq(old[i - 2], "line 90")
     end
   end
-  assert(vim.tbl_contains(old, "│  on a removed line"))
-  assert(vim.tbl_contains(old, "│  left half") and not vim.tbl_contains(new, "│  left half"))
+  local function in_box(lines, text)
+    return vim.iter(lines):any(function(l) return vim.startswith(l, "│ " .. text .. " ") end)
+  end
+  assert(in_box(old, "on a removed line"))
+  assert(in_box(old, "left half") and not in_box(new, "left half"))
   assert(list_text():find("cart.lua (5)", 1, true), list_text())
   keys("gg/done<CR><CR>")
   assert(line():find("resolved", 1, true), line())
@@ -2326,7 +2234,7 @@ test("the list of all comments: open ones first, and going to one", function()
   keys("gg/^src.cart.lua<CR>zf") -- closed
   pick(2)
   assert(line():find("Ann", 1, true) and line():find("resolved", 1, true), line())
-  eq(vim.fn.getline(vim.fn.line(".") + 1), "│  hidden one")
+  assert(vim.startswith(vim.fn.getline(vim.fn.line(".") + 1), "│ hidden one "))
   eq(texts[1], "● open      Ann  src/cart.lua:90  on removed")
   pick(1) -- in the left half
   assert(vim.api.nvim_buf_get_name(0):find("review://old/", 1, true) and line():find("Ann", 1, true), line())
@@ -2338,7 +2246,7 @@ test("the list of all comments: open ones first, and going to one", function()
   keys("gg/^src.cart.lua<CR>rzr")
   eq(vim.fn.search("^src.cart.lua", "nw"), 0)
   pick(1) -- in a file that is hidden
-  eq(vim.fn.getline(vim.fn.line(".") + 1), "│  hidden one")
+  assert(vim.startswith(vim.fn.getline(vim.fn.line(".") + 1), "│ hidden one "))
   keys("zrgg/^src.cart.lua<CR>r") -- as it was
   write(temp .. "/discussions.json", "[]")
   open("5")
@@ -2498,7 +2406,7 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   local glab = io.open(temp .. "/bin/glab"):read("*a")
   discussion(false, true)
   open("5")
-  wait("comment", function() return has("│  why?") end)
+  wait("comment", function() return has("│ why? ") end)
   assert(list_text():find("merge: ◆ 1 thread", 1, true), list_text())
   local before = #posts()
   discussion(true, true)
@@ -2516,18 +2424,18 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
 
   write(temp .. "/bin/glab", (glab:gsub("%*refused%*", "*false*")), true)
   keys("gg/why<CR>x")
-  assert(has("│  why?"))
+  assert(has("│ why? "))
   wait("folded again", function() return said("GitLab did not open the comment") and has("✓ Ann: why?") end)
   write(temp .. "/bin/glab", glab, true)
   discussion(false, true)
   keys("gg/why<CR>x")
-  wait("open", function() return #posts() == before + 3 and has("│  why?") end)
+  wait("open", function() return #posts() == before + 3 and has("│ why? ") end)
   eq(posts()[before + 3], { resolved = false })
 
   discussion(false, false)
   keys("q")
   open("5")
-  wait("comment", function() return has("│  why?") end)
+  wait("comment", function() return has("│ why? ") end)
   keys("gg/why<CR>x")
   assert(said("cannot resolve"))
   eq(#posts(), before + 3)
@@ -2569,12 +2477,7 @@ test("tells how a change on GitLab goes, unless that is off", function()
   start("doing")("failed", bad)
   eq({ boxes[4][1], boxes[4][2], boxes[4][4] == id, boxes[4][5] }, { "failed", bad, false })
   eq(messages, {})
-  vim.g.review_notify = false
-  start("doing")("done")
-  start("merging", true)("merged", nil, true)
-  start("doing")("failed", bad)
-  eq({ #boxes, messages }, { 4, { "merging", "merged", "failed" } })
-  vim.g.review_notify, _G.Snacks, messages = nil, nil, {}
+  _G.Snacks, messages = nil, {}
   start("doing")("done")
   eq(messages, { "doing", "done" })
 end)
@@ -2591,16 +2494,16 @@ test("a reviewed file with an open thread is not folded", function()
   end
   discussion(false)
   open("5")
-  wait("comment", function() return has("│  why?") end)
+  wait("comment", function() return has("│ why? ") end)
   keys("gg/line ten<CR>r")
-  assert(has("│  why?") and has("line ten"))
+  assert(has("│ why? ") and has("line ten"))
   assert(list_text():find("✓ M cart.lua", 1, true), list_text())
   eq(line(), "src/gone.lua [D]") -- still goes on to the next one
   keys("r{{")
   eq({ line(), has("▶ src/gone.lua") }, { "src/cart.lua [M] ✓", true }) -- one without threads folds
   keys("q")
   open("5")
-  wait("comment", function() return has("│  why?") end)
+  wait("comment", function() return has("│ why? ") end)
   eq(has("▶ src/gone.lua"), true)
 
   local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
@@ -2828,7 +2731,7 @@ test("zs switches to one column and back, on the same line", function()
     keys("<CR>")
     before = before + 1
     wait("posted", function()
-      return #posts() == before and vim.fn.search("│  " .. text, "nw") == 0 -- GitLab's stand-in has none
+      return #posts() == before and vim.fn.search("│ " .. text .. " ", "nw") == 0 -- GitLab's stand-in has none
     end)
     local position = posts()[before].position
     local range = position.line_range
@@ -3061,7 +2964,7 @@ test("lines in both halves, and GitLab's names for them", function()
   eq(sha1(("a"):rep(119)), "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56")
 end)
 
-test("both styles of comments", function()
+test("the box of a comment is as wide as its text", function()
   local threads = require("better-review.threads")
   local thread = { id = "1", path = "a", line = 3, side = "new", notes = {
     { author = "Ann", at = "", body = "short, but wrapped" }, { author = "Bö", at = "", body = "ok" },
@@ -3071,7 +2974,7 @@ test("both styles of comments", function()
       return row.text
     end, threads.rows(thread, ...))
   end
-  eq(text(16, false, "box"), {
+  eq(text(16), {
     "╭─ Ann ──────╮",
     "│ short, but │",
     "│ wrapped    │",
@@ -3079,20 +2982,12 @@ test("both styles of comments", function()
     "│ ok         │",
     "╰────────────╯",
   })
-  for _, row in ipairs(threads.rows(thread, 16, false, "box")) do
+  for _, row in ipairs(threads.rows(thread, 16)) do
     assert(row.filled)
     if row.author then
       assert(vim.tbl_contains({ "Ann", "↳ Bö" }, row.text:sub(row.head + 1, row.from)), row.text)
     end
   end
-  eq(text(16, false, nil), {
-    "├── Ann ────────",
-    "│  short, but",
-    "│  wrapped",
-    "├── ↳ Bö ───────",
-    "│  ok",
-    "╰───────────────",
-  })
 end)
 
 test("brackets show which lines a comment is about", function()
@@ -3314,9 +3209,6 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   target = { "/src/cart.lua", 51, 3 } -- where the cursor is
   uses = { { "/src/helper.lua", 1 }, { "/src/cart.lua", 51, 3 }, { "/src/cart.lua", 10 }, { "/src/helper.lua", 1 } }
   keys("gd")
-  eq({ asked_uses, line() }, { nil, "added after 50" })
-  vim.g.review_definition_shows_uses = true
-  keys("gd")
   wait("a use in the review", function() return line() == "line ten" end)
   eq(asked_uses.context, { includeDeclaration = false })
   eq(offered, { "2 uses (● in this review)", "● src/cart.lua:11  line ten", "  src/helper.lua:2  y" })
@@ -3341,38 +3233,7 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   keys("gd")
   wait("definition", floating)
   keys("<C-o>")
-  vim.g.review_definition_shows_uses, vim.ui.select = nil, select
-
-  -- With vim.g.review_own_tab the review and the code each have a tab page
-  keys("q")
-  becomes("helper.lua")
-  vim.g.review_own_tab = true
-  open("5")
-  vim.g.review_own_tab = nil
-  becomes("files old new")
-  eq({ #vim.api.nvim_list_tabpages(), vim.bo.buflisted }, { 2, false })
-  eq(vim.b.snacks_main, false) -- a file from a picker does not take the place of the review here
-  wait("folder", function()
-    return list_text():find("folder: ready") ~= nil
-  end)
-  win = vim.api.nvim_get_current_win()
-  keys("gg/added after 50<CR>3lgd")
-  wait("definition", floating)
-  keys("<CR>")
-  becomes("helper.lua")
-  eq(#vim.api.nvim_list_tabpages(), 3)
-  keys("<C-o>")
-  becomes("files old new")
-  eq({ #vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_win(), line() }, { 2, win, "added after 50" })
-  vim.cmd("tabnext")
-  becomes("helper.lua")
-  open("5")
-  eq({ #vim.api.nvim_list_tabpages(), vim.api.nvim_get_current_win() }, { 2, win })
-  keys("q")
-  becomes("helper.lua")
-  eq(#vim.api.nvim_list_tabpages(), 1)
-  open("5")
-  keys("gg/added after 50<CR>")
+  vim.ui.select = select
 
   messages = {}
   keys("k<Tab><Tab>")
@@ -3502,9 +3363,9 @@ test("shows only some commits, and loses no comment and no mark", function()
     return vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true }).str
   end
   eq(box(), { " ✓ #  third", " ✓ #  second", " ✓ #  change" })
-  vim.g.review_same_changes = true
-  assert(box_line():find("Commits .* same ") and not bar():find("same", 1, true), box_line())
-  vim.g.review_same_changes = nil
+  vim.g.review_fold_tests = true
+  assert(box_line():find("Commits .* tests ") and not bar():find(" tests ", 1, true), box_line())
+  vim.g.review_fold_tests = nil
   eq(#vim.api.nvim_tabpage_list_wins(0), 5) -- list, both halves, their divider, box
 
   -- With one file, the line above it does not say it again
@@ -3562,7 +3423,7 @@ test("shows only some commits, and loses no comment and no mark", function()
   wait("the second commit", function()
     return has("top 1") and not has("added too")
   end)
-  assert(not has("gone\\$") and list_text():find("1 comment on other commits", 1, true), list_text())
+  assert(not has("│ gone ") and list_text():find("1 comment on other commits", 1, true), list_text())
   assert(list_text():find("▢ M cart.lua", 1, true), list_text())
   keys("]g]g")
   wait("all commits", function()
@@ -3570,7 +3431,7 @@ test("shows only some commits, and loses no comment and no mark", function()
   end)
   assert(not box_line():find("of 3 commits", 1, true))
   assert(list_text():find("▢ M cart.lua 2/4", 1, true), list_text()) -- only a part was reviewed
-  assert(has("gone\\$") and has("on an older version"))
+  assert(has("│ gone ") and has("on an older version"))
   keys("[g[g[g[g")
   wait("all commits again", function()
     return box()[1] == " ✓ #  third" and box()[3] == " ✓ #  change" and has("on sixty")
@@ -3655,8 +3516,7 @@ end)
 test("after a rebase, what makes the same change is still reviewed", function()
   local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!6"
   local before = table.concat(vim.fn.readfile(temp .. "/mr.json"), "\n")
-  local other, only_new = temp .. "/rebase", vim.g.review_only_new
-  vim.g.review_only_new = true
+  local other = temp .. "/rebase"
   sh(temp, "git", "clone", "-q", repo, other)
   ---@param upstream table lines of cart.lua that the target branch has changed
   ---@param more fun()? changes the files, for a new commit on top
@@ -3714,17 +3574,14 @@ test("after a rebase, what makes the same change is still reviewed", function()
   store.write(id, "reviewed", { head = ("0"):rep(40) }) -- not even here any more
   not_marked()
   assert(said("are gone (a rebase?)"))
-  vim.g.review_undo_marks = true
   keys("ggrr") -- all files are reviewed again: that is noted, and u takes it back too
   assert(last() and last() ~= ("0"):rep(40), last())
   keys("u")
   eq(last(), ("0"):rep(40))
-  vim.g.review_undo_marks = nil
   keys("q")
   store.write(id, "reviewed", vim.empty_dict())
   store.write(id, nil, vim.empty_dict())
   write(temp .. "/mr.json", before)
-  vim.g.review_only_new = only_new
 end)
 
 test("shows only the commits since the last review, and goes back to the line", function()
@@ -3748,7 +3605,7 @@ test("shows only the commits since the last review, and goes back to the line", 
   local function last()
     return store.read(id, "reviewed").head
   end
-  vim.g.review_only_new, vim.g.review_one_column = true, false
+  vim.g.review_one_column = false
   store.write(id, "mode", { review = false })
   store.write(id, "place", vim.empty_dict())
   store.write(id, nil, vim.empty_dict()) -- the changes marked in the tests before would be one line
@@ -3852,7 +3709,6 @@ test("shows only the commits since the last review, and goes back to the line", 
   vim.api.nvim_exec_autocmds("VimLeavePre", { group = "better-review.leave" })
   eq(store.read(id, "place").text, "y")
   keys("q")
-  vim.g.review_only_new = false
 end)
 
 test("coming back to a review looks for new commits, and does not disturb", function()
@@ -3878,6 +3734,7 @@ test("coming back to a review looks for new commits, and does not disturb", func
   local function asked()
     return #vim.fn.readfile(temp .. "/glab.log")
   end
+  store.write(id, "reviewed", vim.empty_dict())
   store.write(id, "place", vim.empty_dict())
   messages = {}
   vim.cmd("Review 5")
@@ -4007,7 +3864,6 @@ test("reviews local changes without a merge request, and leaves the repository a
   end
   local before, calls = state(), #vim.fn.readfile(temp .. "/glab.log")
 
-  vim.g.review_only_new = true
   store.write("local:" .. dir .. "!feat/x", "place", vim.empty_dict())
   review("on disk ten")
   eq({ has("nobody knows me"), has("in a commit"), has("ignored"), has("staged ten") }, { true, true, false, false })
@@ -4066,7 +3922,6 @@ test("reviews local changes without a merge request, and leaves the repository a
   assert(has("why ten?"))
   keys("q")
   eq(#vim.fn.readfile(temp .. "/glab.log"), calls)
-  vim.g.review_only_new = false
   vim.cmd.cd(repo)
 end)
 
@@ -4156,7 +4011,6 @@ test("shows only what changed in local changes since an agent was told", functio
   commit(dir, "first step")
   write(dir .. "/a.lua", numbered(60, { [10] = "mine ten", [40] = "mine forty" }))
   write(dir .. "/mine.lua", "not committed\n")
-  vim.g.review_only_new = true
   vim.cmd.cd(dir)
   vim.cmd("Review local")
   wait("all", function() return has("mine forty") end)
@@ -4232,7 +4086,6 @@ test("shows only what changed in local changes since an agent was told", functio
   eq(store.read(id, "told"), {})
   keys("q")
   agents.tell = tell
-  vim.g.review_only_new = false
   vim.cmd.cd(repo)
 end)
 
@@ -4546,16 +4399,16 @@ end)
 
 test("setup: the same settings, but not over what was toggled, and it knows typos", function()
   local store = require("better-review.store")
-  local before, style = store.read("settings"), vim.g.review_comment_style
+  local before, command = store.read("settings"), vim.g.review_claude_command
   store.write("settings", nil, { one_file = false })
   local one_file = vim.g.review_one_file
   messages = {}
   require("better-review").setup()
-  require("better-review").setup({ comment_style = "box", one_file = "not this", one_fil = true })
-  eq({ vim.g.review_comment_style, vim.g.review_one_file, #messages }, { "box", one_file, 1 })
+  require("better-review").setup({ claude_command = "my-claude", one_file = "not this", one_fil = true })
+  eq({ vim.g.review_claude_command, vim.g.review_one_file, #messages }, { "my-claude", one_file, 1 })
   assert(said("there is no setting `one_fil`"))
   store.write("settings", nil, next(before) and before or vim.empty_dict())
-  vim.g.review_comment_style = style
+  vim.g.review_claude_command = command
   -- The README has each one that the code reads
   local readme = table.concat(vim.fn.readfile(root .. "/README.md"), "\n")
   messages = {}
@@ -5050,10 +4903,9 @@ test("the top line has a word for each setting that is on, and in a narrow windo
   eq(top(), "")
   view.ignore_space = true
   keys("\\/\\t\\f")
-  vim.g.review_same_changes = true
   view:set_mode("REVIEW")
   view.part = "2 of 5 commits"
-  eq(top(), " spaces · comments · tests · moved files · same  2 of 5 commits  REVIEW ")
+  eq(top(), " spaces · comments · tests · moved files  2 of 5 commits  REVIEW ")
   eq(top(55), " spaces · comments · tests · …  2 of 5 commits  REVIEW ")
   eq(top(10), " 2 of 5 commits  REVIEW ")
   local wide = vim.o.columns
@@ -5063,10 +4915,9 @@ test("the top line has a word for each setting that is on, and in a narrow windo
     local win = view.win.new
     local shown = vim.api.nvim_eval_statusline(vim.wo[win].winbar, { winid = win, use_winbar = true, maxwidth = vim.fn.winwidth(win) })
     assert(shown.str:find("2 of 5 commits  REVIEW .*%+1 %-1"), shown.str)
-    eq({ columns, shown.str:find("same", 1, true) ~= nil }, { columns, columns == 260 })
+    eq({ columns, shown.str:find("moved files", 1, true) ~= nil }, { columns, columns == 260 })
   end
   vim.o.columns = wide
-  vim.g.review_same_changes = nil
   view:set_mode(nil)
   keys("\\/\\t\\f")
   done("fold_tests")
@@ -5084,14 +4935,6 @@ test("M marks all changes that are the same", function()
   after["c.lua"] = after["c.lua"]:gsub("  new_name", "      new_name"):gsub("line 20", "  new_name(1, 2)")
   before["Cargo.lock"], after["Cargo.lock"] = file("  old_name(1)"), file("  new_name(1, 2)")
   local view = local_review("same", before, after)
-  eq(vim.iter(view.all):any(function(row) return row.same end), false)
-  keys("gg/new_name<CR>")
-  local from = vim.fn.line(".")
-  keys("M")
-  eq(#messages > 0 and said("Reviewed:"), false)
-  assert(vim.fn.line(".") ~= from, "vim's own M")
-  vim.g.review_same_changes = true
-  view:show(view.files)
   local function hints()
     return vim.iter(view.all):map(function(row) return row.same end):totable()
   end
@@ -5268,7 +5111,7 @@ test("code map: m ticks off one function, deleted ones have a name, and how many
     return io.write("(no parser for Rust, skipped) ")
   end
   vim.opt.rtp:append(site)
-  vim.g.review_map, vim.g.review_undo_marks = true, true
+  vim.g.review_map = true
   local main = "mod shop;\n\nfn main() {\n    shop::open();\n    helper();\n}\n\nfn helper() {\n    shop::open();\n}\n"
   local view = local_review("map5", {
     ["src/main.rs"] = main .. "\nfn old_one() {\n    helper();\n}\n\nfn close() {\n    helper();\n}\n\nfn last(a: u8) {}\n",
@@ -5330,7 +5173,6 @@ test("code map: m ticks off one function, deleted ones have a name, and how many
   view:show_map_line()
   local at = view:map_line()
   assert(vim.api.nvim_buf_get_lines(view.buf.files, at - 1, at, false)[1]:find("Gone::away", 1, true))
-  vim.g.review_undo_marks = nil
   done("map")
   vim.opt.rtp:remove(site)
 end)
@@ -5353,7 +5195,6 @@ test("r on a folder in the file list marks all files in it, also in its subfolde
     end
     eq(line():find(name, 1, true) ~= nil, true)
   end
-  vim.g.review_undo_marks = true
   messages = {}
   on_folder("deep/")
   keys("r")
@@ -5374,7 +5215,6 @@ test("r on a folder in the file list marks all files in it, also in its subfolde
   keys("r") -- the folder is gone: goes on with the next file
   eq({ reviewed(), vim.trim(line()) }, { "bcd", "▢ M e.lua" })
   view:toggle_hide_reviewed()
-  vim.g.review_undo_marks = nil
   done("folder_marks")
 end)
 
@@ -5399,7 +5239,6 @@ test("M on the name of a file marks all files of its type", function()
   local function by_name(name)
     return vim.iter(view.files):find(function(file) return vim.fs.basename(file.path) == name end)
   end
-  vim.g.review_undo_marks = true
   messages = {}
   on_file("a.md")
   keys("r")
@@ -5423,7 +5262,6 @@ test("M on the name of a file marks all files of its type", function()
   eq({ by_name("b.rs").reviewed, by_name("e.rs").reviewed }, { true, true })
   local at = view:file()
   eq(at.reviewed or false, false) -- went on to one that is still open
-  vim.g.review_undo_marks = nil
   done("type_marks")
 end)
 
@@ -5441,12 +5279,6 @@ test("u takes back the last marks, one step for each key press", function()
   local function state()
     return { store.read(id), store.read(id, "reviewed").head, vim.tbl_map(function(f) return { f.reviewed, f.marked } end, view.files) }
   end
-  messages = {}
-  keys("ggru")
-  eq({ said("No marks"), said("Took back"), view.files[1].reviewed, #view.review.steps }, { false, false, true, 0 }) -- vim's own u
-  keys("ggr")
-  vim.g.review_undo_marks, vim.g.review_same_changes = true, true
-  view:show(view.files)
   for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file, view.toggle_hide_reviewed }) do
     layout(view)
     local steps = {}
@@ -5476,7 +5308,6 @@ test("u takes back the last marks, one step for each key press", function()
   messages = {}
   keys("u")
   eq({ said("No marks to take back"), vim.deep_equal(state(), marked) }, { true, true })
-  vim.g.review_same_changes = nil
   done("undo_marks")
 end)
 
@@ -5517,7 +5348,7 @@ test("warnings: what is found, and what is only moved or changed", function()
   eq(found(file("a.py", two, "s = 'x # noqa'\nimport b  # noqa: F401\n")), { "new # noqa new 2" }) -- no test file
 end)
 
-test("warnings: the lines in the file list, the way to the places, and off", function()
+test("warnings: the lines in the file list, and the way to the places", function()
   local risks = require("better-review.risks")
   local before = { ["a.lua"] = numbered(40, { [20] = "test_one" }), ["b_test.lua"] = numbered(20), ["c.lua"] = numbered(20) }
   local after = { ["a.lua"] = numbered(40, { [20] = "x" }), ["b_test.lua"] = numbered(20, { [9] = "danger!" }), ["c.lua"] = numbered(20, { [5] = "danger!", [15] = "y" }) }
@@ -5531,11 +5362,8 @@ test("warnings: the lines in the file list, the way to the places, and off", fun
       { kind = "crash", file = files[3], side = "new", line = 5, text = "new panic!" },
     }
   end
-  local off = vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false)
-  keys("gg]w[w")
-  view:show(view.files)
-  eq({ calls, vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false), vim.fn.line(".") }, { 0, off, 1 })
-  vim.g.review_risk_warnings, vim.g.review_fold_tests = true, true
+  view.risks_of = nil -- it asks again
+  vim.g.review_fold_tests = true
   view:show(view.files)
   view.folded = { ["b_test.lua"] = "auto" }
   view:render()
@@ -5579,9 +5407,7 @@ test("warnings: the lines in the file list, the way to the places, and off", fun
   keys("[wmgg]w]w") -- reviewed: the change is closed to one line
   eq(at(), { "b_test.lua", "line", "new unwrap()" })
   eq(calls, 1)
-  risks.find, vim.g.review_risk_warnings = find, nil
-  view:show(view.files)
-  eq({ top(), #view.risks }, { {}, 0 })
+  risks.find = find
   vim.g.review_fold_tests = nil
   done("risk_warnings")
 end)
@@ -5606,7 +5432,7 @@ test(":Review file: whole files, with comments that stay until they are taken ou
   write(dir .. "/a/one.lua", numbered(60))
   write(dir .. "/a/two_test.lua", "local two = 2\n")
   write(dir .. "/logo.png", "\0\1")
-  vim.g.review_fold_tests, vim.g.review_ignore_space, vim.g.review_risk_warnings = true, true, true
+  vim.g.review_fold_tests, vim.g.review_ignore_space = true, true
 
   -- The file and line the cursor is on, all of it, in one column
   vim.cmd.edit(dir .. "/a/one.lua")
@@ -5717,7 +5543,7 @@ test(":Review file: whole files, with comments that stay until they are taken ou
   eq({ #view.files, store.read(id, "files") }, { 0, {} })
   assert(has("No files here"))
   keys("q")
-  vim.g.review_fold_tests, vim.g.review_ignore_space, vim.g.review_risk_warnings = nil, false, nil
+  vim.g.review_fold_tests, vim.g.review_ignore_space = nil, false
   vim.cmd.cd(repo)
 end)
 

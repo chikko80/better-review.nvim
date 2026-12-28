@@ -8,23 +8,20 @@ local M = {}
 ---@param folded table<string, boolean|"auto">? paths of which only the header is shown
 ---@param comments? fun(path: string, side: string?, line: integer?): table[] the rows of the comments at a place
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
----@param about table[]? rows that come first, see description.lua
 ---@param ignore_space boolean? lines with other spaces only are not changed
 ---What is one row, unless there is an open thread in it. `changes`: those of a file, `marked`: whether one is reviewed and
 ---closed, `tests`: a name for the closed tests that one is in, if it is
 ---`comments`: the lines of a change that are only a comment, if those are hidden (see only_comments.lines)
 ---`same`: how many such changes there are in the review, if there are others
 ---@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?), comments: (fun(file: table, change: table): table?), same: (fun(file: table, change: table): integer?) }?
-function M.build(files, unfolded, folded, comments, one_column, about, ignore_space, rules)
+function M.build(files, unfolded, folded, comments, one_column, ignore_space, rules)
   comments = comments or function()
     return {}
   end
   local rows = {}
-  for _, top in ipairs({ about or {}, comments("") }) do
-    if #top > 0 then
-      vim.list_extend(rows, top)
-      rows[#rows + 1] = { kind = "blank" }
-    end
+  vim.list_extend(rows, comments(""))
+  if #rows > 0 then
+    rows[1 + #rows] = { kind = "blank" }
   end
   for _, file in ipairs(files) do
     local shown = unfolded[file.path] or {}
@@ -268,9 +265,7 @@ function M.text(row, side)
     return text .. (row.comments and counted(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
-  elseif row.parts then
-    return row.parts[side].text
-  elseif row.kind == "comment" or row.kind == "about" then
+  elseif row.kind == "comment" then
     return side == row.side and row.text or ""
   elseif row.kind == "gap" then
     return ("  ⋯ %d lines hidden"):format(row.to - row.from + 1)
