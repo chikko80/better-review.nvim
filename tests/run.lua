@@ -2916,7 +2916,8 @@ end)
 test("marks of single changes: they move along, and the same change twice is two", function()
   local marks, store, id = require("better-review.marks"), require("better-review.store"), "host/x/changes!1"
   local function changes_of(file)
-    return diff.without_space(file).changes
+    local changes = diff.name(file, diff.without_space(file).changes)
+    return changes, #changes
   end
   local function load(old, new, sha)
     local file = { path = "a", old_path = "a", status = "M", old_sha = "1", new_sha = sha, old_lines = vim.split(old, " "), new_lines = vim.split(new, " ") }
@@ -4615,10 +4616,10 @@ test("closed tests: one line for all of them, which counts until it is marked", 
   local code = numbered(40):gsub("line (%d+)", "local l%1") .. "-- tests\n" .. numbered(40):gsub("line (%d+)", "local t%1")
   local view = local_review("fold", { ["a.lua"] = code, ["tests/b.lua"] = "local b = 1\n" }, {
     ["a.lua"] = code:gsub("local l5\n", "local code\n"):gsub("local t5\n", "local one\n"):gsub("local t30\n", "local two\nlocal three\n"),
-    ["tests/b.lua"] = "local b = 2\n",
+    ["tests/b.lua"] = "local b = 20\n",
     ["new.lua"] = "local new = 1\n-- tests\nlocal t = 1\n",
   })
-  local off = { "a.lua [M]", "local code", "local one", "local two", "local three", "new.lua [A]", "local new = 1", "-- tests", "local t = 1", "tests/b.lua [M]", "local b = 2" }
+  local off = { "a.lua [M]", "local code", "local one", "local two", "local three", "new.lua [A]", "local new = 1", "-- tests", "local t = 1", "tests/b.lua [M]", "local b = 20" }
   eq(shown_rows(view), off)
   local first = vim.api.nvim_buf_get_lines(0, 0, -1, false)
   keys("gg/local two<CR>\\t")
@@ -4661,6 +4662,60 @@ test("closed tests: one line for all of them, which counts until it is marked", 
   eq(view.files[1].reviewed, true)
   tests_.modules.lua = nil
   done("fold_tests")
+end)
+
+test("changes of comments are hidden, but not those that do something", function()
+  local lines = {}
+  for i = 1, 80 do
+    lines[i] = "local l" .. i .. " = " .. i
+  end
+  lines[10], lines[30], lines[50] = "-- ten", "-- thirty", "---@diagnostic disable"
+  local before = table.concat(lines, "\n") .. "\n"
+  local view = local_review("comments", { ["a.lua"] = before, ["b.lua"] = "-- one\nlocal b = 1\n", ["c.lua"] = "local a = = 1\n-- one\n" }, {
+    ["a.lua"] = before:gsub("%-%- ten", "-- 10\n\n-- ten"):gsub("%-%- thirty\nlocal l31 = 31", "-- 30\n-- why\nlocal l31 = 0 -- new"):gsub("diagnostic disable", "diagnostic enable"),
+    ["b.lua"] = "-- two two\nlocal b = 1\n",
+    ["c.lua"] = "local a = = 1\n-- two two\n",
+  })
+  local a = view.files[1]
+  local off = { "a.lua [M]", "-- 10", "", "-- 30", "-- why", "local l31 = 0 -- new", "---@diagnostic enable", "b.lua [M]", "-- two two", "c.lua [M]", "-- two two" }
+  eq(shown_rows(view), off)
+  keys("\\/")
+  local on = { "a.lua [M]", "⋯ 1 comment line hidden", "⋯ 3 comment lines hidden", "local l31 = 0 -- new", "---@diagnostic enable", "▶ b.lua [M] ✓ only comments · 2 changed lines", "c.lua [M]", "-- two two" }
+  eq(shown_rows(view), on)
+  eq({ #view:to_review(a), view.files[2].reviewed, view.files[3].reviewed }, { 2, true, false })
+  keys("gg)")
+  eq(line(), "local l31 = 0 -- new")
+  keys("m")
+  eq({ line(), view:progress(a) }, { "---@diagnostic enable", "1/2" })
+  keys("m")
+  eq(a.reviewed, true)
+  view:go_to_file(a)
+  keys("r")
+  eq(shown_rows(view), on)
+  keys("gg/3 comment lines<CR><CR>")
+  eq(vim.list_slice(shown_rows(view), 1, 6), { on[1], on[2], "-- 30", "-- why", "local l31 = 0 -- new", "---@diagnostic enable" })
+  assert(view:go_to_line("a.lua", 10, 0, "-- 10") and line() == "-- 10")
+  for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file }) do
+    layout(view)
+    view:close_again("hide_comments")
+    view:set_threads(thread_at("a.lua", 33, false)) -- on "-- why"
+    assert(vim.tbl_contains(shown_rows(view), "-- why") and not vim.tbl_contains(shown_rows(view), "-- 30"), vim.inspect(shown_rows(view)))
+    view:set_threads(thread_at("a.lua", 33, true))
+    assert(vim.tbl_contains(shown_rows(view), "⋯ 3 comment lines hidden · 1 comment"), vim.inspect(shown_rows(view)))
+    assert(view:go_to_thread("t") and line():find("Ann", 1, true), line())
+    view:set_threads({})
+    layout(view)
+  end
+  view.opened = {}
+  keys("\\/")
+  eq(shown_rows(view), off)
+  done("hide_comments")
+
+  local only = require("better-review.only_comments")
+  local function lines_of(old, new, change)
+    return only.lines({ path = "a.c", old_path = "a.c", status = "M", old_lines = diff.lines(old), new_lines = diff.lines(new), changes = { change } }, change)
+  end
+  eq(lines_of("int a;\nint b;\n", "/*\nint a;\n*/\nint b;\n", { old = 1, old_n = 0, new = 1, new_n = 1 }), nil) -- the code below it is gone
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()

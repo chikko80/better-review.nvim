@@ -3,7 +3,6 @@
 -- commits make is another version, so a file has a list of them. Single changes are in there too, by their key
 -- (see diff.name): those stay when something else in the file changes.
 local store = require("better-review.store")
-local diff = require("better-review.diff")
 local M = {}
 local NOT = "not " -- before a version: the user wants to read it, though it was skipped
 local CHANGE = "change " -- before the key of a single change
@@ -18,11 +17,13 @@ local function versions(mark)
 end
 
 ---Why nobody has to read the file, if the user wants such files skipped
+---@param changes table[] those that are to be read
+---@param total integer all that are shown
 ---@return string?
-local function reason(file)
+local function reason(file, changes, total)
   if vim.g.review_skip_moved_files == true and file.status == "R" and file.old_sha == file.new_sha then
     return "only moved"
-  elseif vim.g.review_skip_comment_only == true and require("better-review.only_comments").check(file) then
+  elseif vim.g.review_skip_comment_only == true and require("better-review.only_comments").check(file) or #changes == 0 and total > 0 then
     return "only comments"
   end
 end
@@ -40,17 +41,20 @@ end
 
 ---Sets `reviewed` on the files that are, and `skipped` on those that count as that by themselves: it says why.
 ---`marked` has the keys of the single changes that are reviewed; all of them: the file is too.
----@param changes_of? fun(file: table): table[] those that are shown
+---@param changes_of? fun(file: table): table[], integer those that are to be read, and how many are shown
 function M.load(id, files, changes_of)
   local marks = store.read(id)
   for _, file in ipairs(files) do
     local list = versions(marks[file.path])
     file.marked = marked(list)
-    local changes = changes_of and next(file.marked) and diff.name(file, changes_of(file)) or {}
+    local changes, total = {}, 0
+    if changes_of then
+      changes, total = changes_of(file)
+    end
     file.reviewed = vim.tbl_contains(list, version(file)) or #changes > 0 and vim.iter(changes):all(function(change)
       return file.marked[change.key] ~= nil
     end)
-    file.skipped = not file.reviewed and reason(file) or nil
+    file.skipped = not file.reviewed and reason(file, changes, total) or nil
     file.reviewed = file.reviewed or file.skipped ~= nil and not vim.tbl_contains(list, NOT .. version(file))
   end
 end

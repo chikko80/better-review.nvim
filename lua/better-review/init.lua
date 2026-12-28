@@ -25,7 +25,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "hide_drafts", "hide_commits",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -145,7 +145,7 @@ function Review:toggle_reviewed_change()
     here[change.key] = true
   end
   local on = not (file.reviewed or file.marked[row.key])
-  for _, change in ipairs(self.view:changes(file)) do
+  for _, change in ipairs(self.view:to_review(file)) do
     if file.reviewed then
       changes[change.key] = true -- the others stay reviewed
     end
@@ -316,7 +316,7 @@ end
 function Review:show_files(files, version)
   self.shown = version
   marks.load(self.id, files, function(file)
-    return self.view:changes(file)
+    return self.view:to_review(file)
   end)
   for _, file in ipairs(files) do
     local folded, opened = self.view.folded, self.view.opened
@@ -1345,6 +1345,9 @@ keys = {
     view:toggle_hide_reviewed()
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
+  { "n", "toggle_comments", function(view)
+    view.review:toggle_rule("hide_comments", "Hide changes of comments")
+  end, "hide changes of code comments / show them" },
   { "n", "toggle_tests", function(view)
     view.review:toggle_rule("fold_tests", "Close tests")
   end, "close tests to one line / show them" },

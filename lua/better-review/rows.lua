@@ -12,7 +12,8 @@ local M = {}
 ---@param ignore_space boolean? lines with other spaces only are not changed
 ---What is one row, unless there is an open thread in it. `changes`: those of a file, `marked`: whether one is reviewed and
 ---closed, `tests`: a name for the closed tests that one is in, if it is
----@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?) }?
+---`comments`: the lines of a change that are only a comment, if those are hidden (see only_comments.lines)
+---@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?), comments: (fun(file: table, change: table): table?) }?
 function M.build(files, unfolded, folded, comments, one_column, about, ignore_space, rules)
   comments = comments or function()
     return {}
@@ -100,6 +101,28 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
     local old, new, next_change = 1, 1, 1
     local jumped -- over closed tests, maybe into or behind the next hunks
 
+    ---A row for the lines of a change that are only a comment, if those are hidden. One with an open thread is not.
+    ---@return table? lines that are not shown
+    local function push_comments(change, found)
+      local lines, at, threads, count = { old = {}, new = {} }, { old = change.old, old_n = 0, new = change.new, new_n = 0 }, {}, 0
+      for _, side in ipairs({ "old", "new" }) do
+        for line = change[side], change[side] + change[side .. "_n"] - 1 do
+          local inside = found[side][line] and threads_in({ old = line, old_n = side == "old" and 1 or 0, new = line, new_n = side == "new" and 1 or 0 })
+          if inside then
+            lines[side][line], threads = true, vim.tbl_extend("force", threads, inside)
+            if at[side .. "_n"] == 0 then
+              at[side], at[side .. "_n"] = line, 1
+            end
+            count = count + (file[side .. "_lines"][line]:find("%S") and 1 or 0)
+          end
+        end
+      end
+      if count > 0 then
+        push_closed(threads, { what = "comments", at = at, hidden = lines, count = count, key = not found.all and change.key or nil, opens = "comments " .. change.key })
+        return lines
+      end
+    end
+
     ---One row for all changes of a test module, from the next change on
     ---@return boolean? done
     local function push_tests()
@@ -116,10 +139,16 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
       at.new_n = changes[last].new + changes[last].new_n - at.new
       local threads = threads_in(at)
       if threads then
-        local all, open, lines = vim.list_slice(changes, next_change, last), nil, 0
+        local all, open, lines, only_comments = vim.list_slice(changes, next_change, last), nil, 0, true
         for _, change in ipairs(all) do
           lines = lines + change.old_n + change.new_n
-          open = open or not (file.marked and file.marked[change.key]) and change.key or nil
+          if not (rules.comments(file, change) or {}).all then
+            only_comments = false
+            open = open or not (file.marked and file.marked[change.key]) and change.key or nil
+          end
+        end
+        if only_comments then
+          return -- those are hidden anyway
         end
         push_closed(threads, { what = "tests", at = at, changes = all, lines = lines, change = open ~= nil, key = open or first.key, opens = name })
         old, new, next_change = at.old + at.old_n, at.new + at.new_n, last + 1
@@ -146,11 +175,19 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
         if is_next and push_tests() then
           -- goes on behind them
         elseif is_next then
-          local threads = rules and rules.marked(file, change) and threads_in(change)
+          local found = rules and rules.comments(file, change)
+          local threads = rules and not (found and found.all) and rules.marked(file, change) and threads_in(change)
           if threads then
             push_closed(threads, { what = "reviewed", at = change, key = change.key, opens = change.key })
           end
           local pairs_ = threads and {} or diff.pair(file, change)
+          local hidden = found and not threads and push_comments(change, found)
+          if hidden then
+            pairs_ = vim.iter(pairs_):map(function(pair)
+              local left = { not hidden.old[pair[1]] and pair[1] or nil, not hidden.new[pair[2]] and pair[2] or nil }
+              return next(left) and left or nil
+            end):totable()
+          end
           for _, side in ipairs(one_column and { "old", "new" } or {}) do
             for _, pair in ipairs(pairs_) do
               local line = pair[side == "old" and 1 or 2]
@@ -210,6 +247,9 @@ function M.text(row, side)
     if row.what == "tests" then
       text = (row.change and "  ▶ tests" or "  ✓ tests reviewed") .. counted(#row.changes, "change") .. counted(row.lines, "changed line")
     end
+    if row.what == "comments" then
+      text = ("  ⋯ %d comment line%s hidden"):format(row.count, row.count == 1 and "" or "s")
+    end
     return text .. (row.comments and counted(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
@@ -225,7 +265,12 @@ end
 
 ---Whether a closed row stands for this line
 function M.hides(row, side, line)
-  return row.kind == "closed" and line ~= nil and row.at[side] <= line and line < row.at[side] + row.at[side .. "_n"]
+  if row.kind ~= "closed" or line == nil then
+    return false
+  elseif row.what == "comments" then
+    return row.hidden[side][line] == true
+  end
+  return row.at[side] <= line and line < row.at[side] + row.at[side .. "_n"]
 end
 
 ---The row that shows the same as `wanted` (a row of an earlier build), or the closest one in its file.

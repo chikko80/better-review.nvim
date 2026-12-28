@@ -5,6 +5,7 @@
 local colors = require("better-review.colors")
 local diff = require("better-review.diff")
 local rows = require("better-review.rows")
+local only_comments = require("better-review.only_comments")
 local syntax = require("better-review.syntax")
 local tests = require("better-review.tests")
 local threads = require("better-review.threads")
@@ -370,6 +371,19 @@ function View:changes(file)
   return diff.name(file, vim.g.review_fold_tests == true and tests.split(file, changed) or changed.changes)
 end
 
+---The changes that somebody has to read
+---@return table[]
+---@return integer how many there are in all
+function View:to_review(file)
+  local all = self:changes(file)
+  if vim.g.review_hide_comments ~= true then
+    return all, #all
+  end
+  return vim.tbl_filter(function(change)
+    return not (only_comments.lines(file, change) or {}).all
+  end, all), #all
+end
+
 ---What the top line says about the whole review
 function View:badges()
   local _, i = self:only_file()
@@ -550,7 +564,7 @@ function View:progress(file)
   if file.reviewed or not next(file.marked or {}) then
     return
   end
-  local changes = self:changes(file)
+  local changes = self:to_review(file)
   local count = #vim.tbl_filter(function(change)
     return file.marked[change.key]
   end, changes)
@@ -913,6 +927,8 @@ function View:widths()
   return self:comment_width() .. " " .. (old and api.nvim_win_is_valid(old) and api.nvim_win_get_width(old) or 0)
 end
 
+local closes = { fold_tests = "tests ", hide_comments = "comments " } -- setting -> how its names in `opened` start
+
 ---Forgets what the user has opened of the things that a setting closes
 ---@param name string the setting
 function View:close_again(name)
@@ -922,7 +938,7 @@ function View:close_again(name)
     end
     local opened = self.opened[file.path]
     for what in pairs(type(opened) == "table" and opened or {}) do
-      if name == "fold_tests" and vim.startswith(what, "tests ") then
+      if closes[name] and vim.startswith(what, closes[name]) then
         opened[what] = nil
       end
     end
@@ -963,6 +979,9 @@ function View:render(before)
     end,
     marked = function(file, change)
       return file.marked and file.marked[change.key] and not self:is_opened(file, change.key)
+    end,
+    comments = function(file, change)
+      return vim.g.review_hide_comments == true and not self:is_opened(file, "comments " .. change.key) and only_comments.lines(file, change) or nil
     end,
     tests = function(file, change)
       local module = vim.g.review_fold_tests == true and tests.module(file, change)
