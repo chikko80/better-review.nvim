@@ -5061,7 +5061,7 @@ test("warnings: what is found, and what is only moved or changed", function()
   eq(found(file("a.py", two, "s = 'x # noqa'\nimport b  # noqa: F401\n")), { "new # noqa new 2" }) -- no test file
 end)
 
-test("warnings: the lines on top, the way to the places, and off", function()
+test("warnings: the lines in the file list, the way to the places, and off", function()
   local risks = require("better-review.risks")
   local before = { ["a.lua"] = numbered(40, { [20] = "test_one" }), ["b_test.lua"] = numbered(20), ["c.lua"] = numbered(20) }
   local after = { ["a.lua"] = numbered(40, { [20] = "x" }), ["b_test.lua"] = numbered(20, { [9] = "danger!" }), ["c.lua"] = numbered(20, { [5] = "danger!", [15] = "y" }) }
@@ -5084,7 +5084,7 @@ test("warnings: the lines on top, the way to the places, and off", function()
   view.folded = { ["b_test.lua"] = "auto" }
   view:render()
   local function top()
-    return vim.iter(view.all):map(function(row) return row.risk and row.kind == "about" and vim.trim(row.text) or nil end):totable()
+    return vim.tbl_filter(function(l) return l:find("^!") end, vim.tbl_map(vim.trim, vim.split(list_text(), "\n")))
   end
   local function at()
     local row = view:row()
@@ -5094,27 +5094,33 @@ test("warnings: the lines on top, the way to the places, and off", function()
     layout(view)
     view.folded["b_test.lua"], view.only = "auto", "a.lua"
     view:render()
-    eq(top(), { "! 1 test removed", "! 2 new unwrap() / expect() / panic!" })
+    eq(top(), { "! 1 test removed", "! 2 new unwrap() / panic!" })
+    assert(list_text():find("M a.lua !\n", 1, true), list_text())
     keys("gg]w")
     eq(at(), { "a.lua", "line", "test removed" })
     keys("]w")
     eq(at(), { "b_test.lua", "line", "new unwrap()" })
-    keys("]w]w")
+    keys("]w")
     eq(at(), { "c.lua", "line", "new panic!" })
     view.folded["b_test.lua"] = "auto"
     view:render()
     keys("[w")
     eq(at(), { "b_test.lua", "line", "new unwrap()" })
-    keys("2[w")
+    keys("[w")
     eq(at(), { "a.lua", "line", "test removed" })
     view.folded["b_test.lua"] = "auto"
     view:render()
-    keys("ggj<CR>")
+    vim.api.nvim_set_current_win(view.win.files)
+    keys("gg/! 2 new<CR><CR>")
     eq(at(), { "b_test.lua", "line", "new unwrap()" })
+    keys("]w]w") -- goes on at the top
+    eq(at(), { "a.lua", "line", "test removed" })
+    keys("[w")
+    eq(at(), { "c.lua", "line", "new panic!" })
     vim.cmd("redraw")
     layout(view)
   end
-  keys("mgg]w]w") -- reviewed: the change is closed to one line
+  keys("[wmgg]w]w") -- reviewed: the change is closed to one line
   eq(at(), { "b_test.lua", "line", "new unwrap()" })
   eq(calls, 1)
   risks.find, vim.g.review_risk_warnings = find, nil

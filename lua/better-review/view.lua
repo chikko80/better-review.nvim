@@ -160,7 +160,7 @@ local function draw_row(view, win, buf, lnum)
     return
   end
   local side = side_of(view, buf, row)
-  if row.same or row.risk and row.kind ~= "about" then
+  if row.same or row.risk then
     draw_hint(view, win, buf, lnum, row, side)
   end
   if row.kind == "line" then
@@ -536,7 +536,8 @@ local function title_of(view, win, on_top)
   end
   local line = view.win.commits and " " or "─"
   if win == view.win.files then
-    return ("%%*%s %%#ReviewMuted#%s · %d %%*"):format(line, view.map and "Map · files" or "Files", #view.files)
+    local warnings = #view.risks > 0 and ("%%#ReviewYellow#! %d "):format(#view.risks) or ""
+    return ("%%*%s %%#ReviewMuted#%s · %d %s%%*"):format(line, view.map and "Map · files" or "Files", #view.files, warnings)
   end
   ---@param used integer columns of the other things in the line
   local function badges(used)
@@ -702,6 +703,16 @@ function View:render_files()
     table.insert(lines, " " .. info[1] .. (info.counts and hidden > 0 and (", %d hidden"):format(hidden) or ""))
     table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
   end
+  local with_risk = {}
+  for _, risk in ipairs(self.risks) do
+    with_risk[risk.file] = true
+  end
+  for _, line in ipairs(risks.lines(self.risks)) do
+    table.insert(lines, " " .. line.text)
+    table.insert(marks, { #lines - 1, 0, #lines[#lines], "ReviewYellow" })
+    self.items[#lines] = { risk = line.risk }
+  end
+  table.insert(lines, #self.risks > 0 and "" or nil)
   if self.map then
     self:render_map(lines, marks)
   end
@@ -723,6 +734,10 @@ function View:render_files()
         local text = lines[lnum + 1]
         lines[lnum + 1] = ("%s (%d)"):format(text, open[item.file.path])
         table.insert(marks, { lnum, #text, #lines[lnum + 1], "ReviewYellow" })
+      end
+      if with_risk[item.file] then
+        lines[lnum + 1] = lines[lnum + 1] .. " !"
+        table.insert(marks, { lnum, #lines[lnum + 1] - 1, #lines[lnum + 1], "ReviewYellow" })
       end
       table.insert(marks, { lnum, #indent, from, item.file.reviewed and "ReviewGreen" or "ReviewMuted" })
       if item.file.reviewed then
@@ -1135,22 +1150,17 @@ function View:comment_width()
   return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - numbers - 2)
 end
 
----The rows of the description, and the warnings. Side by side they go over both halves.
+---The rows of the description. Side by side it goes over both halves.
 function View:about_rows(width)
-  local function build(room)
-    local about = vim.g.review_description_on_top and description.rows(self.description, room, self.description_open) or {}
-    local warnings = #self.risks > 0 and risks.rows(self.risks) or {}
-    if #about > 0 and #warnings > 0 then
-      table.insert(about, { kind = "about", text = "", marks = {} })
-    end
-    return vim.list_extend(about, warnings)
+  if not vim.g.review_description_on_top then
+    return {}
   end
   local old = not self.one_column and self.win.old
   if not (old and api.nvim_win_is_valid(old)) then
-    return build(width)
+    return description.rows(self.description, width, self.description_open)
   end
   local left = math.max(1, api.nvim_win_get_width(old) - NUMBERS_WIDTH)
-  local about = build(left + 1 + NUMBERS_WIDTH + width)
+  local about = description.rows(self.description, left + 1 + NUMBERS_WIDTH + width, self.description_open)
   description.split(about, { { "old", left }, { "divider", 1 }, { "numbers", NUMBERS_WIDTH } })
   return about
 end
@@ -1421,7 +1431,7 @@ local function is_open_change(list, i)
 end
 
 local function is_warning(list, i)
-  return list[i].risk and list[i].kind == "line"
+  return list[i].risk
 end
 
 local jumps = { file = is_header, to_review = is_to_review, change = is_change, open_change = is_open_change, comment = is_comment, warning = is_warning }
@@ -1438,7 +1448,7 @@ function View:jump(what, step)
   end
   lnum = lnum + self.offset
   for _ = 1, vim.v.count1 do
-    local i = lnum
+    local i, again = lnum, what ~= "warning" -- those go on at the other end, once
     repeat
       if hidden[what] and self.all[i][hidden[what]] and (step == 1 or i ~= lnum) then -- in a closed file or change
         local count = #self.all
@@ -1451,6 +1461,9 @@ function View:jump(what, step)
         i = step == 1 and i - 1 or i + #self.all - count + 1 -- before and behind what is there now
       end
       i = i + step
+      if not self.all[i] and not again then
+        i, again = step == 1 and 1 or #self.all, true
+      end
     until not self.all[i] or matches(self.all, i)
     lnum = self.all[i] and i or lnum
   end
@@ -1642,7 +1655,7 @@ end
 function View:toggle()
   local row = self:row()
   if row and row.kind == "about" then
-    return row.risk and self:go_to_risk(row.risk) or self:toggle_description()
+    return self:toggle_description()
   elseif row and row.thread then
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
@@ -1667,7 +1680,9 @@ function View:toggle()
     return self:render()
   end
   local item = api.nvim_get_current_win() == self.win.files and self.items[api.nvim_win_get_cursor(0)[1]]
-  if item and self.map then
+  if item and item.risk then
+    return self:go_to_risk(item.risk)
+  elseif item and self.map then
     return self:open_map_item(item)
   elseif item and item.dir then
     local cursor = api.nvim_win_get_cursor(0)

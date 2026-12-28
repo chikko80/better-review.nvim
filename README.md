@@ -259,8 +259,8 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file or change: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |
 | `]s` `[s` | `next_in_stack` `prev_in_stack` | next, previous merge request of the [stack](#stacks), in place of this one |
-| `]w` `[w` | `next_warning` `prev_warning` | next, previous place of a [warning](#warnings), also in a closed file, test or change: that one opens. Only with the setting `risk_warnings` |
-| `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a reviewed change: show it; on a comment or a long description: open or close it; on a [warning](#warnings) above the review: go to the first place of it; in the file list: go to the file, open or close the folder (a mouse click does the same) |
+| `]w` `[w` | `next_warning` `prev_warning` | next, previous place of a [warning](#warnings), also in a closed file, test or change: that one opens. After the last one it goes on with the first. Only with the setting `risk_warnings` |
+| `Enter` | `open` | whole file, or only its changes; on the name of a reviewed or generated file: open or close it; on a "lines hidden" row: show that part; on a reviewed change: show it; on a comment or a long description: open or close it; in the file list: go to the file, open or close the folder (a mouse click does the same); on a [warning](#warnings) there: go to the first place of it |
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. The marks are only on this computer, GitLab and GitHub do not know them |
 | `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. Where no change is, `m` goes to the next one that is not reviewed. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. This takes the place of vim's `m` for bookmarks |
@@ -364,7 +364,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `definition_shows_uses` | `false` | `true`: `gd` on a definition lists what uses it, see [LSP support](#lsp-support). |
 | `same_changes` | `false` | `true`: a change that is there more than once says so, and `M` marks all of them, see [Less to read](#less-to-read). |
 | `undo_marks` | `false` | `true`: `u` takes back the last marks, see [Keys](#keys). |
-| `risk_warnings` | `false` | `true`: what is easy to miss is listed above the review, like removed tests, see [Warnings](#warnings). |
+| `risk_warnings` | `false` | `true`: what is easy to miss is listed above the files, like removed tests, see [Warnings](#warnings). |
 | `hide_comments` | `false` | `true`: changes of code comments are not shown, see [Less to read](#less-to-read). `\/` switches it, and from then on its last choice counts. |
 | `fold_tests` | `false` | `true`: tests are closed to one line, see [Less to read](#less-to-read). `\t` switches it, and from then on its last choice counts. |
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
@@ -418,15 +418,15 @@ All of this is off until you turn it on. The top line has a word for each that i
 
 ### Warnings
 
-With `risk_warnings = true`, lines above the first file say what should not be missed, but only what there is:
+With `risk_warnings = true`, lines at the top of the file list say what should not be missed, but only what there is:
 
 ```
 ! 1 test removed
 ! 2 checks removed from tests
-! 3 new unwrap() / expect() / panic!
+! 3 new unwrap() / panic!
 ```
 
-`Enter` on such a line goes to the first place, `]w` and `[w` go through all of them. The place itself has a small `! test removed` behind the line. It works in Rust and Python, if their treesitter parser is installed:
+`Enter` on such a line goes to the first place, `]w` and `[w` go through all of them. A file with one has a yellow `!` in the list, and the title of the list says how many there are. The place itself has a small `! test removed` behind the line. It works in Rust and Python, if their treesitter parser is installed:
 
 - **Test removed**: no test in the shown changes has its name now. A moved test does not count, and neither does a renamed one, as far as its name or its lines are similar.
 - **Test turned off**: `#[ignore]`, or `skip` or `xfail` of pytest, on a test that was there before without it.

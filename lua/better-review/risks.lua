@@ -6,13 +6,13 @@ local syntax = require("better-review.syntax")
 local tests = require("better-review.tests")
 local M = {}
 
----In the order of the lines above the review
+---In the order of the lines in the file list, which has little room
 ---@type { [1]: string, [2]: string, [3]: string? }[] kind, how one is called, how more are called
 M.kinds = {
   { "removed", "test removed", "tests removed" },
   { "off", "test turned off", "tests turned off" },
   { "check", "check removed from tests", "checks removed from tests" },
-  { "crash", "new unwrap() / expect() / panic!" },
+  { "crash", "new unwrap() / panic!" },
   { "unsafe", "new unsafe" },
   { "ignore", 'new "ignore this warning"' },
 }
@@ -410,21 +410,20 @@ function M.find(files)
   return out
 end
 
----The lines above the review: how many there are of each kind
+---The lines in the file list: how many there are of each kind
 ---@param list table[] see find
----@return table[] rows, like those of description.lua; `risk`: the first one of the kind
-function M.rows(list)
-  local rows = {}
+---@return { text: string, risk: table }[] risk: the first one of the kind
+function M.lines(list)
+  local lines = {}
   for _, kind in ipairs(M.kinds) do
     local all = vim.tbl_filter(function(risk)
       return risk.kind == kind[1]
     end, list)
     if #all > 0 then
-      local text = ("  ! %d %s"):format(#all, #all > 1 and kind[3] or kind[2])
-      table.insert(rows, { kind = "about", text = text, marks = { { from = 0, to = #text, group = "ReviewYellow" } }, risk = all[1] })
+      table.insert(lines, { text = ("! %d %s"):format(#all, #all > 1 and kind[3] or kind[2]), risk = all[1] })
     end
   end
-  return rows
+  return lines
 end
 
 return M
