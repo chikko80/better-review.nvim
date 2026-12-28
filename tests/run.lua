@@ -1717,7 +1717,7 @@ test("zo shows one file, and every jump goes on in the others", function()
   view:go_to_place({})
 
   view.files[1].reviewed = true -- as r does
-  view:marked(view.files[1])
+  view:marked({ view.files[1] })
   eq(at(), { "2.lua", "2.lua [A]" })
   view:show({ view.files[1], view.files[3] }) -- other commits, without this file
   eq(at()[1], "1.lua top")
@@ -1743,7 +1743,7 @@ test("reviewed files can be hidden, and nothing gets stuck on them", function()
   local function mark(f, on)
     f.reviewed, view.revealed[f.path] = on, nil
     view:render_files()
-    view:marked(f)
+    view:marked({ f })
   end
   view.info = { { "reviewed", "ReviewMuted", counts = true } }
   view:show(list)
@@ -4447,7 +4447,7 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   reopen({ resolve = { "X", "<leader>x" }, list_comments = false, reviewed = "a", toggle_spaces = "\\s", nonsense = "k" })
   assert(said("there is no nonsense"))
   eq({ does("X"), does("\\x"), does("x"), does("A") }, { "comment is resolved (folds it) / open again", "comment is resolved (folds it) / open again" })
-  eq({ does("a"), does("a", "x") }, { "file is reviewed / not reviewed", "ask Claude about the selected lines" })
+  eq({ does("a"), does("a", "x") }, { "file or folder is reviewed / not reviewed", "ask Claude about the selected lines" })
   eq({ does("\\s"), does("\\w") }, { "ignore changes of spaces only / show them" })
   local keymap = require("better-review.keys")
   eq({ keymap.show("resolve"), keymap.show("list_comments"), keymap.show("list_merge"), keymap.show("toggle_spaces") }, { "X", "(no key)", "Ctrl-Shift-m", "\\s" })
@@ -5170,6 +5170,49 @@ test("code map: m ticks off one function, deleted ones have a name, and how many
   vim.g.review_undo_marks = nil
   done("map")
   vim.opt.rtp:remove(site)
+end)
+
+test("r on a folder in the file list marks all files in it, also in its subfolders", function()
+  local before, after = {}, {}
+  for _, path in ipairs({ "a.lua", "src/b.lua", "src/deep/c.lua", "src/deep/d.lua", "src2/e.lua" }) do
+    before[path], after[path] = "old\n", "new one\n"
+  end
+  local view = local_review("folder_marks", before, after)
+  local function reviewed()
+    return table.concat(vim.tbl_map(function(file) return file.reviewed and file.path:match("(%w)%.lua") or "" end, view.files))
+  end
+  local function on_folder(name)
+    vim.api.nvim_set_current_win(view.win.files)
+    for lnum, item in pairs(view.items) do
+      if item.name == name then
+        vim.api.nvim_win_set_cursor(0, { lnum, 0 })
+      end
+    end
+    eq(line():find(name, 1, true) ~= nil, true)
+  end
+  vim.g.review_undo_marks = true
+  messages = {}
+  on_folder("deep/")
+  keys("r")
+  eq({ reviewed(), said("Reviewed: 2 files in src/deep/"), vim.trim(line()) }, { "cd", true, "▼ deep/" }) -- stays there
+  on_folder("src/")
+  keys("<CR>r") -- closed, and a part of it is reviewed: the rest too, but not src2
+  eq({ reviewed(), said("Reviewed: 1 file in src/"), vim.trim(line()) }, { "bcd", true, "▶ src/" })
+  eq({ view.folded["src/b.lua"], view.folded["src2/e.lua"] }, { "auto", nil })
+  keys("r") -- all were: none is
+  eq(reviewed(), "")
+  keys("u") -- one step for all of them
+  eq(reviewed(), "bcd")
+  keys("u")
+  eq(reviewed(), "cd")
+  keys("<CR>")
+  view:toggle_hide_reviewed()
+  on_folder("src/")
+  keys("r") -- the folder is gone: goes on with the next file
+  eq({ reviewed(), vim.trim(line()) }, { "bcd", "▢ M e.lua" })
+  view:toggle_hide_reviewed()
+  vim.g.review_undo_marks = nil
+  done("folder_marks")
 end)
 
 test("u takes back the last marks, one step for each key press", function()

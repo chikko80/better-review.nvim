@@ -122,12 +122,9 @@ function Review:set_folder(folder)
   self:show_info()
 end
 
-function Review:toggle_reviewed()
-  local file = self.view:file()
-  if not file then
-    return warn("There is no file here")
-  end
-  local changes, on = {}, not file.reviewed
+---What a mark of the whole file says, see marks.set_all
+function Review:whole_mark(file, on)
+  local changes = {}
   local lists = { self.view:changes(file) }
   if not on then
     vim.list_extend(lists, { file.changes, diff.without_space(file).changes })
@@ -137,8 +134,32 @@ function Review:toggle_reviewed()
       changes[change.key] = on
     end
   end
-  self:mark({ { file = file, reviewed = on, changes = changes } })
-  self.view:marked(file)
+  return { file = file, reviewed = on, changes = changes }
+end
+
+---Marks the file under the cursor as reviewed, or takes the mark away. On a folder in the file list: all files in it,
+---and only if all of them are marked it takes the marks away.
+function Review:toggle_reviewed()
+  local file = self.view:file()
+  local files, dir = { file }, nil
+  if not file then
+    files, dir = self.view:folder()
+  end
+  if #files == 0 then
+    return warn("There is no file here")
+  end
+  local open = vim.tbl_filter(function(one)
+    return not one.reviewed
+  end, files)
+  local on = #open > 0
+  files = on and open or files
+  self:mark(vim.tbl_map(function(one)
+    return self:whole_mark(one, on)
+  end, files))
+  self.view:marked(files)
+  if dir then -- a closed folder does not show it
+    vim.notify(("%s: %d file%s in %s/"):format(on and "Reviewed" or "Not reviewed anymore", #files, #files == 1 and "" or "s", dir))
+  end
 end
 
 ---Marks the change under the cursor as reviewed, or takes the mark away; on closed tests all of theirs. With all of them the file is reviewed.
@@ -1554,7 +1575,7 @@ keys = {
   { "n", "open", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description; goes to a warning" },
   { "n", "reviewed", function(view)
     view.review:toggle_reviewed()
-  end, "file is reviewed / not reviewed" },
+  end, "file or folder is reviewed / not reviewed" },
   { "n", "reviewed_change", function(view)
     view.review:toggle_reviewed_change()
   end, "change is reviewed / not reviewed" },

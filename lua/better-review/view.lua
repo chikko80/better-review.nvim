@@ -1505,6 +1505,17 @@ function View:file()
   return row and row.file or item and item.file or nil
 end
 
+---All files in the folder under the cursor in the file list, also in the folders in it, and those that are hidden
+---@return table[] files none if there is no folder
+---@return string? path
+function View:folder()
+  local item = not self.map and api.nvim_get_current_win() == self.win.files and self.items[api.nvim_win_get_cursor(0)[1]]
+  local dir = item and item.dir or nil
+  return dir and vim.tbl_filter(function(file)
+    return vim.startswith(file.path, dir .. "/")
+  end, self.files) or {}, dir
+end
+
 ---Goes to the line above a file that is shown
 ---@param mark boolean? see reach()
 function View:go_to_file(file, mark)
@@ -1515,19 +1526,26 @@ function View:go_to_file(file, mark)
   end
 end
 
----After a file was marked as reviewed, or not anymore: folds or unfolds it, and goes on to the next one to review.
-function View:marked(file)
-  self.opened[file.path] = file.reviewed or nil
-  if not file.reviewed then
-    self.folded[file.path] = false
-  elseif not self:open_threads()[file.path] then -- else there is still something to do in it
-    self.folded[file.path] = "auto"
+---After files were marked as reviewed, or not anymore: folds or unfolds them, and goes on to the next one to review.
+---@param files table[] at least one, all marked or all not
+function View:marked(files)
+  local open = self:open_threads()
+  for _, file in ipairs(files) do
+    self.opened[file.path] = file.reviewed or nil
+    if not file.reviewed then
+      self.folded[file.path] = false
+    elseif not open[file.path] then -- else there is still something to do in it
+      self.folded[file.path] = "auto"
+    end
   end
   self:render()
+  local file = files[#files]
   if not file.reviewed then
     return
   end
-  local hidden = self:is_hidden(file)
+  local hidden = vim.iter(files):all(function(one)
+    return self:is_hidden(one, open)
+  end)
   local first, following, passed
   for _, other in ipairs(self.files) do
     passed = passed or other == file
