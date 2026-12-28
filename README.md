@@ -372,6 +372,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `grey_unfolded` | `true` | Lines unfolded with `Enter` are grey. `false`: normal syntax colors. `\g` switches it, and from then on its last choice counts. |
 | `one_file` | `false` | `true`: reviews show one file at a time. `\o` switches it, and from then on its last choice counts. |
 | `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
+| `preview_files` | `false` | `true`: moving in the file list (`j`, `k`, a search) shows the file under the cursor in the code. The cursor stays in the list, `Enter` goes to the file, and `Ctrl-o` there goes back to where you were before. |
 | `hide_drafts` | `false` | In the overview: `true` hides drafts. `Ctrl-d` switches it, and from then on its last choice counts. |
 | `closed_list` | `false` | In the overview: `true` lets `Ctrl-t` switch to the merge requests that are merged or closed, the last changed first, and back. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100. |
 | `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |

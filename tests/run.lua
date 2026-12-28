@@ -1102,6 +1102,60 @@ test("a click in the file list goes to the file, or closes the folder", function
   stop()
 end)
 
+test("moving in the file list shows the file under the cursor, if the setting is on", function()
+  local child, lua, stop = second_nvim()
+  lua([=[
+    vim.opt.rtp:prepend(...)
+    view = require("better-review.view").open("test", { { "n", "<C-o>", function(v) v:go_back() end, "" } })
+    local files = {}
+    for i, path in ipairs({ "a.lua", "dir/b.lua", "dir/c.lua", "d.lua" }) do
+      files[i] = { path = path, old_path = path, status = "A", added = 2, removed = 0, old_lines = {}, new_lines = { "1 " .. path, "2 " .. path },
+        hunks = { { old = 1, old_n = 0, new = 1, new_n = 2 } }, changes = { { old = 1, old_n = 0, new = 1, new_n = 2 } } }
+    end
+    view:show(files)
+    vim.api.nvim_set_current_win(view.win.new)
+  ]=], root)
+  ---Presses keys, and says where the code is then, and in which window the cursor
+  local function press(input, want)
+    vim.rpcrequest(child, "nvim_input", input)
+    local got
+    vim.wait(2000, function()
+      got = lua([=[
+        local win = vim.api.nvim_get_current_win()
+        return { vim.api.nvim_buf_get_lines(view.buf.new, vim.api.nvim_win_get_cursor(view.win.new)[1] - 1, vim.api.nvim_win_get_cursor(view.win.new)[1], false)[1],
+          win == view.win.files and vim.trim(vim.api.nvim_get_current_line()) or "code" }
+      ]=])
+      return vim.deep_equal(got, want)
+    end, 10)
+    eq({ input, got }, { input, want })
+  end
+  press("/2 dir.b<CR>", { "2 dir/b.lua", "code" })
+  local function to_list() lua("vim.api.nvim_set_current_win(view.win.files)") end
+  local function to_code() lua("vim.api.nvim_set_current_win(view.win.new)") end
+  to_list()
+  press("", { "2 dir/b.lua", "▢ A b.lua" })
+  press("j", { "2 dir/b.lua", "▢ A c.lua" }) -- not without the setting
+  press("k", { "2 dir/b.lua", "▢ A b.lua" })
+  to_code()
+  lua("vim.g.review_preview_files = true")
+  for i, side in ipairs({ "new", "old", "new", "old" }) do -- the half where Ctrl-o is pressed
+    if i == 3 then
+      lua("view:toggle_one_file()")
+    end
+    to_list()
+    press("", { "2 dir/b.lua", "▢ A b.lua" }) -- only coming there moves nothing
+    press("j", { "dir/c.lua [A]", "▢ A c.lua" })
+    press("j", { "d.lua [A]", "▢ A d.lua" })
+    press("k", { "dir/c.lua [A]", "▢ A c.lua" })
+    press("k", { "dir/b.lua [A]", "▢ A b.lua" })
+    press("k", { "dir/b.lua [A]", "▼ dir/" }) -- a folder: stays
+    press("k", { "a.lua [A]", "▢ A a.lua" })
+    lua("vim.api.nvim_set_current_win(view.win[...])", side)
+    press("<C-o>", { "2 dir/b.lua", "code" }) -- one step back for all of it
+  end
+  stop()
+end)
+
 test("a jump keeps both sides together", function()
   local child, lua, stop = second_nvim()
   lua([=[

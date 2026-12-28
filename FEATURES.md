@@ -52,6 +52,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Close tests to one line (the setting `fold_tests`), not in tuicr's list
 - Skip files that were only moved (the setting `skip_moved_files`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
+- Show the file under the cursor of the file list (the setting `preview_files`), not in tuicr's list
 - Merged and closed ones in the overview (the setting `closed_list`, `Ctrl-t`), not in tuicr's list
 - Stacks: together in the overview, and a key to the next one (`]s`), not in tuicr's list
 - Show whether it can be merged, or what is in the way, not in tuicr's list

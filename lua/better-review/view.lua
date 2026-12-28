@@ -1526,6 +1526,33 @@ function View:go_to_file(file, mark)
   end
 end
 
+---After the cursor has moved in the file list: the code shows the file under it. Ctrl-o in the code goes back to where
+---it was before all that.
+function View:preview()
+  local lnum = api.nvim_win_get_cursor(0)[1]
+  if vim.g.review_preview_files ~= true or self.map or api.nvim_get_current_win() ~= self.win.files or lnum == self.list_line then
+    return
+  end
+  self.list_line = lnum
+  local file = self.items[lnum] and self.items[lnum].file
+  if not file or file == self.current then
+    return
+  end
+  local steps = #self.back
+  if not self.previewing and not self.one_file then
+    for _, side in ipairs({ "old", "new" }) do
+      if self.win[side] then
+        api.nvim_win_call(self.win[side], function() vim.cmd("normal! m'") end)
+      end
+    end
+  end
+  self:go_to_file(file)
+  if self.previewing then
+    self.back[steps + 1] = nil
+  end
+  self.previewing = true
+end
+
 ---After files were marked as reviewed, or not anymore: folds or unfolds them, and goes on to the next one to review.
 ---@param files table[] at least one, all marked or all not
 function View:marked(files)
@@ -2570,6 +2597,12 @@ function M.open(title, keys, box_keys, whole)
       self:follow_cursor()
     end)
   end
+  on("BufEnter", { buffer = self.buf.files }, function()
+    self.previewing, self.list_line = false, api.nvim_win_get_cursor(0)[1] -- only coming here moves nothing
+  end)
+  on("CursorMoved", { buffer = self.buf.files }, function()
+    self:preview()
+  end)
   on({ "BufLeave", "BufWinLeave" }, { buffer = self.buf.new }, function()
     if api.nvim_get_current_win() == self.win.new then
       self:save_position()
