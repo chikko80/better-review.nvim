@@ -6,6 +6,7 @@ local colors = require("better-review.colors")
 local diff = require("better-review.diff")
 local rows = require("better-review.rows")
 local syntax = require("better-review.syntax")
+local tests = require("better-review.tests")
 local threads = require("better-review.threads")
 local description = require("better-review.description")
 
@@ -166,7 +167,7 @@ local function draw_row(view, win, buf, lnum)
     draw_header(view, buf, lnum, row, side)
   end
   if row.kind ~= "blank" then
-    mark_row(win, buf, lnum, row.kind == "header" and "ReviewHeader" or "ReviewMuted")
+    mark_row(win, buf, lnum, row.kind == "header" and "ReviewHeader" or row.what == "tests" and row.change and "ReviewBlue" or "ReviewMuted")
   end
 end
 
@@ -363,6 +364,12 @@ function View:changed(file)
   return self.ignore_space and diff.without_space(file) or file
 end
 
+---The changes that are shown, with their keys
+function View:changes(file)
+  local changed = self:changed(file)
+  return diff.name(file, vim.g.review_fold_tests == true and tests.split(file, changed) or changed.changes)
+end
+
 ---What the top line says about the whole review
 function View:badges()
   local _, i = self:only_file()
@@ -543,7 +550,7 @@ function View:progress(file)
   if file.reviewed or not next(file.marked or {}) then
     return
   end
-  local changes = diff.name(file, self:changed(file).changes)
+  local changes = self:changes(file)
   local count = #vim.tbl_filter(function(change)
     return file.marked[change.key]
   end, changes)
@@ -906,6 +913,29 @@ function View:widths()
   return self:comment_width() .. " " .. (old and api.nvim_win_is_valid(old) and api.nvim_win_get_width(old) or 0)
 end
 
+---Forgets what the user has opened of the things that a setting closes
+---@param name string the setting
+function View:close_again(name)
+  for _, file in ipairs(self.files) do
+    if name == "fold_tests" and tests.is_file(file.path) and not file.reviewed then
+      self.folded[file.path] = nil
+    end
+    local opened = self.opened[file.path]
+    for what in pairs(type(opened) == "table" and opened or {}) do
+      if name == "fold_tests" and vim.startswith(what, "tests ") then
+        opened[what] = nil
+      end
+    end
+  end
+end
+
+---Whether the user has opened something that would be closed
+---@param name string see `opens` in rows.build
+function View:is_opened(file, name)
+  local opened = self.opened[file.path]
+  return opened == true or opened ~= nil and opened[name] == true
+end
+
 ---@param before table? the row to stay on, if not the one under the cursor
 function View:render(before)
   self:save_position()
@@ -927,10 +957,19 @@ function View:render(before)
     return vim.iter(at(...)):map(function(thread)
       return threads.rows(thread, width, self:is_closed(thread), vim.g.review_comment_style)
     end):flatten():totable()
-  end, self.one_column, about, self.ignore_space, function(file, change)
-    local opened = self.opened[file.path]
-    return file.marked and file.marked[change.key] and opened ~= true and not (opened and opened[change.key])
-  end)
+  end, self.one_column, about, self.ignore_space, {
+    changes = function(file)
+      return self:changes(file)
+    end,
+    marked = function(file, change)
+      return file.marked and file.marked[change.key] and not self:is_opened(file, change.key)
+    end,
+    tests = function(file, change)
+      local module = vim.g.review_fold_tests == true and tests.module(file, change)
+      local name = module and "tests " .. module
+      return name and not self:is_opened(file, name) and name or nil
+    end,
+  })
   if self.message then
     self.all = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   elseif #self.visible == 0 and #self.files > 0 then
@@ -1072,7 +1111,7 @@ local function is_change(list, i)
   while list[before] and list[before].kind == "comment" do
     before = before - 1
   end
-  return list[i].change and not (list[before] and list[before].change)
+  return list[i].change and not (list[before] and list[before].change and list[before].key == list[i].key)
 end
 
 local function is_comment(list, i)
@@ -1101,16 +1140,14 @@ function View:jump(what, step)
     local i = lnum
     repeat
       if what == "comment" and self.all[i].comments and (step == 1 or i ~= lnum) then -- in a closed file or change
-        local file, key = self.all[i].file, self.all[i].key
-        if key then
-          self:open_change(self.all[i])
+        local count = #self.all
+        if self.all[i].kind == "closed" then
+          self:open_closed(self.all[i])
         else
-          self.folded[file.path] = false
+          self.folded[self.all[i].file.path] = false
           self:render()
         end
-        while step == -1 and self.all[i + 1] and self.all[i + 1].file == file and (not key or self.all[i + 1].key == key) do
-          i = i + 1
-        end
+        i = step == 1 and i - 1 or i + #self.all - count + 1 -- before and behind what is there now
       end
       i = i + step
     until not self.all[i] or matches(self.all, i)
@@ -1178,12 +1215,12 @@ function View:marked(file)
   end
 end
 
----Shows the lines of a reviewed change again; it stays reviewed
----@param row table of the kind "marked"
-function View:open_change(row)
+---Shows the lines that are closed to one row. A reviewed change stays reviewed.
+---@param row table of the kind "closed"
+function View:open_closed(row)
   local path = row.file.path
   self.opened[path] = self.opened[path] or {}
-  self.opened[path][row.key] = true
+  self.opened[path][row.opens] = true
   self:render()
 end
 
@@ -1298,14 +1335,14 @@ function View:toggle()
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
   end
-  if row and row.kind == "marked" then
-    return self:open_change(row)
+  if row and row.kind == "closed" then
+    return self:open_closed(row)
   elseif row and row.file then
     local path = row.file.path
     if self.folded[path] then
       self.folded[path] = false
       self.opened[path] = row.file.reviewed or self.opened[path]
-    elseif row.kind == "header" and (row.file.reviewed or diff.is_generated(row.file)) then
+    elseif row.kind == "header" and (row.file.reviewed or tests.starts_closed(row.file)) then
       self.folded[path] = true -- as it was before Enter
     elseif row.kind == "gap" then
       self:unfold(row)
@@ -1447,9 +1484,7 @@ function View:go_to_line(path, line, col, text)
   end
   local function find()
     for lnum, row in ipairs(self.all) do
-      local at = row.at
-      if row.file == file and (row.new == line or row.kind == "gap" and row.from <= line and line <= row.to
-        or at and at.new <= line and line < at.new + at.new_n) then
+      if row.file == file and (row.new == line or row.kind == "gap" and row.from <= line and line <= row.to or rows.hides(row, "new", line)) then
         return lnum, row
       end
     end
@@ -1458,13 +1493,14 @@ function View:go_to_line(path, line, col, text)
   if not row then
     return false
   end
-  if row.kind == "gap" then
-    self:unfold(row)
-    self:render()
-    lnum = find()
-  elseif row.kind == "marked" then
-    self:open_change(row)
-    lnum = find()
+  while row.kind == "gap" or row.kind == "closed" do -- in closed tests there may be another one
+    if row.kind == "gap" then
+      self:unfold(row)
+      self:render()
+    else
+      self:open_closed(row)
+    end
+    lnum, row = find()
   end
   api.nvim_set_current_win(self.win.new)
   self:reach(lnum, math.max(1, lnum - math.floor(api.nvim_win_get_height(0) / 2)), col, true) -- after render(), which moves lines
@@ -1489,11 +1525,15 @@ function View:go_to_thread(id)
   end
   self.closed_threads[id] = false
   self:render()
-  for _, row in ipairs(self.all) do
-    if row.threads and row.threads[id] then
-      self:open_change(row)
-      break
-    end
+  local function closed()
+    return vim.iter(self.all):find(function(row)
+      return row.threads and row.threads[id]
+    end)
+  end
+  local row = closed()
+  while row do -- in closed tests there may be another one
+    self:open_closed(row)
+    row = closed()
   end
   for lnum, row in ipairs(self.all) do
     if row.thread and row.thread.id == id then
@@ -1522,14 +1562,14 @@ function View:place(now)
     side, line = row.side or "new", not row.thread.outdated and row.thread.line or nil
   elseif row.kind ~= "header" then
     local file = row.file
-    while row and row.file == file and row.kind ~= "line" and row.kind ~= "marked" do -- what is below "lines hidden"
+    while row and row.file == file and row.kind ~= "line" and row.kind ~= "closed" do -- what is below "lines hidden"
       lnum = lnum + 1
       row = self.rows[lnum]
     end
     if not row or row.file ~= file then
       return { path = file.path, side = side, line = #(file.new_lines or {}), left = left or nil, above = above }
     end
-    if row.kind == "marked" then
+    if row.kind == "closed" then
       side = row.at.new_n > 0 and "new" or "old"
       line = row.at[side]
     else

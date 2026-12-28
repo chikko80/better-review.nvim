@@ -1770,6 +1770,16 @@ test("files that were only moved are marked, until the user takes it away", func
   vim.g.review_skip_moved_files = nil
 end)
 
+test("which files are tests", function()
+  local is_file = require("better-review.tests").is_file
+  for _, path in ipairs({ "tests/a.rs", "x/test/a.lua", "a/cart_test.go", "test_cart.py", "a/cart.test.ts", "cart.spec.js", "cart_spec.rb", "src/tests.rs" }) do
+    assert(is_file(path), path)
+  end
+  for _, path in ipairs({ "src/latest/a.rs", "contest.rs", "src/test_util.rs", "attest.py", "a/testing.lua" }) do
+    assert(not is_file(path), path)
+  end
+end)
+
 test("files where only comments changed are marked, until the user takes it away", function()
   local marks, id = require("better-review.marks"), "host/x/only-comments!1"
   local function load(on, new_sha)
@@ -4548,6 +4558,109 @@ on_github("a review from start to end", function()
   end
   keys("q")
   vim.cmd.cd(repo)
+end)
+
+---Opens a review of local changes in a new project
+---@param before table<string, string> the files in the last commit
+---@param after table<string, string> the files on disk
+---@return table view
+local function local_review(name, before, after)
+  local dir = vim.uv.fs_realpath(temp) .. "/" .. name
+  vim.fn.mkdir(dir)
+  sh(dir, "git", "init", "-qb", "main")
+  for path, text in pairs(before) do
+    write(dir .. "/" .. path, text)
+  end
+  commit(dir, "base")
+  for path, text in pairs(after) do
+    write(dir .. "/" .. path, text)
+  end
+  vim.cmd.cd(dir)
+  vim.cmd("Review local")
+  wait("local review", function() return list_text():find("reviewed: ", 1, true) ~= nil end)
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  return view
+end
+local function done(setting)
+  keys("q")
+  vim.g["review_" .. setting] = nil
+  local store = require("better-review.store")
+  local toggled = store.read("settings")
+  toggled[setting] = nil
+  store.write("settings", nil, toggled)
+  vim.cmd.cd(repo)
+end
+---What the new half says, without the unchanged lines; both halves have to be equally long
+local function shown_rows(view)
+  eq(view.one_column or #vim.api.nvim_buf_get_lines(view.buf.old, 0, -1, false) == vim.api.nvim_buf_line_count(view.buf.new), true)
+  return vim.iter(view.all):map(function(row)
+    if row.kind == "header" or row.kind == "closed" or row.kind == "comment" or row.change then
+      return vim.trim(rows.text(row, row.kind == "line" and rows.side(row) or row.side or "new"))
+    end
+  end):totable()
+end
+local function thread_at(path, line_, resolved)
+  return { { id = "t", path = path, side = "new", line = line_, resolved = resolved, notes = { { author = "Ann", at = "", body = "why?" } } } }
+end
+
+test("closed tests: one line for all of them, which counts until it is marked", function()
+  local tests_ = require("better-review.tests")
+  tests_.modules.lua = { hint = "-- tests", find = function(_, source) -- there may be no parser for Rust here
+    for i, text in ipairs(diff.lines(source)) do
+      if text == "-- tests" then
+        return { { i, #diff.lines(source) } }
+      end
+    end
+  end }
+  local code = numbered(40):gsub("line (%d+)", "local l%1") .. "-- tests\n" .. numbered(40):gsub("line (%d+)", "local t%1")
+  local view = local_review("fold", { ["a.lua"] = code, ["tests/b.lua"] = "local b = 1\n" }, {
+    ["a.lua"] = code:gsub("local l5\n", "local code\n"):gsub("local t5\n", "local one\n"):gsub("local t30\n", "local two\nlocal three\n"),
+    ["tests/b.lua"] = "local b = 2\n",
+    ["new.lua"] = "local new = 1\n-- tests\nlocal t = 1\n",
+  })
+  local off = { "a.lua [M]", "local code", "local one", "local two", "local three", "new.lua [A]", "local new = 1", "-- tests", "local t = 1", "tests/b.lua [M]", "local b = 2" }
+  eq(shown_rows(view), off)
+  local first = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  keys("gg/local two<CR>\\t")
+  local closed = { "a.lua [M]", "local code", "▶ tests · 2 changes · 5 changed lines", "new.lua [A]", "local new = 1", "▶ tests · 1 change · 2 changed lines", "▶ tests/b.lua [M] · 2 changed lines" }
+  eq(shown_rows(view), closed)
+  eq(vim.trim(line()), closed[3]) -- where the line went
+  keys("gg))")
+  eq(vim.trim(line()), closed[3])
+  keys("<CR>")
+  eq(line(), "local one")
+  keys("\\t\\t") -- off, and closed again
+  eq(shown_rows(view), closed)
+  assert(view:go_to_line("a.lua", 71, 0, "local two") and line() == "local two")
+  keys("\\t")
+  eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), first)
+  for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file }) do
+    keys("\\t")
+    layout(view)
+    view:set_threads(thread_at("a.lua", 46, false)) -- an open one: only what is behind it is closed
+    assert(vim.tbl_contains(shown_rows(view), "local one") and vim.iter(view.all):any(function(row) return row.thread end))
+    view:set_threads(thread_at("a.lua", 46, true))
+    assert(vim.tbl_contains(shown_rows(view), "▶ tests · 2 changes · 5 changed lines · 1 comment"), vim.inspect(shown_rows(view)))
+    keys("gg]n")
+    assert(line():find("Ann", 1, true), line())
+    view:close_again("fold_tests")
+    view:set_threads(thread_at("a.lua", 46, true))
+    keys("G[n")
+    assert(line():find("Ann", 1, true), line())
+    view:close_again("fold_tests")
+    view:set_threads({})
+    layout(view)
+    keys("\\t")
+  end
+  keys("\\tgg))m")
+  eq({ shown_rows(view)[3], view:progress(view.files[1]) }, { "✓ tests reviewed · 2 changes · 5 changed lines", "2/3" })
+  eq(line(), "local new = 1")
+  keys("gg/tests reviewed<CR>m")
+  eq({ shown_rows(view)[3], view:progress(view.files[1]) }, { closed[3] })
+  keys("mgg)m")
+  eq(view.files[1].reviewed, true)
+  tests_.modules.lua = nil
+  done("fold_tests")
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()

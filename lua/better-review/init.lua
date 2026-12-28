@@ -9,6 +9,7 @@ local keymap = require("better-review.keys")
 local marks = require("better-review.marks")
 local status = require("better-review.status")
 local store = require("better-review.store")
+local tests = require("better-review.tests")
 local view_module = require("better-review.view")
 
 local M = {}
@@ -24,7 +25,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_drafts", "hide_commits",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -120,7 +121,11 @@ function Review:toggle_reviewed()
     return warn("There is no file here")
   end
   local changes, on = {}, not file.reviewed
-  for _, list in ipairs(on and { self.view:changed(file).changes } or { file.changes, diff.without_space(file).changes }) do
+  local lists = { self.view:changes(file) }
+  if not on then
+    vim.list_extend(lists, { file.changes, diff.without_space(file).changes })
+  end
+  for _, list in ipairs(lists) do
     for _, change in ipairs(diff.name(file, list)) do
       changes[change.key] = on
     end
@@ -129,21 +134,26 @@ function Review:toggle_reviewed()
   self.view:marked(file)
 end
 
----Marks the change under the cursor as reviewed, or takes the mark away. With all of them the file is reviewed.
+---Marks the change under the cursor as reviewed, or takes the mark away; on closed tests all of theirs. With all of them the file is reviewed.
 function Review:toggle_reviewed_change()
   local row = self.view:row()
   if not (row and row.key) then
     return warn("There is no change here")
   end
-  local file, changes, all = row.file, {}, true
+  local file, changes, all, here = row.file, {}, true, { [row.key] = true }
+  for _, change in ipairs(row.changes or {}) do
+    here[change.key] = true
+  end
   local on = not (file.reviewed or file.marked[row.key])
-  for _, change in ipairs(diff.name(file, self.view:changed(file).changes)) do
+  for _, change in ipairs(self.view:changes(file)) do
     if file.reviewed then
       changes[change.key] = true -- the others stay reviewed
     end
-    all = all and (change.key == row.key or file.marked[change.key] ~= nil)
+    all = all and (here[change.key] or file.marked[change.key]) ~= nil
   end
-  changes[row.key] = on
+  for key in pairs(here) do
+    changes[key] = on
+  end
   self:mark(file, on and all, changes)
   self.view:marked_change(file, row.key)
 end
@@ -306,7 +316,7 @@ end
 function Review:show_files(files, version)
   self.shown = version
   marks.load(self.id, files, function(file)
-    return self.view:changed(file).changes
+    return self.view:changes(file)
   end)
   for _, file in ipairs(files) do
     local folded, opened = self.view.folded, self.view.opened
@@ -318,7 +328,7 @@ function Review:show_files(files, version)
     if file.reviewed then
       folded[file.path] = "auto" -- opens again if it has open threads, see View:set_threads
     elseif folded[file.path] ~= false then -- false: opened by the user, stays open
-      folded[file.path] = diff.is_generated(file) and "auto" or nil
+      folded[file.path] = tests.starts_closed(file) and "auto" or nil
     end
   end
   local picked = version.picked
@@ -339,6 +349,7 @@ function Review:toggle_rule(name, what)
     return warn("Still loading, try again in a second")
   end
   set(name, vim.g["review_" .. name] ~= true)
+  self.view:close_again(name)
   self:show_files(self.view.files, self.shown)
   vim.notify(("%s: %s"):format(what, vim.g["review_" .. name] and "on" or "off"))
 end
@@ -1334,6 +1345,9 @@ keys = {
     view:toggle_hide_reviewed()
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
+  { "n", "toggle_tests", function(view)
+    view.review:toggle_rule("fold_tests", "Close tests")
+  end, "close tests to one line / show them" },
   { "n", "toggle_moved_files", function(view)
     view.review:toggle_rule("skip_moved_files", "Skip files that only moved")
   end, "files that only moved are reviewed by themselves / not" },

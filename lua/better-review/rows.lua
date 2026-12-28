@@ -10,8 +10,10 @@ local M = {}
 ---@param one_column boolean? the removed lines of a block above the added ones, not next to them
 ---@param about table[]? rows that come first, see description.lua
 ---@param ignore_space boolean? lines with other spaces only are not changed
----@param is_closed? fun(file: table, change: table): boolean? changes that are one row, unless there is an open thread in them
-function M.build(files, unfolded, folded, comments, one_column, about, ignore_space, is_closed)
+---What is one row, unless there is an open thread in it. `changes`: those of a file, `marked`: whether one is reviewed and
+---closed, `tests`: a name for the closed tests that one is in, if it is
+---@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?) }?
+function M.build(files, unfolded, folded, comments, one_column, about, ignore_space, rules)
   comments = comments or function()
     return {}
   end
@@ -38,10 +40,10 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
     end
 
     ---@return table<string, true>? threads by id; nil if one is open
-    local function threads_in(change)
+    local function threads_in(place)
       local found = {}
       for _, side in ipairs({ "old", "new" }) do
-        for line = change[side], change[side] + change[side .. "_n"] - 1 do
+        for line = place[side], place[side] + place[side .. "_n"] - 1 do
           for _, comment in ipairs(comments(file.path, side, line)) do
             if not comment.thread.resolved then
               return
@@ -51,6 +53,13 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
         end
       end
       return found
+    end
+
+    ---A row in place of some lines
+    ---@param fields table `at`: the lines, `opens`: what View.opened calls it
+    local function push_closed(threads, fields)
+      local count = vim.tbl_count(threads)
+      push(vim.tbl_extend("error", { kind = "closed", threads = threads, comments = count > 0 and count or nil }, fields))
     end
 
     ---Unchanged lines outside of the hunks; returns whether the last ones are hidden
@@ -87,24 +96,59 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
     elseif file.binary or #hunks == 0 then
       push({ kind = "note", text = file.binary and "  No text to show (binary or submodule)" or "  No changed lines" })
     end
-    diff.name(file, changed.changes)
+    local changes = rules and rules.changes(file) or diff.name(file, changed.changes)
     local old, new, next_change = 1, 1, 1
+    local jumped -- over closed tests, maybe into or behind the next hunks
+
+    ---One row for all changes of a test module, from the next change on
+    ---@return boolean? done
+    local function push_tests()
+      local first = changes[next_change]
+      local name, last = rules and rules.tests(file, first), next_change
+      if not name then
+        return
+      end
+      while changes[last + 1] and rules.tests(file, changes[last + 1]) == name do
+        last = last + 1
+      end
+      local at = { old = first.old, new = first.new }
+      at.old_n = changes[last].old + changes[last].old_n - at.old
+      at.new_n = changes[last].new + changes[last].new_n - at.new
+      local threads = threads_in(at)
+      if threads then
+        local all, open, lines = vim.list_slice(changes, next_change, last), nil, 0
+        for _, change in ipairs(all) do
+          lines = lines + change.old_n + change.new_n
+          open = open or not (file.marked and file.marked[change.key]) and change.key or nil
+        end
+        push_closed(threads, { what = "tests", at = at, changes = all, lines = lines, change = open ~= nil, key = open or first.key, opens = name })
+        old, new, next_change = at.old + at.old_n, at.new + at.new_n, last + 1
+        jumped = true
+        return true
+      end
+    end
+
     for _, hunk in ipairs(hunks) do
-      if push_context(old, new, hunk.new - new) then
+      local inside = jumped and (hunk.old < old or hunk.new < new)
+      if not inside and push_context(old, new, hunk.new - new) then
         push({
           kind = "hunk",
           text = ("@@ -%d,%d +%d,%d @@"):format(hunk.old, hunk.old_n, hunk.new, hunk.new_n),
           title = hunk.title,
         })
       end
-      old, new = hunk.old, hunk.new
+      if not inside then
+        old, new = hunk.old, hunk.new
+      end
       while new < hunk.new + hunk.new_n or old < hunk.old + hunk.old_n do
-        local change = changed.changes[next_change]
-        if change and change.old == old and change.new == new then
-          local threads = is_closed and is_closed(file, change) and threads_in(change)
+        local change = changes[next_change]
+        local is_next = change and change.old == old and change.new == new
+        if is_next and push_tests() then
+          -- goes on behind them
+        elseif is_next then
+          local threads = rules and rules.marked(file, change) and threads_in(change)
           if threads then
-            local count = vim.tbl_count(threads)
-            push({ kind = "marked", at = change, key = change.key, threads = threads, comments = count > 0 and count or nil })
+            push_closed(threads, { what = "reviewed", at = change, key = change.key, opens = change.key })
           end
           local pairs_ = threads and {} or diff.pair(file, change)
           for _, side in ipairs(one_column and { "old", "new" } or {}) do
@@ -161,8 +205,12 @@ function M.text(row, side)
     end
     return "▶ " .. text .. (file.skipped == "only moved" and "" or counted(row.changed, "changed line"))
       .. (row.comments and counted(row.comments, "comment") or "")
-  elseif row.kind == "marked" then
-    return "  ✓ reviewed" .. counted(row.at.old_n + row.at.new_n, "changed line") .. (row.comments and counted(row.comments, "comment") or "")
+  elseif row.kind == "closed" then
+    local text = "  ✓ reviewed" .. counted(row.at.old_n + row.at.new_n, "changed line")
+    if row.what == "tests" then
+      text = (row.change and "  ▶ tests" or "  ✓ tests reviewed") .. counted(#row.changes, "change") .. counted(row.lines, "changed line")
+    end
+    return text .. (row.comments and counted(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
     return side == "both" and row.text .. " " .. row.title or side == "old" and row.text or row.title
   elseif row.parts then
@@ -175,6 +223,11 @@ function M.text(row, side)
   return row.text or ""
 end
 
+---Whether a closed row stands for this line
+function M.hides(row, side, line)
+  return row.kind == "closed" and line ~= nil and row.at[side] <= line and line < row.at[side] + row.at[side .. "_n"]
+end
+
 ---The row that shows the same as `wanted` (a row of an earlier build), or the closest one in its file.
 ---@return integer?
 function M.find(rows, wanted)
@@ -185,13 +238,13 @@ function M.find(rows, wanted)
       local distance
       if same_thread then
         distance = row.text == wanted.text and 0 or 1
-      elseif wanted.key and row.key == wanted.key and (row.kind == "marked" or wanted.kind == "marked") then
+      elseif wanted.key and row.key == wanted.key and (row.kind == "closed" or wanted.kind == "closed") then
         distance = 0 -- it was closed or opened
-      elseif row.kind == "marked" and wanted.kind == "line" then
-        for _, side in ipairs({ "old", "new" }) do
-          local line = wanted[side] and wanted[side] - row.at[side]
-          distance = line and line >= 0 and line < row.at[side .. "_n"] and 0 or distance
-        end
+      elseif row.kind == "closed" and (wanted.kind == "line" or wanted.kind == "closed") then
+        local at = wanted.at or wanted
+        distance = (M.hides(row, "old", at.old) or M.hides(row, "new", at.new)) and 0 or nil
+      elseif wanted.kind == "closed" and row.kind == "line" then
+        distance = (M.hides(wanted, "old", row.old) or M.hides(wanted, "new", row.new)) and 0 or nil
       elseif wanted.thread and row.kind == "line" and row[wanted.side] == wanted.thread.line then
         distance = 2 -- the comment is gone
       elseif wanted.or_gap and row.kind == "gap" then
