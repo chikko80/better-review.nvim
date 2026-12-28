@@ -18,7 +18,7 @@ local defaults = {
   description = "D", commits = "gc", switch_window = "<Tab>", close = "q", help = "g?",
   toggle_one_column = "<localleader>s", toggle_one_file = "<localleader>o", toggle_reviewed_files = "<localleader>r",
   toggle_spaces = "<localleader>w", toggle_grey = "<localleader>g", toggle_commits = "<localleader>c",
-  toggle_comments = "<localleader>/", toggle_tests = "<localleader>t", toggle_moved_files = "<localleader>f",
+  toggle_comments = "<localleader>/", toggle_tests = "<localleader>t", toggle_moved_files = "<localleader>f", toggle_map = "<localleader>m",
   -- In the box with the commits
   commit_toggle = "<Space>", commit_only = "<CR>", commit_all = "a", commit_leave = { "<Esc>", "<C-o>" },
   -- In the list of merge requests

@@ -282,6 +282,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\o` | `toggle_one_file` | only this file, or all files in one long scroll; remembered. `]f` `[f` and the file list show another file, and the jumps to changes and comments go on in the next one. Comments on the whole merge request are above the first file |
 | `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd` or `Ctrl-o` leads to comes back until you mark it again |
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; remembered |
+| `\m` | `toggle_map` | the [code map](#code-map) in place of the file list; remembered |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `\/` | `toggle_comments` | hide changes of code comments, or show them, see [Less to read](#less-to-read); remembered |
 | `\t` | `toggle_tests` | close tests to one line, or show them, see [Less to read](#less-to-read); remembered |
@@ -353,6 +354,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
 | `hide_drafts` | `false` | In the overview: `true` hides drafts. `Ctrl-d` switches it, and from then on its last choice counts. |
 | `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |
+| `map` | `false` | `true`: the [code map](#code-map) in place of the file list. `\m` switches it, and from then on its last choice counts. |
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
 | `description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
@@ -385,6 +387,12 @@ With [our fork of winbuf.nvim](https://github.com/chikko80/winbuf.nvim) it is al
 Coming back to the terminal tab with the review (if it tells nvim about that) looks for new commits and comments. Your line and the commits you picked stay, and nothing happens while you write a comment.
 
 Opening a review again goes back to the line where you closed it, but what you opened or closed by hand is as at first. If that line is gone, it goes to the closest one.
+
+### Code map
+
+An experiment, and only for Rust: if no Rust file has changed, the file list stays, and `\m` says why. `\m` shows what has changed by name, in place of the file list: first structs, enums, traits and constants, then the functions as a tree. It starts at `main`, and what a function calls is below it, in the order of the calls. Of the functions that did not change, only those on the way to a change are there, in grey: `a › b` means that `a` calls `b`, and `…` that there was no room for all of them: `Enter` gives each its own line, and `za` does that everywhere, or puts all back into one line. `+` is new, `~` changed, `✓` reviewed. `Enter` goes to the code, and the map marks where the cursor is.
+
+It needs the treesitter parser for Rust, and no language server. So it guesses which function a call means, from names and the types that are written down: a way can be wrong or missing. A function is in the map once, also if several call it. What `main` does not reach has its own part, and so have tests (closed at first, `Enter` opens them) and all other changes, by file.
 
 ### Only comments changed
 

@@ -14,6 +14,7 @@ local own_keys = {
 vim.g.review_keys = own_keys
 require("better-review.agents").can_tell = function() return true end -- also where there is no Rex
 
+local user_data = vim.fn.stdpath("data") -- before HOME is another one
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/bin", "p")
 vim.env.XDG_CACHE_HOME, vim.env.XDG_STATE_HOME = temp .. "/cache", temp .. "/state"
@@ -4825,6 +4826,143 @@ test("M marks all changes that are the same", function()
   view:toggle_space() -- the one in c.lua has other spaces, which never count
   eq(hints(), { 3, 3, 3 })
   done("same_changes")
+end)
+
+test("code map: a tree from main, in the order of the calls", function()
+  local function fn(name, first, last, to, more)
+    return vim.tbl_extend("force", { name = name, path = "src/main.rs", first = first, last = last, to = to }, more or {})
+  end
+  local all = {
+    fn("main", 1, 9, { { 9, 3 } }),
+    fn("run", 11, 19, { { 4, 12 }, { 3, 14 }, { 5, 13 } }, { owner = "Shop" }), -- 5: does not change, and leads nowhere
+    fn("pay", 21, 29, { { 6, 22 } }, { owner = "Shop" }),
+    fn("open", 31, 39, {}, { owner = "Door" }),
+    fn("idle", 41, 49, {}),
+    fn("add", 51, 59, {}),
+    fn("nobody", 61, 69, {}),
+    fn("pays", 71, 79, { { 3, 72 } }, { test = true }),
+    fn("start", 91, 92, { { 10, 91 } }), fn("open_shop", 93, 94, { { 11, 93 } }), fn("wait", 95, 96, { { 2, 95 } }),
+  }
+  local lines = vim.split(numbered(90, { "fn main fn run fn open fn pay fn nobody fn pays" }), "\n", { trimempty = true })
+  local function change(line, old_n, new_n)
+    return { old = line, old_n = old_n, new = line, new_n = new_n }
+  end
+  local file = { path = "src/main.rs", old_path = "src/main.rs", status = "M", old_lines = lines, new_lines = lines, marked = {}, reviewed = false,
+    changes = { change(22, 1, 2), change(32, 1, 1), change(51, 0, 9), change(62, 1, 0), change(75, 1, 1), change(85, 0, 1), change(89, 0, 1) } }
+  local map, drawn = require("better-review.map"), {}
+  local others = {
+    { kind = "struct", name = "Door", path = "src/main.rs", first = 84, last = 86 },
+    { kind = "trait", name = "Pays", path = "src/main.rs", first = 20, last = 30 }, -- only a function in it changes
+  }
+  local items = map.build(all, others, { file }, function(f) return f.changes end)
+  local function draw(opened, room)
+    drawn = {}
+    map.draw(items, { Tests = true }, opened, room, function(_, parts)
+      table.insert(drawn, (table.concat(vim.tbl_map(function(part) return part[1] end, parts)):gsub("%s+$", "")))
+    end)
+    return drawn
+  end
+  eq(draw({}, 34)[9], " └ start › … › wait › Shop::run")
+  eq(draw({}, 28)[9], " └ start › … › Shop::run")
+  eq(draw({}, 20)[9], " └ … › Shop::run")
+  local way = vim.iter(items):find(function(item) return item.way end)
+  eq(vim.list_slice(draw({ [way.id] = true }, 20), 9, 13), { " └ start", "   › open_shop", "   › wait", "   › Shop::run", "   ├ ~ Door::open +1 -1" })
+  draw({}, 80)
+  eq(drawn, {
+    " + new  ~ changed  ✓ reviewed  a › b: a calls b, not changed",
+    " …  more steps: Enter opens them, zf opens or closes all",
+    "", " ▼ Types and constants (1)", " + struct Door +1",
+    "", " ▼ What calls what, from main (3)",
+    " main of src/main.rs", " └ start › open_shop › wait › Shop::run", "   ├ ~ Door::open +1 -1", "   └ ~ Shop::pay +2 -1", "     └ + add +9",
+    "", " ▼ No way from main found (1)", " ~ nobody -1",
+    "", " ▼ Other changes (1)", " ~ main.rs  src/",
+    "", " ▶ Tests (1)",
+  })
+end)
+
+test("code map: which function calls which, in Rust", function()
+  local parser = vim.fs.joinpath(user_data, "site", "parser", "rust.so")
+  if not vim.uv.fs_stat(parser) then
+    return io.write("(no parser for Rust, skipped) ")
+  end
+  vim.treesitter.language.add("rust", { path = parser })
+  local calls = require("better-review.calls")
+  local found, fields = calls.functions([[
+struct Shop { door: Arc<Mutex<Door>>, names: Vec<String> }
+impl Shop {
+    fn run(&mut self, cash: &Cash) {
+        self.door.lock().open();
+        tokio::select! { _ = self.pay(1) => {} }
+        cash.open();
+        self.names.join(",");
+        helper::<u8>();
+    }
+    async fn pay(&self, _: u8) { Self::new(); }
+    fn new() {}
+}
+impl Door { fn open(&self) {} }
+impl Cash { fn open(&self) {} fn join(&self) {} }
+impl Gate for Door { fn shut(&self) {} }
+trait Gate { fn shut(&self) {} }
+fn helper<T>() {}
+fn close(gate: &impl Gate) { gate.shut(); Cash::new(1).join(); }
+#[test]
+fn works() { helper::<u8>(); }
+]])
+  for _, fn in ipairs(found) do
+    fn.path = "src/lib.rs"
+  end
+  local got = {}
+  for _, fn in ipairs(calls.link(found, { ["src/lib.rs"] = fields })) do
+    got[(fn.owner or "") .. "." .. fn.name] = #fn.to > 0 and vim.tbl_map(function(to)
+      return (found[to[1]].owner or "") .. "." .. found[to[1]].name .. " " .. to[2]
+    end, fn.to) or nil
+    eq(fn.test or false, fn.name == "works")
+  end
+  for _, to in pairs(got) do
+    table.sort(to)
+  end
+  eq(got, { ["Shop.run"] = { ".helper 8", "Cash.open 6", "Door.open 4", "Shop.pay 5" }, ["Shop.pay"] = { "Shop.new 10" }, [".works"] = { ".helper 20" }, [".close"] = { "Cash.join 18", "Door.shut 18", "Gate.shut 18" } })
+end)
+
+test("code map: in place of the file list, but only for Rust", function()
+  local site = vim.fs.joinpath(user_data, "site")
+  if not vim.uv.fs_stat(site .. "/parser/rust.so") then
+    return io.write("(no parser for Rust, skipped) ")
+  end
+  vim.opt.rtp:append(site)
+  local function has(text) return list_text():find(text, 1, true) ~= nil end
+  local rust, map = "fn main() {\n    run();\n}\n\nfn run() {}\n", require("better-review.map")
+
+  messages = {}
+  local_review("map1", { ["a.py"] = "a = 1\n" }, { ["a.py"] = "a = 20\n" })
+  keys("\\m")
+  assert(said("only knows Rust") and has("M a.py"))
+  eq(vim.g.review_map, nil)
+  keys("q")
+  messages, vim.g.review_map = {}, true -- turned on in another review: here it only stays with the files
+  local_review("map2", { ["a.py"] = "a = 1\n" }, { ["a.py"] = "a = 20\n" })
+  assert(not said("only knows Rust") and has("M a.py"))
+  keys("q")
+
+  local_review("map3", { ["a.py"] = "a = 1\n", ["src/main.rs"] = rust }, { ["a.py"] = "a = 20\n", ["src/main.rs"] = rust:gsub("run%(%) {}", "run() { new() }") .. "\nfn new() {}\n" })
+  wait("map", function() return has("main of") end)
+  assert(has("~ run +1 -1") and has("+ new +") and has("~ a.py"), list_text())
+  keys("\\m")
+  assert(has("M main.rs") and not has("main of"))
+  eq(vim.g.review_map, false)
+  keys("\\m")
+  assert(has("main of"))
+  keys("\\mq")
+
+  local fetch = map.fetch
+  map.fetch = function(_, _, cb) cb("broken") end
+  local_review("map4", { ["src/main.rs"] = rust }, { ["src/main.rs"] = rust .. "\n" .. rust:gsub("main", "other") })
+  keys("\\m")
+  assert(said("broken") and has("M main.rs"), list_text())
+  map.fetch = fetch
+  done("map")
+  vim.opt.rtp:remove(site)
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()

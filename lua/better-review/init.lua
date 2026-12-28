@@ -25,7 +25,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "hide_drafts", "hide_commits", "map",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -372,6 +372,7 @@ function Review:show_files(files, version)
   end
   local picked = version.picked
   self.view.part = version.new and "new since you told an agent" or picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
+  self.view:show_map(self.wants_map and #files > 0 and not require("better-review.map").problem(files))
   self.view:show(files, #files == 0 and (self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
   if self.start and #files > 0 then
     self.view:go_to_place(self.start)
@@ -379,6 +380,56 @@ function Review:show_files(files, version)
   end
   self:show_info()
   self:show_threads()
+  self:load_map()
+end
+
+---Reads which function calls which, for the code map
+function Review:load_map()
+  local head = self.shown and self.shown.head
+  if not self.view.map or not head or self.map_head == head then
+    return
+  end
+  self.map_head = head
+  self.view:set_functions(nil)
+  require("better-review.map").fetch(self.repo.root, head, function(err, all)
+    if self.view.closed or self.map_head ~= head then
+      return
+    elseif err then
+      self.map_head = nil -- the next try reads it again
+      self.view:show_map(false)
+      return vim.notify(err, vim.log.levels.ERROR)
+    end
+    self.view:set_functions(all)
+  end)
+end
+
+---The code map in place of the file list, or back. Stays with the files, and says why, if there can be no map.
+function Review:toggle_map()
+  local on = not self.view.map
+  if on and not self.shown then
+    return warn("The changes are still loading, try again in a moment")
+  end
+  local problem = on and require("better-review.map").problem(self.view.files)
+  if problem then
+    return vim.notify(problem, vim.log.levels.ERROR)
+  end
+  self.wants_map = on
+  set("map", on)
+  self.view:show_map(on)
+  self:load_map()
+end
+
+---Shows a function that the review does not change
+function Review:open_function(fn)
+  if not self.folder.path then
+    return warn(self.folder.err or "The folder is still being prepared, try again in a moment")
+  end
+  local path = vim.fs.joinpath(self.folder.path, fn.path)
+  local ok, lines = pcall(vim.fn.readfile, path)
+  if not ok then
+    return warn("Not in the review's folder: " .. path)
+  end
+  self:go_to({ path = path, line = math.min(fn.first, #lines), lines = lines, col = 0 })
 end
 
 ---Switches a setting that says what has to be read, and shows the files again
@@ -1397,6 +1448,9 @@ keys = {
   { "n", "toggle_moved_files", function(view)
     view.review:toggle_rule("skip_moved_files", "Skip files that only moved")
   end, "files that only moved are reviewed by themselves / not" },
+  { "n", "toggle_map", function(view)
+    view.review:toggle_map()
+  end, "code map: the changed functions in the order they are called / file list (Rust)" },
   { "n", "next_in_stack", step_in_stack(1), "next merge request of the stack, it builds on this one" },
   { "n", "prev_in_stack", step_in_stack(-1), "the merge request before in the stack" },
   { "n", "definition", function(view)
@@ -1475,6 +1529,10 @@ local function create(title, fields)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
+  review.wants_map = vim.g.review_map == true
+  view.open_function = function(fn)
+    review:open_function(fn)
+  end
   local answers = assert(vim.uv.new_fs_poll()) -- an agent may write some
   answers:start(drafts.file(review.id), 1000, vim.schedule_wrap(function()
     if not view.closed and not vim.deep_equal(drafts.all(review.id), review.shown_drafts) then

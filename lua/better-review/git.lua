@@ -26,6 +26,8 @@ local function with_objects(folders)
   return #folders > 0 and { GIT_ALTERNATE_OBJECT_DIRECTORIES = table.concat(folders, ":") } or nil
 end
 
+M.objects_env = with_objects
+
 ---Root of the checkout, and the host and project path of its remote: origin, but on GitHub upstream if there is one. Then
 ---origin is the user's fork, and the pull requests are not there.
 function M.repo(dir)

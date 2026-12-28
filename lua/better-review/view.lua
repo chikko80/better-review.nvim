@@ -4,6 +4,7 @@
 -- and the old half follow it: they are opened next to that window, and closed when it shows something else.
 local colors = require("better-review.colors")
 local diff = require("better-review.diff")
+local map = require("better-review.map")
 local rows = require("better-review.rows")
 local only_comments = require("better-review.only_comments")
 local syntax = require("better-review.syntax")
@@ -13,7 +14,7 @@ local description = require("better-review.description")
 
 local api = vim.api
 local ns = api.nvim_create_namespace("better-review")
-local FILES_WIDTH = 34
+local FILES_WIDTH, MAP_WIDTH = 34, 80
 local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
 local TITLE = "%!v:lua.require'better-review.view'.title()"
@@ -501,7 +502,7 @@ local function title_of(view, win, on_top)
   end
   local line = view.win.commits and " " or "─"
   if win == view.win.files then
-    return ("%%*%s %%#ReviewMuted#Files · %d %%*"):format(line, #view.files)
+    return ("%%*%s %%#ReviewMuted#%s · %d %%*"):format(line, view.map and "Map · files" or "Files", #view.files)
   end
   ---@param used integer columns of the other things in the line
   local function badges(used)
@@ -667,7 +668,10 @@ function View:render_files()
     table.insert(lines, " " .. info[1] .. (info.counts and hidden > 0 and (", %d hidden"):format(hidden) or ""))
     table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
   end
-  for _, item in ipairs(tree_items(self.visible, self.closed_dirs)) do
+  if self.map then
+    self:render_map(lines, marks)
+  end
+  for _, item in ipairs(self.map and {} or tree_items(self.visible, self.closed_dirs)) do
     local indent = " " .. ("  "):rep(item.depth)
     local lnum = #lines
     self.items[lnum + 1] = item
@@ -706,8 +710,112 @@ function View:render_files()
   self:show_current()
 end
 
+---The code map in place of the file list, see map.lua
+function View:render_map(lines, marks)
+  if not self.functions then
+    table.insert(lines, " " .. "Reading the code…")
+    return table.insert(marks, { #lines - 1, 0, #lines[#lines], "ReviewMuted" })
+  end
+  self.map_items = self.map_items or map.build(self.functions.functions, self.functions.others, self.files, function(file)
+    return (self:changes(file))
+  end)
+  local win = self.win.files
+  local room = win and api.nvim_win_is_valid(win) and api.nvim_win_get_width(win) or MAP_WIDTH
+  map.draw(self.map_items, self.closed_titles, self.opened_ways, room, function(item, parts)
+    local text = ""
+    for _, part in ipairs(parts) do
+      if part[2] then
+        table.insert(marks, { #lines, #text, #text + #part[1], part[2] })
+      end
+      text = text .. part[1]
+    end
+    table.insert(lines, text)
+    self.items[#lines] = item
+  end)
+end
+
+---@param all table? the functions and types of the code that is shown, see map.fetch
+function View:set_functions(all)
+  self.functions, self.map_items = all, nil
+  self:render_files()
+end
+
+---The line of the map with the code under the cursor
+---@return integer?
+---@return boolean? in_function
+function View:map_line()
+  local lnum = self.win.new and api.nvim_win_is_valid(self.win.new) and api.nvim_win_get_cursor(self.win.new)[1]
+  local row = lnum and self.rows[lnum]
+  if not (row and row.file) then
+    return
+  end
+  local line = row.new or row.pair and row.pair[2] or row.from or row.at and row.at.new
+  local best, outside
+  for at, item in pairs(self.items) do
+    local fn = item.fn
+    if fn and fn.file == row.file and line and fn.first <= line and line <= fn.last and not (best and self.items[best].fn.first > fn.first) then
+      best = at
+    elseif item.outside and item.file == row.file then
+      outside = at
+    end
+  end
+  return best or outside, best ~= nil
+end
+
+function View:show_map_line()
+  local buf, lnum, in_function = self.buf.files, self:map_line()
+  if self.current_mark then
+    api.nvim_buf_del_extmark(buf, ns, self.current_mark)
+    self.current_mark = nil
+  end
+  if lnum then
+    self.current_mark = api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { line_hl_group = "ReviewCurrent" })
+    if in_function and self.win.files and api.nvim_get_current_win() ~= self.win.files then -- else it would leave the tree
+      api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
+    end
+  end
+end
+
+---How wide the file list or the map is; a small split needs its room for code
+function View:files_width(total)
+  return math.min(self.map and MAP_WIDTH or FILES_WIDTH, math.floor(total * (self.map and 0.4 or 0.25)))
+end
+
+---Gives the file list or the map its width, and both halves the same of the rest
+function View:size_files()
+  local total = 0
+  for _, name in ipairs(self.one_column and { "files", "new" } or { "files", "old", "new" }) do
+    total = total + api.nvim_win_get_width(self.win[name])
+  end
+  self:keep_sizes(function()
+    local width = self:files_width(total)
+    api.nvim_win_set_width(self.win.files, width)
+    if self.win.old then
+      api.nvim_win_set_width(self.win.old, math.floor((total - width - 1) / 2))
+    end
+  end)
+end
+
+---The code map in place of the file list, or back
+---@param on boolean
+function View:show_map(on)
+  if self.map == on then
+    return
+  end
+  self.map = on
+  if self:on_screen() then
+    self:size_files()
+    self:place_divider()
+    self:render_files()
+    self:render()
+  end
+end
+
 ---Highlights the file under the cursor of the code in the list.
 function View:show_current()
+  if self.map then
+    return self:show_map_line()
+  end
   local buf = self.buf.files
   if self.current_mark then
     api.nvim_buf_del_extmark(buf, ns, self.current_mark)
@@ -934,6 +1042,8 @@ function View:track(lnum)
     self.current = file
     self:show_current()
     api.nvim__redraw({ winbar = true })
+  elseif self.map then
+    self:show_map_line()
   end
 end
 
@@ -956,7 +1066,7 @@ end
 
 ---Shows other files, or a message while there are none; the cursor stays on the same line of code.
 function View:show(files, message)
-  self.files, self.message = files, message
+  self.files, self.message, self.map_items = files, message, nil
   self:find_same()
   self:render_files()
   self:render()
@@ -1276,7 +1386,7 @@ end
 ---The file under the cursor, in the code or in the file list
 function View:file()
   local row = self:row()
-  local item = not row and self.items[api.nvim_win_get_cursor(0)[1]]
+  local item = not row and not self.map and self.items[api.nvim_win_get_cursor(0)[1]] -- a line of the map is not a whole file
   return row and row.file or item and item.file or nil
 end
 
@@ -1394,6 +1504,9 @@ end
 
 ---Closes the file under the cursor to its first line, or opens it
 function View:toggle_fold()
+  if self.map and api.nvim_get_current_win() == self.win.files then
+    return self:toggle_ways()
+  end
   local row, file = self:row(), self:file()
   if row and row.kind == "about" then
     self:toggle_description()
@@ -1470,12 +1583,63 @@ function View:toggle()
     return self:render()
   end
   local item = api.nvim_get_current_win() == self.win.files and self.items[api.nvim_win_get_cursor(0)[1]]
-  if item and item.dir then
+  if item and self.map then
+    return self:open_map_item(item)
+  elseif item and item.dir then
     local cursor = api.nvim_win_get_cursor(0)
     self.closed_dirs[item.dir] = not item.closed or nil
     self:render_files()
     api.nvim_win_set_cursor(0, cursor)
   elseif item then
+    api.nvim_set_current_win(self.win.new)
+    self:go_to_file(item.file)
+  end
+end
+
+---Draws the map again; the cursor stays on its function, type or file
+function View:redraw_map(item)
+  self:render_files()
+  for lnum = 1, api.nvim_buf_line_count(self.buf.files) do
+    local now = self.items[lnum]
+    if now and (now == item or now.id and now.id == item.id) then
+      return api.nvim_win_set_cursor(self.win.files, { lnum, 0 })
+    end
+  end
+end
+
+---Gives each step of all ways in the map its own line; if some have that already, puts all back into one
+function View:toggle_ways()
+  local item = self.items[api.nvim_win_get_cursor(self.win.files)[1]] or {}
+  local opened = {}
+  for _, other in ipairs(next(self.opened_ways) and {} or self.map_items or {}) do
+    if other.way and #other.way > 1 then
+      opened[other.id] = true
+    end
+  end
+  self.opened_ways = opened
+  self:redraw_map(item)
+end
+
+---Goes to a function, or to the first change of a file that is in none
+function View:open_map_item(item)
+  if item.title then
+    local cursor = api.nvim_win_get_cursor(0)
+    self.closed_titles[item.title] = not self.closed_titles[item.title]
+    self:render_files()
+    return api.nvim_win_set_cursor(0, cursor)
+  end
+  local fn, line = item.fn, nil
+  if item.cut and not self.opened_ways[item.id] then
+    self.opened_ways[item.id] = true
+    return self:redraw_map(item)
+  elseif fn and not fn.change then
+    return self.open_function(fn)
+  elseif fn then
+    line = fn.change.new and fn.first or fn.change.line
+  elseif item.outside[1] then
+    line = math.min(item.outside[1].new, #item.file.new_lines)
+  end
+  if not (line and self:go_to_line(item.file.path, line, 0, item.file.new_lines[line])) then
     api.nvim_set_current_win(self.win.new)
     self:go_to_file(item.file)
   end
@@ -1892,7 +2056,7 @@ function View:toggle_space()
   elseif row and row.kind == "line" and row[side] then
     before = { kind = "line", file = row.file, [side] = row[side], or_gap = true } -- the other half may be another row now
   end
-  self.ignore_space = not self.ignore_space
+  self.ignore_space, self.map_items = not self.ignore_space, nil
   self:find_same()
   self:render_files() -- the numbers of changes
   self:render(before)
@@ -1915,7 +2079,7 @@ end
 function View:attach(win)
   self.win = { new = win }
   local width = api.nvim_win_get_width(win)
-  local files_width = math.min(FILES_WIDTH, math.floor(width / 4)) -- a small split needs its room for code
+  local files_width = self:files_width(width)
   self:keep_sizes(function()
     options(win, self.buf.new, code_options)
     if self.box and #self.commits > 1 then
@@ -1944,7 +2108,11 @@ function View:attach(win)
     shown = saved
   end
   self:go(shown.lnum, shown.topline, shown.col)
-  self:show_current()
+  if self.map then
+    self:render_files() -- there is more or less room than before
+  else
+    self:show_current()
+  end
 end
 
 ---Closes the windows next to the review's window. That one stays.
@@ -2174,9 +2342,9 @@ end
 function M.open(title, keys, box_keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, closed_dirs = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, closed_dirs = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
-    hide_reviewed = vim.g.review_hide_reviewed == true,
+    hide_reviewed = vim.g.review_hide_reviewed == true, map = vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do
@@ -2256,6 +2424,10 @@ function M.open(title, keys, box_keys)
   on("VimResized", {}, function()
     if self.win.commits and self:complete() then
       self:size_box()
+    end
+    if self.map and self:complete() then
+      self:size_files()
+      self:render_files()
     end
   end)
   on("ColorScheme", {}, colors.setup)
