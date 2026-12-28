@@ -4875,8 +4875,8 @@ test("code map: a tree from main, in the order of the calls", function()
   eq(vim.list_slice(draw({ [way.id] = true }, 20), 9, 13), { " └ start", "   › open_shop", "   › wait", "   › Shop::run", "   ├ ~ Door::open +1 -1" })
   draw({}, 80)
   eq(drawn, {
-    " + new  ~ changed  ✓ reviewed  a › b: a calls b, not changed",
-    " …  more steps: Enter opens them, zf opens or closes all",
+    " + new  ~ changed  - deleted  ✓ reviewed  a › b: a calls b, not changed",
+    " …  more steps: Enter opens them, zf opens or closes all  m: reviewed",
     "", " ▼ Types and constants (1)", " + struct Door +1",
     "", " ▼ What calls what, from main (3)",
     " main of src/main.rs", " └ start › open_shop › wait › Shop::run", "   ├ ~ Door::open +1 -1", "   └ ~ Shop::pay +2 -1", "     └ + add +9",
@@ -4967,6 +4967,79 @@ test("code map: in place of the file list, but only for Rust", function()
   keys("\\m")
   assert(said("broken") and has("M main.rs"), list_text())
   map.fetch = fetch
+  done("map")
+  vim.opt.rtp:remove(site)
+end)
+
+test("code map: m ticks off one function, deleted ones have a name, and how many others call it", function()
+  local site = vim.fs.joinpath(user_data, "site")
+  if not vim.uv.fs_stat(site .. "/parser/rust.so") then
+    return io.write("(no parser for Rust, skipped) ")
+  end
+  vim.opt.rtp:append(site)
+  vim.g.review_map, vim.g.review_undo_marks = true, true
+  local main = "mod shop;\n\nfn main() {\n    shop::open();\n    helper();\n}\n\nfn helper() {\n    shop::open();\n}\n"
+  local view = local_review("map5", {
+    ["src/main.rs"] = main .. "\nfn old_one() {\n    helper();\n}\n\nfn close() {\n    helper();\n}\n\nfn last(a: u8) {}\n",
+    ["src/gone.rs"] = "use a;\n\nimpl Gone {\n    fn away(&self) {}\n}\n",
+  }, {
+    ["src/main.rs"] = main .. "\nfn last(b: u8) {}\n", -- still there, only its line has changed
+    ["src/shop.rs"] = "pub fn open() {\n    lock();\n}\n\nfn lock() {}\n\npub fn close() {\n    lock();\n}\n",
+  })
+  vim.fn.delete("src/gone.rs")
+  keys("q")
+  vim.cmd("Review local")
+  local function has(text) return list_text():find(text, 1, true) ~= nil end
+  wait("map", function() return has("Deleted functions") end)
+  _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  assert(has("+ shop::open +3 (+1 caller)") and has("+ shop::lock +1 (+1 caller)") and has("+ shop::close +3\n"), list_text())
+  assert(has("Deleted functions (3)") and has("- Gone::away -1\n") and has("- old_one -3\n") and has("- close -3 now in src/shop.rs"), list_text())
+  assert(has("~ last +1 -1") and not has("- last") and has("- gone.rs") and not has("~ main.rs"), list_text())
+
+  local function on(text)
+    vim.api.nvim_set_current_win(view.win.files)
+    assert(vim.fn.search("\\V" .. text, "w") > 0, text .. "\n" .. list_text())
+  end
+  local function file(path) return vim.iter(view.files):find(function(f) return f.path == path end) end
+  -- A new file is one change: each function has its own mark, and the last one marks the file
+  on("shop::lock")
+  local here = line()
+  keys("m")
+  assert(has("✓ shop::lock") and has("+ shop::open") and has("+ shop::close") and not file("src/shop.rs").reviewed, list_text())
+  assert(line():find("✓ shop::lock", 1, true), here .. line())
+  on("shop::open") keys("m")
+  on("shop::close +") keys("m")
+  assert(file("src/shop.rs").reviewed and has("reviewed: 1 of 3"), list_text())
+  keys("u")
+  assert(has("✓ shop::open") and has("+ shop::close") and not file("src/shop.rs").reviewed, list_text())
+  keys("m")
+  on("shop::open") keys("m") -- off: only this one
+  assert(has("+ shop::open") and has("✓ shop::lock") and has("✓ shop::close") and not file("src/shop.rs").reviewed, list_text())
+  -- They are saved, and stay when another function in the same change is changed
+  keys("q")
+  write("src/shop.rs", "pub fn open() {\n    lock();\n    lock();\n}\n\nfn lock() {}\n\npub fn close() {\n    lock();\n}\n")
+  vim.cmd("Review local")
+  wait("map again", function() return has("+ shop::open +4") end)
+  _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  assert(has("✓ shop::lock") and has("✓ shop::close"), list_text())
+  -- The mark of the whole change goes: so do those of its functions
+  on("shop::open") keys("m")
+  assert(file("src/shop.rs").reviewed)
+  vim.api.nvim_set_current_win(view.win.new)
+  view:go_to_file(file("src/shop.rs"))
+  keys("r")
+  assert(has("+ shop::lock") and has("+ shop::close"), list_text())
+
+  on("Deleted functions") keys("m")
+  assert(said("Nothing to review in this line"))
+  on("old_one") keys("m")
+  assert(has("✓ old_one") and has("- close"), list_text())
+  on("Gone::away") keys("<CR>")
+  eq({ vim.api.nvim_get_current_win(), vim.trim(line()) }, { view.win.old, "fn away(&self) {}" })
+  view:show_map_line()
+  local at = view:map_line()
+  assert(vim.api.nvim_buf_get_lines(view.buf.files, at - 1, at, false)[1]:find("Gone::away", 1, true))
+  vim.g.review_undo_marks = nil
   done("map")
   vim.opt.rtp:remove(site)
 end)

@@ -6,6 +6,7 @@ local store = require("better-review.store")
 local M = {}
 local NOT = "not " -- before a version: the user wants to read it, though it was skipped
 local CHANGE = "change " -- before the key of a single change
+local PART = CHANGE .. "fn " -- before the key of a function in the code map, which may be only a part of a change
 
 local function version(file)
   return file.old_sha .. ":" .. file.new_sha
@@ -61,7 +62,11 @@ end
 
 ---@param changes table<string, boolean>? keys of single changes that are reviewed now, or not anymore
 local function set(marks, file, reviewed, changes)
+  local takes_away = vim.tbl_contains(vim.tbl_values(changes or {}), false)
   local list = vim.tbl_filter(function(mark)
+    if takes_away and vim.startswith(mark, PART) then -- its change may be the one that is not reviewed anymore
+      return false
+    end
     local change = vim.startswith(mark, CHANGE) and mark:sub(#CHANGE + 1)
     return mark ~= version(file) and mark ~= NOT .. version(file) and not (change and changes and changes[change] ~= nil)
   end, versions(marks[file.path]))

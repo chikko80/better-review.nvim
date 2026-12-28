@@ -799,15 +799,18 @@ function View:map_line()
     return
   end
   local line = row.new or row.pair and row.pair[2] or row.from or row.at and row.at.new
-  local best, outside
+  local best, deleted, outside
   for at, item in pairs(self.items) do
     local fn = item.fn
-    if fn and fn.file == row.file and line and fn.first <= line and line <= fn.last and not (best and self.items[best].fn.first > fn.first) then
+    if fn and fn.deleted then
+      deleted = fn.file == row.file and row.change and row.old and fn.first <= row.old and row.old <= fn.last and at or deleted
+    elseif fn and fn.file == row.file and line and fn.first <= line and line <= fn.last and not (best and self.items[best].fn.first > fn.first) then
       best = at
     elseif item.outside and item.file == row.file then
       outside = at
     end
   end
+  best = best or deleted
   return best or outside, best ~= nil
 end
 
@@ -1538,6 +1541,14 @@ function View:open_closed(row)
   self:render()
 end
 
+---The line of the map under the cursor
+---@return table? nil if the cursor is somewhere else
+function View:map_item()
+  if self.map and api.nvim_get_current_win() == self.win.files then
+    return self.items[api.nvim_win_get_cursor(0)[1]] or {}
+  end
+end
+
 ---After single changes were marked as reviewed, or not anymore: folds or opens them, and goes on to the next one to review.
 ---@param list { file: table, keys: table<string, true> }[]
 ---@param here table the file under the cursor
@@ -1557,7 +1568,7 @@ function View:marked_changes(list, here, marked)
     end
   end
   self:render()
-  if not marked then
+  if not marked or api.nvim_get_current_win() == self.win.files then
     return
   end
   for i = api.nvim_win_get_cursor(self.win.new)[1] + self.offset, #self.all do
@@ -1733,6 +1744,8 @@ function View:open_map_item(item)
     return self:redraw_map(item)
   elseif fn and not fn.change then
     return self.open_function(fn)
+  elseif fn and fn.deleted then
+    return self:go_to_line_of(item.file, "old", fn.named)
   elseif fn then
     line = fn.change.new and fn.first or fn.change.line
   elseif item.outside[1] then
@@ -1960,12 +1973,18 @@ end
 ---Goes to the place of a warning, and opens what it is in
 ---@return true
 function View:go_to_risk(risk)
-  self:reveal(risk.file)
-  self.folded[risk.file.path] = false
+  return self:go_to_line_of(risk.file, risk.side, risk.line)
+end
+
+---Goes to a line that has changed, and shows it if it is hidden
+---@param side "old"|"new"
+function View:go_to_line_of(file, side, line)
+  self:reveal(file)
+  self.folded[file.path] = false
   self:render()
   local function find()
     for lnum, row in ipairs(self.all) do
-      if row.file == risk.file and (row.kind == "line" and row[risk.side] == risk.line or row.kind == "closed" and rows.hides(row, risk.side, risk.line)) then
+      if row.file == file and (row.kind == "line" and row[side] == line or row.kind == "closed" and rows.hides(row, side, line)) then
         return lnum, row
       end
     end
@@ -1976,7 +1995,7 @@ function View:go_to_risk(risk)
     lnum, row = find()
   end
   if lnum then
-    api.nvim_set_current_win(risk.side == "old" and self.win.old or self.win.new)
+    api.nvim_set_current_win(side == "old" and self.win.old or self.win.new)
     self:reach(lnum, math.max(1, lnum - 5), nil, true)
   end
   return true

@@ -2,7 +2,7 @@
 -- shows the ways that lead to a change. Pure functions, except for M.fetch.
 local M = {}
 
-local TYPES, OTHER, TESTS = "Types and constants", "Other changes", "Tests"
+local TYPES, DELETED, OTHER, TESTS = "Types and constants", "Deleted functions", "Other changes", "Tests"
 
 ---@param fn table
 local function is_main(fn)
@@ -14,14 +14,21 @@ end
 ---@param changes table[] of the file, that are shown
 ---@param inside table[] the functions of the file
 ---@param others table[] its types and constants
+---@param covered table<integer, true> lines of the old code that are in deleted functions
 ---@return table[] changes that are in none of them
-local function assign(file, changes, inside, others)
+local function assign(file, changes, inside, others, covered)
   local outside, old_text = {}, nil
   local function in_function(line)
     return vim.iter(inside):any(function(fn) return fn.first <= line and line <= fn.last end)
   end
   for _, change in ipairs(changes) do
-    local last, rest = change.new + math.max(change.new_n, 1) - 1, true
+    local last, rest, old = change.new + math.max(change.new_n, 1) - 1, true, {}
+    for line = change.old, change.old + change.old_n - 1 do
+      table.insert(old, not covered[line] and file.old_lines[line] or nil)
+    end
+    if #old < change.old_n then -- the empty lines between deleted functions are no change of something else
+      old = vim.tbl_filter(function(text) return text:find("%S") ~= nil end, old)
+    end
     for _, fn in ipairs(vim.list_extend(vim.list_slice(inside), others)) do
       local from, to = math.max(fn.first, change.new), math.min(fn.last, last)
       local count = math.max(0, to - from + 1)
@@ -30,14 +37,18 @@ local function assign(file, changes, inside, others)
       end
       -- Removed lines are before `new`: right before a function they are not in it
       if count > 0 and (change.new_n > 0 or change.new > fn.first) then
-        fn.change = fn.change or { added = 0, removed = 0, line = from, keys = {} }
+        fn.change = fn.change or { added = 0, removed = 0, line = from, keys = {}, parts = {} }
         fn.change.added = fn.change.added + (change.new_n > 0 and count or 0)
-        fn.change.removed = fn.change.removed + (rest and change.old_n or 0)
+        fn.change.removed = fn.change.removed + (rest and #old or 0)
         table.insert(fn.change.keys, change.key)
+        table.insert(fn.change.parts, change.new_n > 0 and ("%d-%d"):format(from - fn.first, to - fn.first) or "")
+        if rest then
+          vim.list_extend(fn.change.parts, old)
+        end
         rest = false
       end
     end
-    if rest then
+    if rest and (change.new_n > 0 or #old > 0) then
       table.insert(outside, change)
     end
   end
@@ -48,6 +59,67 @@ local function assign(file, changes, inside, others)
     end
   end
   return outside
+end
+
+---The functions that a file does not have anymore. Sets `change` on them; their lines are those of the old code.
+---@param changes table[] of the file, that are shown
+---@param inside table[] the functions the file has now
+---@return table[] functions
+---@return table<integer, true> covered the removed lines that are in them
+local function find_deleted(file, changes, inside)
+  local path, removed, names = file.old_path or file.path, {}, false
+  for _, change in ipairs(changes) do
+    for line = change.old, change.old + change.old_n - 1 do
+      removed[line] = change
+      names = names or file.old_lines[line]:find("%f[%w_]fn%s+[%w_]") ~= nil
+    end
+  end
+  if not names or not vim.endswith(path, ".rs") then -- reading all of the file takes a moment
+    return {}, {}
+  end
+  local calls = require("better-review.calls")
+  file.old_functions = file.old_functions or (calls.functions(table.concat(file.old_lines, "\n")))
+  local function id(fn) return (fn.owner or "") .. "::" .. fn.name end
+  local fewer, found, covered = {}, {}, {} -- there may be more than one with the same name, like `from`
+  for _, fn in ipairs(file.old_functions) do
+    fewer[id(fn)] = (fewer[id(fn)] or 0) + 1
+  end
+  for _, fn in ipairs(inside) do
+    fewer[id(fn)] = (fewer[id(fn)] or 0) - 1
+  end
+  for _, fn in ipairs(file.old_functions) do
+    if removed[fn.named] and fewer[id(fn)] > 0 then
+      fewer[id(fn)] = fewer[id(fn)] - 1
+      fn.path, fn.file, fn.deleted, fn.test = path, file, true, fn.test or calls.is_test(path)
+      fn.change = { added = 0, removed = 0, keys = {}, parts = {} }
+      for line = fn.first, fn.last do
+        local change = removed[line]
+        if change then
+          covered[line], fn.change.removed = true, fn.change.removed + 1
+          if fn.change.keys[#fn.change.keys] ~= change.key then
+            table.insert(fn.change.keys, change.key)
+          end
+        end
+      end
+      table.insert(found, fn)
+    end
+  end
+  return found, covered
+end
+
+---What is reviewed in a line of the map: `keys` of its changes, and a `key` of its own, because a change can be in
+---several lines, like that of a new file. It stays the same while the function and what changed in it do.
+local function add_keys(item)
+  local fn, text = item.fn, nil
+  if fn and fn.change then
+    item.keys = fn.change.keys
+    text = vim.list_extend({ fn.owner or "", fn.deleted and "deleted" or "" }, fn.change.parts)
+    vim.list_extend(text, vim.list_slice(fn.deleted and item.file.old_lines or item.file.new_lines, fn.first, fn.last))
+  elseif item.outside then
+    item.keys = vim.tbl_map(function(change) return change.key end, item.outside)
+    text = item.keys
+  end
+  item.key = text and "fn " .. vim.fn.sha256(table.concat(text, "\n")):sub(1, 16)
 end
 
 ---The shortest ways from `starts` to everything, where changed functions count nothing: so a changed function is
@@ -91,7 +163,7 @@ end
 ---@param others table[] types and constants, see calls.functions
 ---@param files table[] of the review
 ---@param changes_of fun(file: table): table[] those that are shown
----@return table[] items: `title` with `count`, or `fn` (also a type) with `guide` (the lines of the tree) and `way` (the unchanged functions up to it, if it is one) with `id`, or `file` with `outside`; `section` is the title they are below
+---@return table[] items, with `keys` and `key` if something changed there (see add_keys): `title` with `count`, or `fn` (also a type) with `guide` (the lines of the tree) and `way` (the unchanged functions up to it, if it is one) with `id`, or `file` with `outside`; `section` is the title they are below
 function M.build(all, others, files, changes_of)
   local by_path = {}
   for i, fn in ipairs(all) do
@@ -105,10 +177,15 @@ function M.build(all, others, files, changes_of)
     others_by_path[other.path] = others_by_path[other.path] or {}
     table.insert(others_by_path[other.path], other)
   end
-  local rest, changed_others = {}, { [true] = {}, [false] = {} } -- by whether they are of tests
+  local rest, changed_others, deleted = {}, { [true] = {}, [false] = {} }, {} -- by whether they are of tests
   for _, file in ipairs(files) do
     local changes = require("better-review.diff").name(file, changes_of(file))
-    local outside = assign(file, changes, by_path[file.path] or {}, others_by_path[file.path] or {})
+    local inside = by_path[file.path] or {}
+    local gone, covered = find_deleted(file, changes, inside)
+    local outside = assign(file, changes, inside, others_by_path[file.path] or {}, covered)
+    for _, fn in ipairs(gone) do
+      table.insert(fn.test and changed_others[true] or deleted, fn)
+    end
     if #outside > 0 or #changes == 0 then
       table.insert(rest, { file = file, changes = outside })
     end
@@ -121,6 +198,13 @@ function M.build(all, others, files, changes_of)
         table.insert(changed_others[other.test or false], other)
       end
     end
+  end
+
+  for _, fn in ipairs(deleted) do
+    local now = vim.iter(all):find(function(other)
+      return other.change and other.change.new and other.name == fn.name and other.owner == fn.owner and other.path ~= fn.file.path
+    end)
+    fn.now_in = now and now.path
   end
 
   local parent, mains = {}, {}
@@ -226,7 +310,10 @@ function M.build(all, others, files, changes_of)
         return add(below[1], guide, below_guide, section, way)
       end
     end
-    table.insert(items, { guide = guide, below_guide = below_guide, way = way, id = way and fn.path .. ":" .. fn.first, fn = fn, file = fn.file, section = section, program = is_main(fn) and program(fn.path) or nil })
+    table.insert(items, { guide = guide, below_guide = below_guide, way = way, id = way and fn.path .. ":" .. fn.first, fn = fn, file = fn.file, section = section, program = is_main(fn) and program(fn.path) or nil,
+      more_callers = fn.change and #vim.tbl_filter(function(caller)
+        return caller ~= parent[i] and (fn.test or not all[caller].test)
+      end, callers[i] or {}) or 0 })
     for n, child in ipairs(below) do
       local is_last = n == #below
       add(child, below_guide .. (is_last and "└ " or "├ "), below_guide .. (is_last and "  " or "│ "), section)
@@ -262,14 +349,18 @@ function M.build(all, others, files, changes_of)
       add(top.i, "", "", title)
     end
   end
-  if #changed_others[false] > 0 then
-    table.insert(items, { title = TYPES, count = #changed_others[false] })
-    for _, other in ipairs(changed_others[false]) do
-      table.insert(items, { guide = "", fn = other, file = other.file, section = TYPES })
+  local function flat(title, list)
+    if #list > 0 then
+      table.insert(items, { title = title, count = #list })
+    end
+    for _, other in ipairs(list) do
+      table.insert(items, { guide = "", fn = other, file = other.file, section = title })
     end
   end
+  flat(TYPES, changed_others[false])
   section("What calls what, from main", function(i) return from_main[i] ~= nil end)
   section("No way from main found", function(i) return from_main[i] == nil and before_tests[i] ~= nil end)
+  flat(DELETED, deleted)
   if #rest > 0 then
     table.insert(items, { title = OTHER, count = #rest })
     for _, entry in ipairs(rest) do
@@ -277,17 +368,48 @@ function M.build(all, others, files, changes_of)
     end
   end
   section(TESTS, function(i) return before_tests[i] == nil end)
+  vim.iter(items):each(add_keys)
   return items
 end
 
 ---Whether all changes in a function, or outside of them in a file, are reviewed
 local function is_reviewed(item)
-  local marked = item.file and item.file.marked or {}
-  return item.file and item.file.reviewed or vim.iter(item.fn and item.fn.change.keys or vim.tbl_map(function(change)
-    return change.key
-  end, item.outside)):all(function(key)
+  local marked = item.file.marked or {}
+  return item.file.reviewed or #item.keys > 0 and (marked[item.key] or vim.iter(item.keys):all(function(key)
     return marked[key] ~= nil
-  end) and (item.fn ~= nil or #item.outside > 0)
+  end)) or false
+end
+
+---Marks one line of the map as reviewed, or takes the mark away. A change that is in other lines too is reviewed with the last of them.
+---@param items table[] all of them
+---@param item table with `keys`
+---@return table<string, true> keys of the changes that are reviewed now, or not anymore
+---@return table<string, boolean> more keys of lines of the map, see add_keys
+---@return boolean on
+function M.tick(items, item)
+  local on, marked, keys, more = not is_reviewed(item), item.file.marked or {}, {}, {}
+  local others = vim.tbl_filter(function(other)
+    return other ~= item and other.keys ~= nil and other.file == item.file
+  end, items)
+  for _, key in ipairs(item.keys) do
+    local open = on and vim.iter(others):any(function(other)
+      return vim.tbl_contains(other.keys, key) and not marked[other.key]
+    end)
+    if open and not marked[key] then
+      more[item.key] = true
+    else
+      keys[key] = true
+    end
+  end
+  if not on then
+    more[item.key] = false
+    for _, other in ipairs(others) do -- they stay as they are
+      if marked[other.key] or is_reviewed(other) and vim.iter(other.keys):any(function(key) return keys[key] end) then
+        more[other.key] = true
+      end
+    end
+  end
+  return keys, more, on
 end
 
 ---What a function is called in Rust: `Books::new`, and `books::load` if it is in no type
@@ -325,10 +447,10 @@ end
 ---@param room integer how wide it can be
 ---@param add fun(item: table?, parts: { [1]: string, [2]: string? }[]) gets each line, as texts with their colors
 function M.draw(items, closed, opened, room, add)
-  add(nil, { { " " }, { "+", "ReviewGreen" }, { " new  ", "ReviewMuted" }, { "~", "ReviewYellow" }, { " changed  ", "ReviewMuted" },
+  add(nil, { { " " }, { "+", "ReviewGreen" }, { " new  ", "ReviewMuted" }, { "~", "ReviewYellow" }, { " changed  ", "ReviewMuted" }, { "-", "ReviewRed" }, { " deleted  ", "ReviewMuted" },
     { "✓", "ReviewGreen" }, { " reviewed  a › b: a calls b, not changed", "ReviewMuted" } })
   local keys = require("better-review.keys")
-  add(nil, { { (" …  more steps: %s opens them, %s opens or closes all"):format(keys.show("open"), keys.show("fold")), "ReviewMuted" } })
+  add(nil, { { (" …  more steps: %s opens them, %s opens or closes all  %s: reviewed"):format(keys.show("open"), keys.show("fold"), keys.show("reviewed_change")), "ReviewMuted" } })
   for _, item in ipairs(items) do
     if item.title then
       add(nil, { { "" } })
@@ -349,7 +471,7 @@ function M.draw(items, closed, opened, room, add)
         local done = change and is_reviewed(item)
         local of, name = qualified(fn)
         if change then
-          table.insert(parts, done and { "✓ ", "ReviewGreen" } or change.new and { "+ ", "ReviewGreen" } or { "~ ", "ReviewYellow" })
+          table.insert(parts, done and { "✓ ", "ReviewGreen" } or fn.deleted and { "- ", "ReviewRed" } or change.new and { "+ ", "ReviewGreen" } or { "~ ", "ReviewYellow" })
         end
         table.insert(parts, { (fn.kind and fn.kind .. " " or "") .. of, (done or not change) and "ReviewMuted" or "ReviewBlue" })
         table.insert(parts, { name, (done or not change) and "ReviewMuted" or "ReviewHeader" })
@@ -362,6 +484,12 @@ function M.draw(items, closed, opened, room, add)
       end
       if change and change.removed > 0 then
         table.insert(parts, { " -" .. change.removed, "ReviewRed" })
+      end
+      if (item.more_callers or 0) > 0 then
+        table.insert(parts, { (" (+%d caller%s)"):format(item.more_callers, item.more_callers == 1 and "" or "s"), "ReviewMuted" })
+      end
+      if fn.now_in then
+        table.insert(parts, { " now in " .. fn.now_in, "ReviewMuted" })
       end
       add(item, parts)
     else

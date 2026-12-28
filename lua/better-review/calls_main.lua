@@ -29,7 +29,7 @@ for i in ipairs(shas) do
   found, fields[path], more = calls.functions(out:sub(stop + 1, stop + size))
   for _, fn in ipairs(vim.list_extend(vim.list_slice(found), more)) do
     fn.path = path
-    fn.test = fn.test or path:find("tests?/") ~= nil or path:find("testkit") ~= nil or path:find("tests?%.rs$") ~= nil
+    fn.test = fn.test or calls.is_test(path)
     table.insert(fn.kind and others or all, fn)
   end
   pos = stop + size + 2

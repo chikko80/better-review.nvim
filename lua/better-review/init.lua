@@ -135,8 +135,15 @@ function Review:toggle_reviewed()
 end
 
 ---Marks the change under the cursor as reviewed, or takes the mark away; on closed tests all of theirs. With all of them the file is reviewed.
----Where no change is, it goes to the next one that is not reviewed.
+---Where no change is, it goes to the next one that is not reviewed. In the code map: the function under the cursor.
 function Review:toggle_reviewed_change()
+  local item = self.view:map_item()
+  if item and not (item.keys and item.keys[1]) then
+    return warn("Nothing to review in this line")
+  elseif item then
+    local ticked, more, on = require("better-review.map").tick(self.view.map_items, item)
+    return self:mark_changes({ { file = item.file, keys = ticked, more = more } }, item.file, on)
+  end
   local row = self.view:row()
   if not row then
     return warn("There is no change here")
@@ -181,7 +188,7 @@ function Review:toggle_reviewed_same()
   vim.notify(("%s: %d change%s in %d file%s"):format(on and "Reviewed" or "Not reviewed anymore", count, count == 1 and "" or "s", #list, #list == 1 and "" or "s"))
 end
 
----@param list { file: table, keys: table<string, true> }[]
+---@param list { file: table, keys: table<string, true>, more: table<string, boolean>? }[] more: see map.tick
 ---@param here table the file under the cursor
 function Review:mark_changes(list, here, on)
   self:mark(vim.tbl_map(function(one)
@@ -195,6 +202,7 @@ function Review:mark_changes(list, here, on)
     for key in pairs(one.keys) do
       changes[key] = on
     end
+    changes = vim.tbl_extend("force", changes, one.more or {})
     return { file = file, reviewed = on and all, changes = changes }
   end, list))
   self.view:marked_changes(list, here, on)

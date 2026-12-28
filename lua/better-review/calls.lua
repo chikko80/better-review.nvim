@@ -62,8 +62,13 @@ local function callee(node_text)
   return name and { name = name } or nil
 end
 
+---Whether a file is only for tests
+function M.is_test(path)
+  return path:find("tests?/") ~= nil or path:find("testkit") ~= nil or path:find("tests?%.rs$") ~= nil
+end
+
 ---@param source string
----@return table[] functions: name, owner, trait, first, last (lines from 1), test, calls
+---@return table[] functions: name, owner, trait, first, last, named (lines from 1; the last is the one with the name), test, calls
 ---@return table<string, string[]> fields the types that are written at the fields of the structs
 ---@return table[] others structs, constants and the like: kind, name, owner, first, last, test
 function M.functions(source)
@@ -83,7 +88,7 @@ function M.functions(source)
       if at.fn or at.other then
         entry.name = text(at.name)
         if at.fn then
-          entry.calls = {}
+          entry.calls, entry.named = {}, at.name:range() + 1
         else
           entry.kind = whole:type() == "macro_definition" and "macro_rules!" or whole:type():match("^%a+")
         end
