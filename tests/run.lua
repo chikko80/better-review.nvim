@@ -5262,6 +5262,141 @@ test("warnings: the lines in the file list, the way to the places, and off", fun
   done("risk_warnings")
 end)
 
+test(":Review file: whole files, with comments that stay until they are taken out", function()
+  local dir, drafts, store = vim.uv.fs_realpath(temp) .. "/whole", require("better-review.drafts"), require("better-review.store")
+  local id = "files:" .. dir
+  local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
+  local function comment(text)
+    keys("c")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+  end
+  vim.fn.mkdir(dir)
+  vim.cmd.cd(dir)
+  messages = {}
+  vim.cmd("Review file")
+  assert(said("not a git checkout"))
+  sh(dir, "git", "init", "-qb", "main") -- also without any commit
+  vim.cmd("Review file")
+  assert(said("Open a file first"))
+  write(dir .. "/a/one.lua", numbered(60))
+  write(dir .. "/a/two_test.lua", "local two = 2\n")
+  write(dir .. "/logo.png", "\0\1")
+  vim.g.review_fold_tests, vim.g.review_ignore_space, vim.g.review_risk_warnings = true, true, true
+
+  -- The file and line the cursor is on, all of it, in one column
+  vim.cmd.edit(dir .. "/a/one.lua")
+  vim.cmd("40")
+  vim.cmd("Review file")
+  local _, view = debug.getupvalue(vim.fn.maparg("gd", "n", false, true).callback, 2)
+  eq({ line(), view.whole, view.one_column, view.win.old }, { "line 40", true, true, nil })
+  eq({ has("line 1\\$"), has("line 60"), has("hidden") }, { true, true, false })
+  eq(vim.iter(view.rows):any(function(row) return row.change end), false)
+  for _, key in ipairs({ ")", "zs", "m", "D", "R" }) do
+    messages = {}
+    keys(key)
+    assert(said("there are no changes"), key)
+  end
+
+  -- Another one from its own buffer: it is added. A test does not start closed.
+  vim.cmd.edit(dir .. "/a/two_test.lua")
+  vim.cmd("Review file")
+  eq({ line(), #view.files }, { "local two = 2", 2 })
+  assert(list_text():find("▢ one.lua", 1, true) and list_text():find("▢ two_test.lua", 1, true), list_text())
+
+  -- Or picked in there; one that is in it already is only shown
+  local ui_select, offered = vim.ui.select, nil
+  local function pick(name)
+    vim.ui.select = function(items, _, cb)
+      offered = items
+      cb(name)
+    end
+    keys("\\a")
+    vim.ui.select = ui_select
+  end
+  pick("logo.png")
+  eq({ offered, #view.files, view:file().path }, { { "a/one.lua", "a/two_test.lua", "logo.png" }, 3, "logo.png" })
+  assert(has("No text to show"))
+  pick("a/one.lua")
+  eq({ #view.files, view:file().path }, { 3, "a/one.lua" })
+
+  -- Comments are saved, and an agent hears that they are not about a change
+  vim.fn.search("^line 7$")
+  keys("V2j")
+  comment("why three?")
+  assert(has("why three?") and list_text():find("one.lua (1)", 1, true), list_text())
+  local agents, told = require("better-review.agents"), nil
+  local tell = agents.tell
+  agents.tell = function(_, _, text) told = text end
+  vim.ui.select = function(items, opts, cb)
+    eq(vim.tbl_map(opts.format_item, items), { "Tell an agent", "Start over: delete all comments, take out all files" })
+    cb(items[1])
+  end
+  keys("S")
+  agents.tell, vim.ui.select = tell, ui_select
+  for _, part in ipairs({ "not about a change", "a/one.lua:7-9", "Code: `line 9`", "why three?", "answer.lua" }) do
+    assert(told:find(part, 1, true), part .. "\n" .. told)
+  end
+  local draft = drafts.all(id)[1]
+  assert(drafts.answer(drafts.file(id), draft.id, "because of it"))
+  wait("the answer", function() return has("because of it") end)
+
+  -- A question says that too
+  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo 'All fine'\n"):format(temp), true)
+  for keys_, parts in pairs({ ["gg/^line 7$<CR>Vja"] = { "about a/one.lua:7-8", "```\nline 7\nline 8\n```" }, ["gg/^line 7$<CR>a"] = { "- a/one.lua\n- a/two_test.lua" } }) do
+    keys(keys_)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "why?" })
+    keys("<CR>")
+    wait("answer", function() return has("All fine") end)
+    local prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
+    for _, part in ipairs(vim.list_extend(parts, { "not a change of it", "why?" })) do
+      assert(prompt:find(part, 1, true), part .. "\n" .. prompt)
+    end
+    keys("q")
+  end
+  os.remove(temp .. "/bin/claude")
+
+  -- What an agent changes shows up, the comment moves along; r folds a file
+  write(dir .. "/a/one.lua", "new top\n" .. numbered(60))
+  vim.cmd("Review file")
+  assert(has("new top"))
+  eq(view.threads[1].line, 10)
+  vim.fn.search("^new top$")
+  keys("r")
+  assert(has("▶ a/one.lua ✓ · 61 lines · 1 comment") or list_text():find("✓ one.lua", 1, true), list_text())
+  keys("q")
+
+  -- The pile is still there later, also after :restart
+  vim.cmd.enew()
+  vim.g.ReviewOpen = "whole:" .. vim.uri_from_fname(dir)
+  require("better-review").reopen()
+  _, view = debug.getupvalue(vim.fn.maparg("gd", "n", false, true).callback, 2)
+  eq({ #view.files, #view.threads }, { 3, 1 })
+
+  -- Taking one out asks first if there are comments
+  local confirm, asked, answer = vim.fn.confirm, 0, 2
+  vim.fn.confirm = function() asked = asked + 1 return answer end
+  view:go_to_file(view.files[1])
+  keys("\\d")
+  eq({ asked, #view.files }, { 1, 3 })
+  answer = 1
+  keys("\\d")
+  eq({ asked, #view.files, #drafts.all(id), view:file().path }, { 2, 2, 0, "a/two_test.lua" })
+  keys("\\d")
+  eq({ asked, #view.files, view:file().path }, { 2, 1, "logo.png" })
+  os.remove(dir .. "/logo.png")
+  vim.cmd("Review file")
+  assert(has("This file is gone"))
+  vim.ui.select = function(items, _, cb) cb(items[#items]) end
+  keys("S")
+  vim.fn.confirm, vim.ui.select = confirm, ui_select
+  eq({ #view.files, store.read(id, "files") }, { 0, {} })
+  assert(has("No files here"))
+  keys("q")
+  vim.g.review_fold_tests, vim.g.review_ignore_space, vim.g.review_risk_warnings = nil, false, nil
+  vim.cmd.cd(repo)
+end)
+
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"

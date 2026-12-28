@@ -93,6 +93,12 @@ function M.build(files, unfolded, folded, comments, one_column, about, ignore_sp
     end
     if is_folded then
       hunks = {}
+    elseif file.whole and #file.new_lines > 0 then
+      for line = 1, #file.new_lines do
+        push({ kind = "line", new = line })
+      end
+    elseif file.whole then
+      push({ kind = "note", text = file.gone and "  This file is gone" or file.binary and "  No text to show" or "  This file is empty" })
     elseif only_space then
       push({ kind = "note", text = ("  Only spaces changed (%s shows it)"):format(require("better-review.keys").show("toggle_spaces")) })
     elseif file.binary or #hunks == 0 then
@@ -239,6 +245,10 @@ function M.text(row, side)
     return row[side] and row.file[side .. "_lines"][row[side]] or ""
   elseif row.kind == "header" then
     local file = row.file
+    if file.whole then
+      return (row.closed and "▶ " or "") .. file.path .. (file.reviewed and " ✓" or "")
+        .. (row.closed and counted(#file.new_lines, "line") .. (row.comments and counted(row.comments, "comment") or "") or "")
+    end
     local moved = vim.g.review_skip_moved_files == true and file.status == "R"
     local text = ("%s [%s]%s%s"):format(file.path, file.status, moved and " from " .. file.old_path or "",
       file.reviewed and " ✓" .. (file.skipped and " " .. file.skipped or "") or "") -- the new half draws over it, but search finds it

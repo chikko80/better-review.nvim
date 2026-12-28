@@ -15,7 +15,7 @@ end
 
 ---Whether the file is one line until the user opens it
 function M.starts_closed(file)
-  return diff.is_generated(file) or vim.g.review_fold_tests == true and M.is_file(file.path)
+  return not file.whole and (diff.is_generated(file) or vim.g.review_fold_tests == true and M.is_file(file.path))
 end
 
 ---Per file type: a word without which there is none, and the first and last lines of the test modules

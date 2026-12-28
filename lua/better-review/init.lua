@@ -1,5 +1,6 @@
 -- Ties it together: opens a merge request (on GitHub a pull request, but the code says merge request), prepares its folder, and does what the keys say.
 -- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
+-- One of whole files (`:Review file`) is like that too, with `whole`: there are no changes and no commits in it.
 local commits = require("better-review.commits")
 local diff = require("better-review.diff")
 local drafts = require("better-review.drafts")
@@ -11,6 +12,7 @@ local status = require("better-review.status")
 local store = require("better-review.store")
 local tests = require("better-review.tests")
 local view_module = require("better-review.view")
+local whole = require("better-review.whole")
 
 local M = {}
 
@@ -43,7 +45,7 @@ end
 
 local reviews = {} ---@type table<string, table> by merge request
 
-local USAGE = "Use :Review, :Review 90, :Review <link to a merge or pull request>, :Review all or :Review local"
+local USAGE = "Use :Review, :Review 90, :Review <link to a merge or pull request>, :Review all, :Review local or :Review file"
 
 ---How to see all commits again
 local function all_commits()
@@ -56,6 +58,11 @@ end
 
 local Review = {}
 Review.__index = Review
+
+---What it is about, all of it
+function Review:everything()
+  return self.whole and "all these files" or self.against and "all local changes" or "the whole " .. self.forge.what
+end
 
 ---@return integer threads that keep it from being merged
 function Review:count_open()
@@ -72,7 +79,7 @@ function Review:show_info()
   end, files)
   self.view.info = {
     { self.view.title, "ReviewPath" },
-    { self.against and "not in " .. self.against or "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
+    { self.whole and "whole files, no changes" or self.against and "not in " .. self.against or "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
     { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted", counts = true },
     { "", "ReviewMuted" },
   }
@@ -430,7 +437,8 @@ function Review:show_files(files, version)
   local picked = version.picked
   self.view.part = version.new and "new since you told an agent" or picked and ("%d of %d commits"):format(picked[2] - picked[1] + 1, #self.commits) or nil
   self.view:show_map(self.wants_map and #files > 0 and not require("better-review.map").problem(files))
-  self.view:show(files, #files == 0 and (self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
+  local empty = self.whole and ("No files here. %s adds some"):format(keymap.show("add_file"))
+  self.view:show(files, #files == 0 and (empty or self.against and "Nothing here that is not in " .. self.against or "No changes") or nil)
   if self.start and #files > 0 then
     self.view:go_to_place(self.start)
     self.start = nil
@@ -710,7 +718,7 @@ function Review:list_comments()
     return warn("There are no comments")
   end
   local comments = require("better-review.comments")
-  comments.show(comments.items(self.all_threads, self.full, self.against and "all local changes" or "the " .. self.forge.what), function(thread)
+  comments.show(comments.items(self.all_threads, self.full, self.against and self:everything() or "the " .. self.forge.what), function(thread)
     if self.view:go_to_thread(thread.id) then
       return
     elseif self.shown.picked then
@@ -775,7 +783,7 @@ function Review:comment_all()
   if not self.shown then
     return warn("Still loading, try again in a second")
   end
-  self:write({}, self.against and "Comment on all local changes" or "Comment on the whole " .. self.forge.what)
+  self:write({}, "Comment on " .. self:everything())
 end
 
 ---Opens the window for a new or unsent comment
@@ -877,10 +885,10 @@ function Review:tell_agent(items, on_gitlab)
   local agents = require("better-review.agents")
   local folder, mr = self.folder.path or self.repo.root, self.mr
   agents.tell(self.repo.root, folder, agents.text(items, {
-    title = self.view.title, folder = folder, push = not self.against,
+    title = self.view.title, folder = folder, push = not self.against, whole = self.whole,
     link = self.iid and self.forge.link(self.repo, self.iid) or nil, what = self.forge.what,
     answer = on_gitlab and self.forge.answer(self.repo, self.iid, agents.SIGN) or agents.answer_here(drafts.file(self.id)),
-  }), self.against and function()
+  }), self.against and not self.whole and function()
     -- What was on screen, not what is on disk now: the agent may have started, and the user has not seen that
     self.new = nil
     if git.keep(self.repo.root, mr.tree) then
@@ -1022,7 +1030,17 @@ function Review:finish()
       end)
     end
   end
-  if all > 0 then
+  if self.whole then
+    offer("Start over: delete all comments, take out all files", function()
+      if vim.fn.confirm(("Take out all %d files and delete all %d comments, also resolved ones and answers?"):format(#self.full, all), "&Yes\n&No", 2) == 1 then
+        for _, draft in ipairs(drafts.all(self.id)) do
+          drafts.delete(self.id, draft)
+        end
+        whole.remove(self.id)
+        self:read_files()
+      end
+    end)
+  elseif all > 0 then
     offer("Delete them", function()
       if vim.fn.confirm(("Delete all %d comments that are only here, also resolved ones and answers?"):format(all), "&Yes\n&No", 2) == 1 then
         for _, draft in ipairs(drafts.all(self.id)) do
@@ -1039,7 +1057,7 @@ function Review:finish()
     return warn("You have no comments here. Write some with " .. keymap.show("comment"))
   end
   vim.ui.select(choices, {
-    prompt = open == 0 and "No unsent comments" or ("Your %d %s comment%s"):format(open, self.against and "open" or "unsent", open == 1 and "" or "s"),
+    prompt = open == 0 and (self.whole and "No open comments" or "No unsent comments") or ("Your %d %s comment%s"):format(open, self.against and "open" or "unsent", open == 1 and "" or "s"),
     format_item = function(choice)
       return choice[1]
     end,
@@ -1066,8 +1084,10 @@ function Review:ask(all, file)
     return warn("Select lines of code first")
   elseif not self.folder.path then
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
+  elseif all and self.whole and #self.full == 0 then
+    return warn("There are no files to ask about")
   end
-  local where = file and file.path or all and (self.against and "all local changes" or "the whole " .. self.forge.what)
+  local where = file and file.path or all and self:everything()
     or ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
   require("better-review.input").open({
     title = "Ask about " .. where, enter = "ask",
@@ -1106,9 +1126,68 @@ function Review:is_idle()
   return vim.api.nvim_get_mode().mode == "n" and vim.tbl_contains(vim.tbl_values(self.view.win), vim.api.nvim_get_current_win())
 end
 
+---Reads whole files again, and shows them if something has changed
+---@param place table? go there, see View:go_to_place, and open that file
+function Review:read_files(place)
+  local files, changed = whole.read(self.repo.root, self.id, self.full or {})
+  if changed or not self.full then
+    if place then
+      self.start = nil
+    elseif self.full then
+      self.start = self.start or self.view:place(true)
+    end
+    self.mr, self.full = self.mr or {}, files
+    self:show_files(files, self.mr)
+  end
+  local file = place and vim.iter(files):find(function(f)
+    return f.path == place.path
+  end)
+  if file then
+    self.view:open_file(file)
+    self.view:go_to_place(place)
+  end
+end
+
+function Review:add_files()
+  whole.pick(self.repo.root, function(paths)
+    if #paths > 0 and not self.view.closed then
+      whole.add(self.id, paths)
+      self.view:focus()
+      self:read_files({ path = paths[1] })
+    end
+  end)
+end
+
+---Takes the file under the cursor out, with its comments
+function Review:remove_file()
+  local file = self.view:file()
+  if not file then
+    return warn("There is no file here")
+  end
+  local comments = vim.tbl_filter(function(draft)
+    return draft.path == file.path
+  end, drafts.all(self.id))
+  local question = ("Take out %s and delete its %d comment%s?"):format(file.path, #comments, #comments == 1 and "" or "s")
+  if #comments > 0 and vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then
+    return
+  end
+  for _, draft in ipairs(comments) do
+    drafts.delete(self.id, draft)
+  end
+  local next_file = vim.iter(self.full):find(function(other)
+    return other.path > file.path
+  end) or self.full[#self.full - 1]
+  self.start = next_file and { path = next_file.path }
+  whole.remove(self.id, file.path)
+  self:read_files()
+end
+
 ---Looks at the folder again
 ---@param by_itself boolean? the user did not ask for it, so it must not disturb
 function Review:fetch_local(by_itself)
+  if self.whole then
+    return self:read_files()
+  end
   self.reads = (self.reads or 0) + 1
   local number = self.reads
   git.snapshot(self.repo.root, self.against, function(err, mr)
@@ -1261,8 +1340,7 @@ end
 
 ---The path inside of the review's folder, if it is in there
 function Review:relative(path)
-  local folder, real = vim.uv.fs_realpath(self.folder.path), vim.uv.fs_realpath(path)
-  return folder and real and vim.fs.relpath(folder, real)
+  return git.inside(self.folder.path, path)
 end
 
 ---@return string name
@@ -1327,9 +1405,28 @@ end
 local keys, box_keys -- modes, action (its key is in keys.lua), what it does, description
 local open
 
-local function help()
-  local lines = vim.list_extend(keymap.help(keys), { "", "  In the box with the commits:" })
-  vim.list_extend(lines, keymap.help(box_keys))
+-- true: only for whole files, false: only for changes
+local ONLY_WHOLE = { add_file = true, remove_file = true }
+for _, action in ipairs({ "next_change", "prev_change", "next_warning", "prev_warning", "reviewed_change", "reviewed_same", "next_commit", "prev_commit",
+  "commits", "toggle_commits", "next_in_stack", "prev_in_stack", "description", "session", "start_review", "toggle_one_column", "toggle_spaces",
+  "toggle_grey", "toggle_comments", "toggle_tests", "toggle_moved_files", "toggle_map" }) do
+  ONLY_WHOLE[action] = false
+end
+
+---@param is_whole boolean
+local function keys_for(is_whole)
+  return vim.tbl_filter(function(key)
+    local only = ONLY_WHOLE[key[2]]
+    return only == nil or only == is_whole
+  end, keys)
+end
+
+local function help(view)
+  local lines = keymap.help(keys_for(view.whole == true))
+  if not view.whole then
+    vim.list_extend(lines, { "", "  In the box with the commits:" })
+    vim.list_extend(lines, keymap.help(box_keys))
+  end
   local width = 0
   for _, line in ipairs(lines) do
     width = math.max(width, vim.api.nvim_strwidth(line) + 2)
@@ -1529,6 +1626,12 @@ keys = {
   end, "code map: the changed functions in the order they are called / file list (Rust)" },
   { "n", "next_in_stack", step_in_stack(1), "next merge request of the stack, it builds on this one" },
   { "n", "prev_in_stack", step_in_stack(-1), "the merge request before in the stack" },
+  { "n", "add_file", function(view)
+    view.review:add_files()
+  end, "add files (Tab picks several)" },
+  { "n", "remove_file", function(view)
+    view.review:remove_file()
+  end, "take this file out" },
   { "n", "definition", function(view)
     view.review:definition()
   end, "go to definition" },
@@ -1551,7 +1654,7 @@ local function remember()
   local links = {}
   for _, review in pairs(reviews) do
     if not review.view.closed then
-      links[#links + 1] = review.against and vim.uri_from_fname(review.repo.root) or review.forge.link(review.repo, review.iid)
+      links[#links + 1] = review.against and (review.whole and "whole:" or "") .. vim.uri_from_fname(review.repo.root) or review.forge.link(review.repo, review.iid)
     end
   end
   vim.g.ReviewOpen = #links > 0 and table.concat(links, " ") or nil
@@ -1575,6 +1678,8 @@ function M.reopen()
   for link in (vim.g.ReviewOpen or ""):gmatch("%S+") do
     if vim.startswith(link, "file:") then
       M.open_local(vim.uri_to_fname(link))
+    elseif vim.startswith(link, "whole:") then
+      M.open_files(vim.uri_to_fname(link:sub(#"whole:" + 1)))
     else
       M.command(link)
     end
@@ -1600,12 +1705,20 @@ local function create(title, fields)
     warn("better-review.nvim, keys: there is no " .. table.concat(unknown, ", "))
   end
   local in_box = vim.list_extend({ description_key, window_key, close_key, help_key }, vim.list_extend(vim.list_slice(step_keys), box_keys))
-  local view = view_module.open(title, keymap.resolve(keys), keymap.resolve(in_box))
+  local own = keys_for(fields.whole == true)
+  for _, key in ipairs(fields.whole and keys or {}) do
+    if ONLY_WHOLE[key[2]] == false then
+      table.insert(own, { key[1], key[2], function()
+        warn("These are whole files, there are no changes")
+      end, "only for changes" })
+    end
+  end
+  local view = view_module.open(title, keymap.resolve(own), keymap.resolve(in_box), fields.whole)
   local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, steps = {}, elsewhere = 0, view = view, forge = forge_of(fields.repo) }, fields), Review)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
-  review.wants_map = vim.g.review_map == true
+  review.wants_map = not review.whole and vim.g.review_map == true
   view.open_function = function(fn)
     review:open_function(fn)
   end
@@ -1655,6 +1768,45 @@ function M.open_local(dir)
   local review = create("Local changes: " .. checkout.branch, { id = id, repo = { root = checkout.root }, against = checkout.against })
   review:set_folder({ text = "ready", path = checkout.root })
   review:fetch()
+end
+
+---Reviews whole files of a checkout. The list of them stays until the user takes them out.
+---@param dir string
+---@param path string? one to add
+---@param place table? where to go in it
+function M.open_files(dir, path, place)
+  local root = git.root(dir)
+  if not root then
+    return warn("This folder is not a git checkout")
+  end
+  local id = whole.id(root)
+  local name = path and git.inside(root, path)
+  if name then
+    whole.add(id, { name })
+    place = vim.tbl_extend("error", { path = name }, place or {})
+  elseif #whole.paths(id) == 0 then
+    return warn("Open a file first, then :Review file")
+  end
+  local review = reviews[id]
+  if review and not review.view.closed then
+    review.view:focus()
+  else
+    review = create("Files: " .. vim.fs.basename(root), { id = id, repo = { root = root }, against = "", whole = true })
+    review:set_folder({ text = "ready", path = root })
+  end
+  review:read_files(place)
+end
+
+---The file in the current window, at the cursor
+local function open_current_file()
+  local path = vim.api.nvim_buf_get_name(0)
+  if vim.bo.buftype ~= "" or vim.fn.filereadable(path) == 0 then
+    return M.open_files(vim.fn.getcwd())
+  elseif vim.bo.modified then
+    warn("This file has changes that are not saved, the review shows what is on disk")
+  end
+  local line = vim.fn.line(".")
+  M.open_files(vim.fs.dirname(path), path, { side = "new", line = line, text = vim.fn.getline(line) })
 end
 
 ---The list of all open ones
@@ -1708,7 +1860,7 @@ local function checkout_of(here, host, path)
   end
 end
 
----@param arg string number, link, "all", "local", or empty for the list
+---@param arg string number, link, "all", "local", "file", or empty for the list
 ---@param popup boolean? see list.show
 function M.command(arg, popup)
   arg = vim.trim(arg)
@@ -1717,6 +1869,9 @@ function M.command(arg, popup)
   end
   if arg == "local" then
     return M.open_local(vim.fn.getcwd())
+  end
+  if arg == "file" then
+    return open_current_file()
   end
   local repo = git.repo(vim.fn.getcwd())
   local host, path, iid = arg:match("^https?://([^/]+)/(.-)/%-/merge_requests/(%d+)")

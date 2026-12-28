@@ -20,12 +20,17 @@ local function changes(file)
   return vim.text.diff(table.concat(file.old_lines, "\n") .. "\n", table.concat(file.new_lines, "\n") .. "\n") --[[@as string]]
 end
 
+local START = "I am reviewing a change: %s. My question is about %s%s. The code of the change is in the current folder; look there for what you need."
+local START_WHOLE = "I am reading code, not a change of it. My question is about %s. The code is in the current folder; look there for what you need."
+
 ---What Claude has to know for a question about some lines
 local function lines_prompt(where, about, title)
+  if about.file.whole then
+    return { START_WHOLE:format(where), "```\n" .. code(about) .. "\n```" }
+  end
   local diff = changes(about.file)
   return {
-    ("I am reviewing a change: %s. My question is about %s%s. The code of the change is in the current folder; look there for what you need."):format(
-      title, where, about.side == "old" and not about.first and " of the old version, lines that may be removed now" or ""),
+    START:format(title, where, about.side == "old" and not about.first and " of the old version, lines that may be removed now" or ""),
     "```\n" .. code(about) .. "\n```",
     #diff < 50000 and "All changes of that file:\n\n```diff\n" .. diff .. "```" or "The changes of that file are too long to show here.",
   }
@@ -33,8 +38,12 @@ end
 
 ---The same for the whole change, or one file of it
 local function all_prompt(about, title)
-  local out = { ("I am reviewing a change: %s. My question is about %s. The code of the change is in the current folder; look there for what you need."):format(
-    title, about.file and "the file " .. about.file.path or "all of it") }
+  if about.files[1] and about.files[1].whole then -- it can read them itself
+    return { START_WHOLE:format("these files:\n\n" .. table.concat(vim.tbl_map(function(file)
+      return "- " .. file.path
+    end, about.files), "\n") .. "\n\nRead them first") }
+  end
+  local out = { START:format(title, about.file and "the file " .. about.file.path or "all of it", "") }
   if (about.description or "") ~= "" then
     table.insert(out, "Its description:\n\n" .. about.description)
   end

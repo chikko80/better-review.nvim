@@ -43,6 +43,10 @@ function View:parts()
   return names
 end
 
+function View:numbers_width()
+  return self.one_column and not self.whole and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH
+end
+
 ---False while it is shown nowhere, and for a moment after some of its windows were closed or moved
 function View:complete()
   return vim.iter(self:parts()):all(function(name)
@@ -262,7 +266,7 @@ function M.numbers()
   if row and row.kind == "header" then
     local _, right = header_rule(view, row)
     local text = side == "new" and vim.fn.strcharpart(right, 0, NUMBERS_WIDTH)
-      or "  " .. ("═"):rep((view.one_column and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH) - 3) .. " "
+      or "  " .. ("═"):rep(view:numbers_width() - 3) .. " "
     return "%#" .. (side == "new" and header_group(text) or "ReviewHeaderLine") .. "#" .. text:gsub("%%", "%%%%")
   end
   if row and row.parts and side == "new" then
@@ -283,7 +287,7 @@ function M.numbers()
   span = span and span[view.one_column and "both" or side]
   local link = span and ("%%#%s#%s"):format(span[2], span[1]) or " "
   local numbers = ("%5s"):format(number or "")
-  if view and view.one_column then
+  if view and view.one_column and not view.whole then
     local line = row and row.kind == "line" and row or {}
     numbers = ("%5s %5s"):format(line.old or "", line.new or "")
   end
@@ -321,7 +325,7 @@ end
 local function row_cells(view, width, below, only_files)
   local cells = winbar_cells(table.concat(package.loaded["winbuf.render"].tabs(view.win.new)))
   local file, counts = view.current, ""
-  if file and not below and not view.one_file then -- it is in the line below then
+  if file and not file.whole and not below and not view.one_file then -- it is in the line below then
     local changed = view:changed(file)
     counts = ("  %%#ReviewGreen#+%d %%#ReviewRed#-%d "):format(changed.added, changed.removed)
   end
@@ -441,7 +445,7 @@ function View:find_same()
 end
 
 function View:find_risks()
-  if vim.g.review_risk_warnings ~= true then
+  if vim.g.review_risk_warnings ~= true or self.whole then
     self.risks, self.risks_of = {}, nil
   elseif self.risks_of ~= self.files then -- else only a setting was switched
     self.risks, self.risks_of = risks.find(self.files), self.files
@@ -490,7 +494,7 @@ function View:badges(room)
   local before = i and ("%%#ReviewMuted# file %d of %d "):format(i, #self.visible) or ""
   local after = (self.part and "%#ReviewPart# " .. self.part .. " " or "") .. (self.mode and "%#ReviewBadge# " .. self.mode .. " " or "")
   local words = {}
-  for _, rule in ipairs(RULES) do
+  for _, rule in ipairs(self.whole and {} or RULES) do -- they are about changes
     local on = vim.g["review_" .. rule[1]] == true
     if rule[1] == "ignore_space" then
       on = self.ignore_space
@@ -559,6 +563,9 @@ local function title_of(view, win)
     return "%*" .. line .. badges(3)
   end
   local path = "%*" .. line .. " %#ReviewPath#%<" .. escape(file.path) .. " %*"
+  if file.whole then
+    return path .. badges(vim.fn.strdisplaywidth(file.path) + 4)
+  end
   local changed = view:changed(file)
   local counts = ("%%= %%#ReviewGreen#+%d %%#ReviewRed#-%d %%*%s"):format(changed.added, changed.removed, line)
   local used = vim.fn.strdisplaywidth(("+%d -%d"):format(changed.added, changed.removed)) + 4
@@ -672,6 +679,13 @@ function View:reveal(file)
   end
 end
 
+---Opens a file that is hidden or closed to one line
+function View:open_file(file)
+  self:reveal(file)
+  self.folded[file.path], self.opened[file.path] = false, file.reviewed or self.opened[file.path]
+  self:render()
+end
+
 function View:toggle_hide_reviewed()
   self:save_position()
   local before = self.rows[self.saved.lnum]
@@ -725,7 +739,7 @@ function View:render_files()
     if item.file then
       local status, box = item.file.status, item.file.reviewed and "✓" or "▢"
       local group = ({ A = "ReviewGreen", D = "ReviewRed" })[status] or "ReviewYellow"
-      lines[lnum + 1] = ("%s%s %s %s"):format(indent, box, status, item.name)
+      lines[lnum + 1] = ("%s%s %s%s"):format(indent, box, status ~= "" and status .. " " or "", item.name)
       local from = #indent + #box
       local progress = self:progress(item.file)
       if progress then
@@ -744,7 +758,7 @@ function View:render_files()
       table.insert(marks, { lnum, #indent, from, item.file.reviewed and "ReviewGreen" or "ReviewMuted" })
       if item.file.reviewed then
         table.insert(marks, { lnum, from, #lines[lnum + 1], "ReviewMuted" })
-      else
+      elseif status ~= "" then
         table.insert(marks, { lnum, from + 1, from + 2, group })
       end
     else
@@ -1151,8 +1165,7 @@ function View:is_closed(thread)
 end
 
 function View:comment_width()
-  local numbers = self.one_column and BOTH_NUMBERS_WIDTH or NUMBERS_WIDTH
-  return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - numbers - 2)
+  return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - self:numbers_width() - 2)
 end
 
 ---The rows of the description. Side by side it goes over both halves.
@@ -2484,12 +2497,13 @@ end
 ---@param title string
 ---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
 ---@param box_keys table[] the same, for the box with the commits
-function M.open(title, keys, box_keys)
+---@param whole boolean? whole files and no changes: there is only one half, so it is always one column
+function M.open(title, keys, box_keys, whole)
   colors.setup()
   local self = setmetatable({
     title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
-    own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
-    hide_reviewed = vim.g.review_hide_reviewed == true, map = vim.g.review_map == true,
+    own_tab = vim.g.review_own_tab == true, whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
+    hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do

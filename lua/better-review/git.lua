@@ -48,6 +48,17 @@ function M.repo(dir)
   return { root = root, remote = remote, host = host, path = (path:gsub("/$", ""):gsub("%.git$", "")) }
 end
 
+---@return string? root of the checkout that a folder is in
+function M.root(dir)
+  return line(dir, "rev-parse", "--show-toplevel")
+end
+
+---@return string? path inside of the checkout, nil if it is not in there
+function M.inside(root, path)
+  local folder, real = vim.uv.fs_realpath(root), vim.uv.fs_realpath(path)
+  return folder and real and vim.fs.relpath(folder, real)
+end
+
 ---Whether both are checkouts of the same project
 ---@param a table? see M.repo
 ---@param b table?
