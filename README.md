@@ -35,6 +35,8 @@ The same keys and menus work on GitLab and GitHub: which one it is comes from th
 - **The file is in the merge request**: you jump to that line in the review.
 - **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
 
+With `definition_shows_uses = true` in the [settings](#settings), `gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly.
+
 There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
 
 ## Comments
@@ -347,6 +349,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `description_on_top` | `false` | `true`: the description of the merge request is also above the first file. `D` shows it either way |
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
 | `skip_comment_only` | `false` | `true`: files where [only comments changed](#only-comments-changed) count as reviewed. |
+| `definition_shows_uses` | `false` | `true`: `gd` on a definition lists what uses it, see [LSP support](#lsp-support). |
 | `comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
 | `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |

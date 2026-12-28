@@ -1,7 +1,7 @@
 -- `gd`: asks the language server about a line of the review, on the real file in the review's folder.
 local M = {}
 
-local METHOD = "textDocument/definition"
+local METHOD, USES = "textDocument/definition", "textDocument/references"
 local GIVE_UP = 180000 -- a first rust-analyzer run on a big project takes minutes
 local latest = 0
 
@@ -14,6 +14,71 @@ function M.find_line(lines, line, text)
       end
     end
   end
+end
+
+---Where the server says to go
+---@return string path
+---@return table range
+local function place(location)
+  return vim.uri_to_fname(location.targetUri or location.uri), location.targetSelectionRange or location.range
+end
+
+local function before(a, b)
+  return a.line < b.line or a.line == b.line and a.character < b.character
+end
+
+---The places that use something, one per line of code: first those in the review.
+---@param about fun(path: string): string, boolean see M.definition
+---@return { name: string, line: integer, code: string, in_review: boolean, location: table, file: string, pos: integer[] }[] file, pos: for the preview of snacks.nvim
+local function uses_of(locations, about)
+  local out, files, seen = {}, {}, {}
+  for _, location in ipairs(locations) do
+    local path, range = place(location)
+    local line = range.start.line + 1
+    if not files[path] then
+      local ok, lines = pcall(vim.fn.readfile, path)
+      local name, in_review = about(path)
+      files[path] = { lines = ok and lines or {}, name = name, in_review = in_review }
+    end
+    local file, key = files[path], path .. ":" .. line
+    if not seen[key] then
+      seen[key] = true
+      table.insert(out, {
+        name = file.name, line = line, code = vim.trim(file.lines[line] or ""), in_review = file.in_review,
+        location = location, file = path, pos = { line, range.start.character },
+      })
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.in_review ~= b.in_review then
+      return a.in_review
+    elseif a.name ~= b.name then
+      return a.name < b.name
+    end
+    return a.line < b.line
+  end)
+  return out
+end
+
+---@param go fun(location: table)
+local function pick_use(uses, go)
+  local any = uses[1].in_review
+  vim.ui.select(uses, {
+    prompt = ("%d uses%s"):format(#uses, any and " (● in this review)" or ""),
+    format_item = function(use, with_colors) -- snacks.nvim takes parts too
+      local out = { { any and (use.in_review and "● " or "  ") or "", "ReviewGreen" }, { ("%s:%d"):format(use.name, use.line), "ReviewPath" }, { "  " .. use.code } }
+      return with_colors and out or table.concat(vim.tbl_map(function(part) return part[1] end, out))
+    end,
+    snacks = {
+      preview = "file",
+      layout = { preset = "vertical", hidden = {}, layout = { width = 0.8, height = 0.85 }, config = function() end }, -- config: it would make the list small
+      win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } }, -- else it takes two
+    },
+  }, function(use)
+    if use then
+      go(use.location)
+    end
+  end)
 end
 
 ---Loads the file without showing it; this is what starts the language server. It is not listed: a session would
@@ -34,8 +99,9 @@ local function load(path)
   return buf
 end
 
----@param opts { path: string, line: integer, text: string, col: integer, still_here: (fun(): boolean), go: fun(spot: review.Spot), client: integer? }
+---@param opts { path: string, line: integer, text: string, col: integer, still_here: (fun(): boolean), go: fun(spot: review.Spot), about: (fun(path: string): string, boolean), client: integer? }
 ---still_here: whether the cursor is where `gd` was pressed; go: shows the definition;
+---about: how to call a file, and whether the review has it;
 ---client: the language server that found this file. It may not start for it by itself: big files, files of a library
 function M.definition(opts)
   latest = latest + 1
@@ -63,8 +129,8 @@ function M.definition(opts)
 
   local function show(client, location)
     if opts.still_here() then
-      local start = (location.targetSelectionRange or location.range).start
-      local path = vim.uri_to_fname(location.targetUri or location.uri)
+      local path, range = place(location)
+      local start = range.start
       local ok, lines = pcall(vim.fn.readfile, path)
       local text = ok and lines[start.line + 1]
       if not text then
@@ -79,12 +145,44 @@ function M.definition(opts)
     end
   end
 
+  local method = METHOD
+  local function character(client)
+    return vim.str_utfindex(opts.text, client.offset_encoding, opts.col, false)
+  end
+  ---Whether the cursor is on this one already
+  local function is_here(client, location)
+    local path, range = place(location)
+    local at = { line = line - 1, character = character(client) }
+    return vim.uv.fs_realpath(path) == vim.uv.fs_realpath(opts.path)
+      and not before(at, range.start) and not before(range["end"], at)
+  end
+
   local try
   local function answer(client, err, result)
     if this ~= latest then
       return
     end
     local locations = result and (vim.islist(result) and result or { result }) or {}
+    if vim.g.review_definition_shows_uses == true then
+      local others = vim.tbl_filter(function(location)
+        return not is_here(client, location)
+      end, locations)
+      if method == METHOD and #locations > 0 and #others == 0 then
+        method, idle_since = USES, nil
+        return try()
+      elseif method == USES then
+        locations = others -- some servers name the definition too
+      end
+    end
+    if method == USES and #locations > 1 and opts.still_here() then
+      local uses = uses_of(locations, opts.about)
+      if #uses > 1 then
+        return pick_use(uses, function(location)
+          show(client, location)
+        end)
+      end
+      locations = { uses[1].location }
+    end
     if #locations == 1 then
       return show(client, locations[1])
     elseif #locations > 1 then
@@ -94,8 +192,8 @@ function M.definition(opts)
       return vim.ui.select(locations, {
         prompt = "Definitions",
         format_item = function(l)
-          local range = l.targetSelectionRange or l.range
-          return ("%s:%d"):format(vim.fs.basename(vim.uri_to_fname(l.targetUri or l.uri)), range.start.line + 1)
+          local path, range = place(l)
+          return ("%s:%d"):format(vim.fs.basename(path), range.start.line + 1)
         end,
       }, function(choice)
         if choice then
@@ -107,7 +205,7 @@ function M.definition(opts)
     local busy = next(client.progress.pending) ~= nil
     idle_since = not busy and (idle_since or vim.uv.now()) or nil
     if idle_since and vim.uv.now() - idle_since > 2000 then
-      return vim.notify(err and "Language server: " .. err.message or "No definition found")
+      return vim.notify(err and "Language server: " .. err.message or method == USES and "This is the definition, and nothing uses it" or "No definition found")
     end
     if busy then
       say_wait(client.name .. " is still loading")
@@ -125,12 +223,10 @@ function M.definition(opts)
       if waited > GIVE_UP then
         return vim.notify(client.name .. " did not get ready", vim.log.levels.WARN)
       end
-      client:request(METHOD, {
+      client:request(method, {
         textDocument = { uri = vim.uri_from_bufnr(buf) },
-        position = {
-          line = line - 1,
-          character = vim.str_utfindex(opts.text, client.offset_encoding, opts.col, false),
-        },
+        position = { line = line - 1, character = character(client) },
+        context = method == USES and { includeDeclaration = false } or nil,
       }, function(err, result)
         answer(client, err, result)
       end, buf)

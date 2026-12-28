@@ -2933,13 +2933,14 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   local asked
   local target = { "/src/helper.lua", 1, 0 }
   local empty_answers = 2 -- like a server that is still loading
+  local uses, asked_uses = {}
   vim.lsp.config("fake", {
     filetypes = { "lua" },
     cmd = function()
       return {
         request = function(method, params, callback)
           if method == "initialize" then
-            callback(nil, { capabilities = { definitionProvider = true, positionEncoding = "utf-16" } })
+            callback(nil, { capabilities = { definitionProvider = true, referencesProvider = true, positionEncoding = "utf-16" } })
           elseif method == "textDocument/definition" then
             asked = params
             empty_answers = empty_answers - 1
@@ -2947,6 +2948,11 @@ test("gd asks about the right place, Ctrl-o comes back", function()
               uri = vim.uri_from_fname(worktree .. target[1]),
               range = { start = { line = target[2], character = target[3] }, ["end"] = { line = target[2], character = target[3] + 1 } },
             } or {})
+          elseif method == "textDocument/references" then
+            asked_uses = params
+            callback(nil, vim.tbl_map(function(use)
+              return { uri = vim.uri_from_fname(worktree .. use[1]), range = { start = { line = use[2], character = use[3] or 0 }, ["end"] = { line = use[2], character = (use[3] or 0) + 1 } } }
+            end, uses))
           end
           return true, 1
         end,
@@ -3043,7 +3049,46 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   keys("<C-o>")
   eq(line(), "added after 50")
   assert(vim.fn.line(".") > from, "the lines above are shown now")
-  target = { "/src/helper.lua", 1, 0 }
+
+  -- On the definition itself: what uses it, if the setting is on
+  local select, offered = vim.ui.select, nil
+  local choice = 1
+  vim.ui.select = function(items, opts, on_choice)
+    offered = vim.tbl_map(opts.format_item, items)
+    table.insert(offered, 1, opts.prompt)
+    on_choice(items[choice])
+  end
+  target = { "/src/cart.lua", 51, 3 } -- where the cursor is
+  uses = { { "/src/helper.lua", 1 }, { "/src/cart.lua", 51, 3 }, { "/src/cart.lua", 10 }, { "/src/helper.lua", 1 } }
+  keys("gd")
+  eq({ asked_uses, line() }, { nil, "added after 50" })
+  vim.g.review_definition_shows_uses = true
+  keys("gd")
+  wait("a use in the review", function() return line() == "line ten" end)
+  eq(asked_uses.context, { includeDeclaration = false })
+  eq(offered, { "2 uses (● in this review)", "● src/cart.lua:11  line ten", "  src/helper.lua:2  y" })
+  keys("<C-o>")
+  eq({ line(), vim.fn.col(".") }, { "added after 50", 4 })
+  choice = 2
+  keys("gd")
+  wait("a use elsewhere", floating)
+  eq(line(), "y")
+  target, uses, offered = { "/src/helper.lua", 1, 0 }, { { "/src/helper.lua", 0 } }, nil
+  keys("gd") -- in the floating window, and there is only one: goes there
+  wait("the only use", function() return line() == "x" end)
+  eq(offered, nil)
+  keys("<C-o>")
+  eq(line(), "y")
+  uses, messages = {}, {}
+  keys("gd")
+  wait("no use", function() return said("nothing uses it") end)
+  keys("<C-o>")
+  eq({ floating(), line() }, { false, "added after 50" })
+  target = { "/src/helper.lua", 1, 0 } -- not on a definition: as ever
+  keys("gd")
+  wait("definition", floating)
+  keys("<C-o>")
+  vim.g.review_definition_shows_uses, vim.ui.select = nil, select
 
   -- With vim.g.review_own_tab the review and the code each have a tab page
   keys("q")

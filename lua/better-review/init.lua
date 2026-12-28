@@ -24,7 +24,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "hide_drafts", "hide_commits",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "hide_drafts", "hide_commits",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -1070,6 +1070,9 @@ function Review:definition()
     text = row.file.new_lines[row.new],
     col = cursor[2],
     still_here = still_here,
+    about = function(file)
+      return self:about(file)
+    end,
     go = function(spot)
       self:go_to(spot)
     end,
@@ -1080,6 +1083,15 @@ end
 function Review:relative(path)
   local folder, real = vim.uv.fs_realpath(self.folder.path), vim.uv.fs_realpath(path)
   return folder and real and vim.fs.relpath(folder, real)
+end
+
+---@return string name
+---@return boolean in_review
+function Review:about(path)
+  local name = self:relative(path)
+  return name or vim.fn.fnamemodify(path, ":~"), vim.iter(self.view.files):any(function(file)
+    return file.path == name
+  end)
 end
 
 ---Shows a definition: in the review if it has that file, else in a floating window over it.
@@ -1098,7 +1110,7 @@ function Review:go_to(spot)
   if not (self.peek and self.peek:is_open()) then
     self.peek = require("better-review.peek").new({
       title = function(file)
-        return self:relative(file) or vim.fn.fnamemodify(file, ":~")
+        return (self:about(file))
       end,
       definition = function(peek)
         local from = vim.deepcopy(peek:spot())
@@ -1110,6 +1122,9 @@ function Review:go_to(spot)
             end
             local now = peek:spot()
             return now.path == from.path and now.line == from.line and now.col == from.col
+          end,
+          about = function(file)
+            return self:about(file)
           end,
           go = function(next_spot)
             self:go_to(next_spot)

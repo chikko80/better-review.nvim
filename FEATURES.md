@@ -17,7 +17,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 16: File list on the side
 - 17: Jump to next/previous file or change
 - 18: Search in all changes
-- 40: Follow code (`gd`), not in tuicr
+- 40: Follow code (`gd`), not in tuicr. On a definition: what uses it (the setting `definition_shows_uses`)
 - 41: Open fast (tuicr took about 7 seconds on a merge request with 31 files)
 
 ## Done after that
