@@ -325,6 +325,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Enter` | `list_open` | open the merge request |
 | `S` | `list_menu` | menu: open, approve, merge, draft or ready, go to the Claude Code session |
 | `/` | `list_filter` | show only what matches |
+| `p` | `list_paste` | go to the merge request whose link or number you copied; pasting with the terminal (`Cmd-v`) does the same |
 | `Esc` | `list_show_all` | show all again |
 | `gs` | `session` | go to the Claude Code session that made it; also in a review |
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |

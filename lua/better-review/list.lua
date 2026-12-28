@@ -20,7 +20,7 @@ local ns = api.nvim_create_namespace("better-review.overview")
 ---@field err string?
 ---@field loads integer?
 
----@type { all: boolean, popup: boolean, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, running: integer, err: string?, before: integer? }
+---@type { all: boolean, popup: boolean, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, wanted: string?, running: integer, err: string?, before: integer? }
 local shown -- there is one overview: a second :Review in another project takes its place
 
 local function text_of(parts)
@@ -430,6 +430,55 @@ local function links_of(projects)
   return links
 end
 
+---Puts the cursor on a merge request. The same number in several projects: on the next one
+---@param text string its link or number
+---@param waited boolean? it was not in the old list, and a new one is here
+local function jump(text, waited)
+  shown.wanted = nil
+  if api.nvim_get_current_buf() ~= buffer() then
+    return -- the user went on while it was loading
+  end
+  local iid, repo = git.parse_mr(vim.trim(text))
+  if not iid then
+    return vim.notify("That is no link or number of a merge request", vim.log.levels.WARN)
+  end
+  local function is_it(project, mr)
+    return mr.iid == iid and (not repo or git.is_same(project.repo, repo))
+  end
+  local function go()
+    local at, last = vim.fn.line("."), vim.fn.line("$")
+    for i = 0, last - 1 do
+      local lnum = (at + i) % last + 1
+      local row = shown.rows[lnum]
+      if row and row.mr and is_it(row.project, row.mr) then
+        api.nvim_win_set_cursor(0, { lnum, 0 })
+        return true
+      end
+    end
+  end
+  local filter = shown.filter
+  if go() then
+    return
+  elseif filter then
+    shown.filter = nil
+    render()
+    if go() then
+      return
+    end
+    shown.filter = filter
+    render()
+  end
+  local hidden = vim.iter(shown.projects):any(function(project)
+    return vim.iter(project.mrs or {}):any(function(mr) return is_it(project, mr) end)
+  end)
+  if not hidden and shown.running > 0 then
+    shown.wanted = text
+    return not waited and vim.notify(("%d is not in the old list, waiting for the new one…"):format(iid))
+  end
+  vim.notify(hidden and ("%d is a draft, and drafts are hidden: %s shows them"):format(iid, keymap.show("list_hide_drafts"))
+    or ("%d is not in the list: not open"):format(iid), vim.log.levels.WARN)
+end
+
 ---So that the next one has something to show at once
 local function save()
   store.write("projects", nil, { list = vim.tbl_map(function(project)
@@ -496,6 +545,9 @@ function M.load(projects, done, tries)
           render()
           if this.all then
             save()
+          end
+          if this.wanted then
+            jump(this.wanted, true)
           end
         end
       end
@@ -626,6 +678,7 @@ end
 
 local keys = {
   { "n", "list_filter", filter, "show only what matches" },
+  { "n", "list_paste", function() jump(vim.fn.getreg(vim.v.register)) end, "go to the merge request whose link or number was copied" },
   { "n", "list_show_all", function()
     if shown.popup and not shown.filter then
       return quit()
@@ -684,7 +737,26 @@ local function enter()
   end)
 end
 
+---What the terminal pastes (Cmd-v, Ctrl-Shift-v) goes to `jump` in the overview. It may come in parts
+local function catch_paste()
+  local paste, text = vim.paste, ""
+  vim.paste = function(lines, phase)
+    if api.nvim_get_current_buf() ~= buffer() or vim.fn.mode() ~= "n" then
+      return paste(lines, phase)
+    end
+    text = (phase == 2 or phase == 3) and text .. table.concat(lines, "\n") or table.concat(lines, "\n")
+    if phase == -1 or phase == 3 then
+      local all = text
+      text = ""
+      jump(all)
+    end
+    return true
+  end
+  catch_paste = function() end -- once is enough
+end
+
 local function create()
+  catch_paste()
   local old = vim.fn.bufnr("^" .. NAME .. "$") -- :bdelete keeps the name
   if old > 0 then
     api.nvim_buf_delete(old, { force = true })

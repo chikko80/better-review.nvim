@@ -1874,25 +1874,19 @@ function M.command(arg, popup)
     return open_current_file()
   end
   local repo = git.repo(vim.fn.getcwd())
-  local host, path, iid = arg:match("^https?://([^/]+)/(.-)/%-/merge_requests/(%d+)")
-  if not host then
-    host, path, iid = arg:match("^https?://([^/]+)/([^/]+/[^/]+)/pull/(%d+)")
-  end
-  if host then
-    repo = checkout_of(repo, host, path)
+  local iid, link = git.parse_mr(arg)
+  if link then
+    repo = checkout_of(repo, link.host, link.path)
     if not repo then
-      return warn(("No checkout of %s found here. Start nvim in it, or in the folder next to it."):format(path))
+      return warn(("No checkout of %s found here. Start nvim in it, or in the folder next to it."):format(link.path))
     end
-  else
-    iid = arg:match("^[!#]?(%d+)$")
-    if not iid and arg ~= "" then
-      return warn(USAGE)
-    elseif not repo then
-      return warn("This folder is not a git checkout with an `origin`")
-    end
+  elseif not iid and arg ~= "" then
+    return warn(USAGE)
+  elseif not repo then
+    return warn("This folder is not a git checkout with an `origin`")
   end
   if iid then
-    open(repo, tonumber(iid))
+    open(repo, iid)
   else
     overview(repo)
   end

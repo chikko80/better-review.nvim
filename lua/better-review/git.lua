@@ -66,6 +66,17 @@ function M.is_same(a, b)
   return a ~= nil and b ~= nil and a.host == b.host and a.path:lower() == b.path:lower()
 end
 
+---@param text string link to a merge request or pull request, or only its number
+---@return integer? iid
+---@return { host: string, path: string }? repo none for a number
+function M.parse_mr(text)
+  local host, path, iid = text:match("^https?://([^/]+)/(.-)/%-/merge_requests/(%d+)")
+  if not host then
+    host, path, iid = text:match("^https?://([^/]+)/([^/]+/[^/]+)/pull/(%d+)")
+  end
+  return tonumber(iid or text:match("^[!#]?(%d+)$")), host and { host = host, path = path } or nil
+end
+
 ---@param root string of a checkout
 ---@return string the root of the one it is a worktree of, or of itself
 function M.main_checkout(root)

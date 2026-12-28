@@ -776,6 +776,39 @@ esac
   assert(text():find("^\n cart  1\n[^\n]+Five  %(Bo%)$"), text())
   keys("<Esc>")
 
+  -- A pasted link or number: the cursor goes there
+  local link = "https://gitlab.example.com/acme/%s/-/merge_requests/%d"
+  vim.api.nvim_paste(link:format("font", 1) .. "/diffs", true, -1)
+  assert(line():find("One", 1, true), line())
+  vim.api.nvim_paste(link:format("api", 5):sub(1, 20), true, 1) -- in parts
+  vim.api.nvim_paste(link:format("api", 5):sub(21) .. "\n", true, 3)
+  assert(line():find("Long", 1, true), line())
+  vim.api.nvim_paste("5", true, -1) -- in two projects: the next one
+  assert(line():find("Five", 1, true), line())
+  vim.api.nvim_paste("!5", true, 3)
+  assert(line():find("Long", 1, true), line())
+  vim.fn.setreg('"', "7")
+  keys("p")
+  assert(line():find("Seven", 1, true), line())
+  messages = {}
+  vim.api.nvim_paste("hello", true, -1)
+  vim.api.nvim_paste("99", true, -1)
+  assert(said("no link or number"), vim.inspect(messages))
+  wait("not there", function() return said("99 is not in the list") end) -- first it waits for what is still loading
+  assert(line():find("Seven", 1, true), line())
+  keys("/")
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "cart" })
+  vim.api.nvim_exec_autocmds("TextChangedI", { buffer = 0 })
+  keys("<CR>")
+  vim.api.nvim_paste("99", true, -1)
+  assert(not text():find("One", 1, true), "the filter stays if it finds nothing")
+  vim.api.nvim_paste("1", true, -1) -- hidden by the filter
+  assert(line():find("One", 1, true), line())
+  vim.cmd("enew") -- elsewhere it still pastes
+  vim.api.nvim_paste("5", true, -1)
+  eq(line(), "5")
+  vim.cmd("bwipeout! | Review all")
+
   -- No nvim runs in it: a new tab. In the session of the settings, or the one of this nvim
   told()
   vim.fn.search("One")
@@ -818,9 +851,12 @@ esac
   assert(text():find("Seven", 1, true), text())
   assert(vim.fn.getline(1):find("↻ old list from 04 May 13:07, loading the new one…", 1, true), vim.fn.getline(1))
   wait("one is missing", function() return vim.fn.getline(1):find("✗ not up to date, list from 04 May 13:07", 1, true) end)
-  list.p3 = mrs()
+  list.p3 = mrs({ 8, "Brand new" })
   write(temp .. "/list.json", vim.json.encode({ data = list }))
   vim.cmd("Review all")
+  wait("loading", function() return vim.fn.getline(1):find("loading", 1, true) end)
+  vim.api.nvim_paste("8", true, -1) -- not in the old list: it waits for the new one
+  wait("jump", function() return line():find("Brand new", 1, true) end)
   wait("up to date", function() return vim.fn.getline(1):find("✓ up to date, %d+:%d+") end)
 
   -- Without Rex it opens here

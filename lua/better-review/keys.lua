@@ -24,7 +24,7 @@ local defaults = {
   -- In the box with the commits
   commit_toggle = "<Space>", commit_only = "<CR>", commit_all = "a", commit_leave = { "<Esc>", "<C-o>" },
   -- In the list of merge requests
-  list_open = "<CR>", list_menu = "S", list_filter = "/", list_show_all = "<Esc>", list_hide_drafts = "<C-d>", list_draft = "<C-S-d>", list_merge = "<C-S-m>",
+  list_open = "<CR>", list_menu = "S", list_filter = "/", list_paste = "p", list_show_all = "<Esc>", list_hide_drafts = "<C-d>", list_draft = "<C-S-d>", list_merge = "<C-S-m>",
 }
 
 local function list(value)
