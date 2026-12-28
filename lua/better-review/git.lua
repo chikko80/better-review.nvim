@@ -114,8 +114,12 @@ function M.snapshot(root, against, cb)
   local index = line(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
   local real = line(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
   local copy = vim.fn.tempname()
-  if vim.uv.fs_stat(index) then
+  local stat = vim.uv.fs_stat(index)
+  if stat then
     local ok, err = vim.uv.fs_copyfile(index, copy) -- git then knows which files it need not read
+    if ok then -- with a newer time git would miss a file changed in the second of the commit, if its size is the same
+      ok, err = vim.uv.fs_utime(copy, stat.mtime.sec, stat.mtime.sec)
+    end
     if not ok then
       return cb(err)
     end

@@ -3930,6 +3930,27 @@ test("reviews local changes without a merge request, and leaves the repository a
   vim.cmd.cd(repo)
 end)
 
+test("local changes made in the same second as the commit, and of the same size, are seen", function()
+  local dir = vim.uv.fs_realpath(temp) .. "/same_second"
+  vim.fn.mkdir(dir)
+  sh(dir, "git", "init", "-qb", "main")
+  sh(dir, "git", "config", "core.trustctime", "false") -- that time cannot be set here
+  local path, second = dir .. "/a.lua", os.time() - 100
+  write(path, "old\n")
+  vim.uv.fs_utime(path, second, second)
+  commit(dir, "base")
+  write(path, "new\n")
+  vim.uv.fs_utime(path, second, second)
+  vim.uv.fs_utime(dir .. "/.git/index", second, second)
+  local mr
+  git.snapshot(dir, "main", function(err, result)
+    assert(not err, err)
+    mr = result
+  end)
+  wait("snapshot", function() return mr end)
+  eq(mr.head ~= mr.commit, true)
+end)
+
 test("local changes are compared to the default branch on the remote", function()
   local server, clone = temp .. "/server2.git", temp .. "/clone2"
   sh(temp, "git", "clone", "-q", "--bare", repo, server)
