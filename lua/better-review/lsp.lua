@@ -27,11 +27,34 @@ local function before(a, b)
   return a.line < b.line or a.line == b.line and a.character < b.character
 end
 
----The places that use something, one per line of code: first those in the review.
+---@return fun(path: string, line: integer, col: integer): boolean whether this place (line from 1, col from 0) is in an import,
+---also one of several lines. It reads each file once. Always false if nvim has no parser for the language
+function M.import_finder()
+  local roots = {}
+  return function(path, line, col)
+    if roots[path] == nil then
+      local ok, root = pcall(function()
+        local lang = vim.treesitter.language.get_lang(vim.filetype.match({ filename = path }))
+        return vim.treesitter.get_string_parser(table.concat(vim.fn.readfile(path), "\n"), lang):parse()[1]:root()
+      end)
+      roots[path] = ok and root
+    end
+    local node = roots[path] and roots[path]:named_descendant_for_range(line - 1, col, line - 1, col)
+    while node do
+      if node:type():find("^import") or node:type():find("use_declaration$") then -- Python, TypeScript, Java … or Rust, PHP
+        return true
+      end
+      node = node:parent()
+    end
+    return false
+  end
+end
+
+---The places that use something, one per line of code: first those in the review. Imports only if there is nothing else.
 ---@param about fun(path: string): string, boolean see M.definition
 ---@return { name: string, line: integer, code: string, in_review: boolean, location: table, file: string, pos: integer[] }[] file, pos: for the preview of snacks.nvim
 local function uses_of(locations, about)
-  local out, files, seen = {}, {}, {}
+  local out, imports, files, seen, is_import = {}, {}, {}, {}, M.import_finder()
   for _, location in ipairs(locations) do
     local path, range = place(location)
     local line = range.start.line + 1
@@ -43,12 +66,13 @@ local function uses_of(locations, about)
     local file, key = files[path], path .. ":" .. line
     if not seen[key] then
       seen[key] = true
-      table.insert(out, {
+      table.insert(is_import(path, line, range.start.character) and imports or out, {
         name = file.name, line = line, code = vim.trim(file.lines[line] or ""), in_review = file.in_review,
         location = location, file = path, pos = { line, range.start.character },
       })
     end
   end
+  out = #out > 0 and out or imports
   table.sort(out, function(a, b)
     if a.in_review ~= b.in_review then
       return a.in_review

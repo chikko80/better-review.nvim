@@ -35,7 +35,7 @@ The same keys and menus work on GitLab and GitHub: which one it is comes from th
 - **The file is in the merge request**: you jump to that line in the review.
 - **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
 
-`gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly.
+`gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly. Imports are left out, if nvim has a tree-sitter parser for the language.
 
 There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
 

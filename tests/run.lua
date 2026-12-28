@@ -3109,6 +3109,27 @@ test("marks of single changes: they move along, and the same change twice is two
   eq(load("a b", "a B", "7").reviewed, true)
 end)
 
+test("what is an import", function()
+  -- nvim has no parser of its own for a language with imports
+  local get_string_parser = vim.treesitter.get_string_parser
+  vim.treesitter.get_string_parser = function(text, lang)
+    eq({ text, lang }, { "use a::{\n  B,\n};\nB", "rust" })
+    local function node(kind, parent)
+      return { type = function() return kind end, parent = function() return parent end }
+    end
+    local import, code = node("identifier", node("use_list", node("use_declaration", node("source_file")))), node("identifier", node("source_file"))
+    return { parse = function() return { { root = function()
+      return { named_descendant_for_range = function(_, line) return line < 3 and import or code end }
+    end } } end }
+  end
+  write(temp .. "/import.rs", "use a::{\n  B,\n};\nB\n")
+  local is_import = require("better-review.lsp").import_finder()
+  eq({ is_import(temp .. "/import.rs", 2, 2), is_import(temp .. "/import.rs", 4, 0) }, { true, false })
+  vim.treesitter.get_string_parser = get_string_parser
+  write(temp .. "/import.nothing", "use a;\n")
+  eq({ is_import(temp .. "/import.nothing", 1, 4), is_import(temp .. "/gone.rs", 1, 0) }, { false, false })
+end)
+
 test("gd asks about the right place, Ctrl-o comes back", function()
   local asked
   local target = { "/src/helper.lua", 1, 0 }
@@ -3252,6 +3273,23 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   keys("gd")
   wait("a use elsewhere", floating)
   eq(line(), "y")
+  keys("<C-o>")
+  -- Imports are left out, but not if there is nothing else
+  local lsp = require("better-review.lsp")
+  local import_finder = lsp.import_finder
+  lsp.import_finder = function()
+    return function(path) return vim.endswith(path, "helper.lua") end
+  end
+  offered = nil
+  keys("gd")
+  wait("the only use that is no import", function() return line() == "line ten" end)
+  eq(offered, nil)
+  keys("<C-o>")
+  uses = { { "/src/helper.lua", 0 }, { "/src/helper.lua", 1 } }
+  keys("gd")
+  wait("only imports", floating)
+  eq(offered, { "2 uses", "src/helper.lua:1  x", "src/helper.lua:2  y" })
+  lsp.import_finder = import_finder
   target, uses, offered = { "/src/helper.lua", 1, 0 }, { { "/src/helper.lua", 0 } }, nil
   keys("gd") -- in the floating window, and there is only one: goes there
   wait("the only use", function() return line() == "x" end)
