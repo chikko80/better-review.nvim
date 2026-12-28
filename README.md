@@ -51,6 +51,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - An [overview](#overview) of the open merge requests, below the Claude Code session that made them; or open one by number or link
 - The same for [all your projects](#all-projects) at once, also as a popup in the Rex terminal. The last list is there at once, and the first line says when the new one has come
 - Review your local changes, before there is a merge request (`:Review local`)
+- Comment on [any file as it is](#whole-files), without a change, and hand the comments to an agent (`:Review file`)
 - All files in one long scroll, side by side (both halves always move together) or in one column
 - The description of the merge request in a floating window (`D`), or also on top: headings, lists, code and links are readable
 - Syntax colors from treesitter, changed words stand out
@@ -127,6 +128,7 @@ nvim -c 'set rtp+=~/better-review.nvim | runtime plugin/better-review.lua'
 :Review https://github.com/owner/project/pull/90
 :Review all
 :Review local
+:Review file
 ```
 
 `:Review` alone opens the [overview](#overview), `:Review all` that of [all projects](#all-projects).
@@ -215,6 +217,17 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 - `gd` works right in your checkout.
 - The repository is only read: no file, branch, or staged change is touched. What is not committed goes into a temporary folder that is gone when you close nvim. Only when you tell an agent, it is kept in `~/.local/state/nvim/better-review.nvim/states`, readable by you alone: the last 10 times, and nothing over 20 MB.
 
+## Whole files
+
+`:Review file` opens the file you are in as a review: all of it, in one column, at the line of the cursor. There is no change in it, so nothing is red or green. It is for code that you talk about with others or want to have changed: write comments on it, then give them to an agent.
+
+- `\a` adds more files and goes there: with the picker of [snacks.nvim](https://github.com/folke/snacks.nvim) several at once (`Tab`), else one. `:Review file` in another file adds that one. `\d` takes the file under the cursor out, and asks first if it has comments.
+- There is one list of files per checkout. It stays, with its comments, until you take the files out, or start over with `S`. `:Review file` where no file is open shows it again.
+- `S` gives the comments to an [agent](#agents). It is told that they are about the code as it is and not about a change. Its answers come up below them.
+- `a` asks Claude, `gd` goes to a definition, `r` folds a file you are done with. The keys that are about changes, commits or a merge request only say that there are none.
+- Files count as they are on disk: save them first. If one changes there, it is shown again when you come back to the terminal tab, or with `:Review file`. The comments stay on their lines.
+- The files have to be in a git checkout.
+
 ## Agents
 
 ![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](https://github.com/user-attachments/assets/e6fb83a6-8346-421d-9c71-e0333597e89c)
@@ -284,6 +297,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\o` | `toggle_one_file` | only this file, or all files in one long scroll; remembered. `]f` `[f` and the file list show another file, and the jumps to changes and comments go on in the next one. Comments on the whole merge request are above the first file |
 | `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd` or `Ctrl-o` leads to comes back until you mark it again |
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; remembered |
+| `\a` `\d` | `add_file` `remove_file` | add files, take this one out; only for [whole files](#whole-files) |
 | `\m` | `toggle_map` | the [code map](#code-map) in place of the file list; remembered |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `\/` | `toggle_comments` | hide changes of code comments, or show them, see [Less to read](#less-to-read); remembered |
