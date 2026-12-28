@@ -4156,7 +4156,7 @@ esac
   choose("Keep them here, tell an agent")
   wait("told", function() return said("helper has your comments") end)
   eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve", "Merge", "Delete them" })
-  eq(#sessions, 1)
+  eq(#sessions, 2) -- and a new one
   assert(sessions[1]:find("idle", 1, true) and sessions[1]:find("helper", 1, true), sessions[1])
   eq(sent(), "send-key enter -s s2 -b block:b-1")
   local text, draft = told(), drafts.all(id)[1]
@@ -4214,11 +4214,44 @@ esac
     return got
   end
   local short = vim.fn.fnamemodify(repo, ":~")
+  local new_one = "+ New Claude session in a new tab"
   for _, maker in ipairs({ { pid = 2, name = "old name" }, { pid = 99, name = "maker" }, { name = "maker" } }) do
-    eq(offered(maker), { "Which Claude session?", "○ busy     maker  ★ made this  /x", "● idle     a                   " .. short })
+    eq(offered(maker), { "Which Claude session?", "○ busy     maker  ★ made this  /x", "● idle     a                   " .. short, new_one })
   end
-  eq(offered({ name = "gone" }), { "Which Claude session? gone made this merge request, but is closed", "● idle     a      " .. short, "○ busy     maker  /x" })
-  eq(offered(nil), { "Which Claude session?", "● idle     a      " .. short, "○ busy     maker  /x" })
+  eq(offered({ name = "gone" }), { "Which Claude session? gone made this merge request, but is closed", "● idle     a      " .. short, "○ busy     maker  /x", new_one })
+  eq(offered(nil), { "Which Claude session?", "● idle     a      " .. short, "○ busy     maker  /x", new_one })
+
+  -- The last one is a new session, also if none is running: it starts in the folder, with the comments, and its tab is shown
+  write(temp .. "/bin/claude", "#!/bin/sh\necho '[]'\n", true)
+  local rex_before = io.open(temp .. "/bin/rex"):read("*a")
+  write(temp .. "/bin/rex", ([[#!/bin/sh
+case "$*" in
+  *new_tab.lua*) echo "$@" >> %s; printf 'session:1\twindow:new\n';;
+  "client ls --json") echo '{"clients":[{"client_id":"c1","info":{"kind":"app"}}]}';;
+  *) echo "$@" >> %s;;
+esac
+]]):format(log, log), true)
+  eq(offered(nil), { "Which Claude session? No Claude session is running", new_one })
+  local config, done_with = vim.env.CLAUDE_CONFIG_DIR, 0
+  vim.env.CLAUDE_CONFIG_DIR = nil
+  vim.ui.select = function(items, _, cb) cb(items[#items]) end
+  for _, case in ipairs({ { nil, nil, "claude" }, { "/my work", nil, "CLAUDE_CONFIG_DIR='/my work' claude" }, { "/my work", "my-claude", "my-claude" } }) do
+    os.remove(log)
+    messages = {}
+    vim.g.review_claude_config, vim.g.review_claude_command = case[1], case[2]
+    agents.tell(repo, repo, "the comments", function() done_with = done_with + 1 end)
+    wait("a new session", function() return said("A new Claude session has your comments") end)
+    local lines = vim.fn.readfile(log)
+    local path = lines[1]:match("^do /.*/rex/new_tab.lua cwd=" .. vim.pesc(repo .. " input=" .. case[3]) .. " 'Read (.+) and do what it says%.'$")
+    eq({ vim.fn.readfile(assert(path, lines[1])), lines[2] }, { { "the comments" }, "-C c1 do session.select session_id=session:1 window_id=window:new" })
+  end
+  eq(done_with, 3)
+  write(temp .. "/bin/rex", "#!/bin/sh\necho 'no Rex here' >&2; exit 1\n", true)
+  agents.tell(repo, repo, "the comments", function() done_with = done_with + 1 end)
+  wait("the error", function() return said("A new Claude session was not told: ") end)
+  eq(done_with, 3)
+  vim.g.review_claude_config, vim.g.review_claude_command, vim.env.CLAUDE_CONFIG_DIR = nil, nil, config
+  write(temp .. "/bin/rex", rex_before, true)
   write(temp .. "/bin/claude", good, true)
 
   choose("Post them to GitLab, tell an agent")

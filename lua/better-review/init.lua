@@ -27,7 +27,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "undo_marks", "risk_warnings", "hide_drafts", "hide_commits", "map",
+  "comment_style", "claude_config", "claude_command", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "undo_marks", "risk_warnings", "hide_drafts", "hide_commits", "map",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.

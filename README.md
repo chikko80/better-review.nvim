@@ -242,6 +242,8 @@ If comments of yours are posted and open already, `S` can also tell an agent abo
 
 Then you pick the session. The one that made the merge request comes first, with `★ made this`; if it is closed, the title of the list says so. Those in the folder of the review come next, then those in other folders of the repository. It gets one line that names a file with the instructions: fix or answer every comment, push the fixes if it is a merge request, never resolve anything. That is up to you, with `x`.
 
+The last line of the list, `+ New Claude session in a new tab`, starts one: in the folder of the review, with your comments as its first message. It is a tab of the Rex session you are in, and Rex shows it, because Claude Code may first ask whether it can trust the folder. It is also there if no session is running.
+
 - Only an idle session gets the message: anywhere else the text could answer a question of Claude's. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
 - If it does not work, your comments are still there.
 - Comments that are only here work like posted ones: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
@@ -383,7 +385,8 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `fold_tests` | `false` | `true`: tests are closed to one line, see [Less to read](#less-to-read). `\t` switches it, and from then on its last choice counts. |
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
 | `comment_style` | `"tuicr"` | How comments look. `"tuicr"`: open to the right, hanging on their line. `"box"`: closed all around, as wide as the text, on a light background. `:Review <number>` again shows a change of it. |
-| `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. Sessions are found in `~/.claude` and all `~/.claude-*`. |
+| `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. A new session from the list of `S` uses it too. Sessions are found in `~/.claude` and all `~/.claude-*`. |
+| `claude_command` | `claude` | What starts a new session from the list of `S`, typed into your shell, so an alias works too. Then `claude_config` does not count for it. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
 | `rex_tabs` | `"all"` | Which Rex tabs make a project one of `:Review all`: `"all"`, or `"nvim"`: only those where nvim runs. `false`: `:Review all` does not use Rex, also not to open one. |
 | `rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |

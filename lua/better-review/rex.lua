@@ -82,9 +82,29 @@ local function address_of(block, cb)
   end
 end
 
+---Opens a tab, types a line into its shell, and shows it
+---@param session string? nil: the one this nvim is in
+---@param cb fun(err: string?, opened: boolean?) after it is on the screen; opened: only showing it failed
+function M.new_tab(session, cwd, input, cb)
+  local cmd = vim.list_extend({ "rex", "do" }, session and { "-s", session } or {})
+  vim.list_extend(cmd, { SCRIPTS .. "new_tab.lua", "cwd=" .. cwd, "input=" .. input })
+  run(cmd, { timeout = 5000 }, function(failed, out)
+    local in_session, window = out:match("(session:%S+)%s+(window:%S+)")
+    if failed or not window then
+      return cb(failed or "Rex did not say which tab is the new one")
+    end
+    -- shortcut: a fixed wait. Asked too early, the app does not know the new tab yet and shows an old one. Raise it if that happens
+    vim.defer_fn(function()
+      M.show(in_session, window, function(err)
+        cb(err, true)
+      end)
+    end, 300)
+  end)
+end
+
 ---@param repo table
 ---@param cb fun(err: string?)
-local function new_tab(repo, iid, cb)
+local function new_nvim(repo, iid, cb)
   M.sessions(function(err, sessions)
     if err then
       return cb(err)
@@ -96,18 +116,7 @@ local function new_tab(repo, iid, cb)
     if wanted and not session then
       return cb(("there is no Rex session named %s (vim.g.review_rex_session)"):format(wanted))
     end
-    local cmd = vim.list_extend({ "rex", "do" }, session and { "-s", session.session_id } or {})
-    vim.list_extend(cmd, { SCRIPTS .. "new_tab.lua", "cwd=" .. repo.root, ("input=nvim '+Review %d'"):format(iid) })
-    run(cmd, { timeout = 5000 }, function(failed, out)
-      local in_session, window = out:match("(session:%S+)%s+(window:%S+)")
-      if failed or not window then
-        return cb(failed or "Rex did not say which tab is the new one")
-      end
-      -- shortcut: a fixed wait. Asked too early, the app does not know the new tab yet and shows an old one. Raise it if that happens
-      vim.defer_fn(function()
-        M.show(in_session, window, cb)
-      end, 300)
-    end)
+    M.new_tab(session and session.session_id, repo.root, ("nvim '+Review %d'"):format(iid), cb)
   end)
 end
 
@@ -131,7 +140,7 @@ function M.open(repo, iid, link, here, cb)
       end
     end
     if not found then
-      return new_tab(repo, iid, cb)
+      return new_nvim(repo, iid, cb)
     end
     address_of(found.block, function(address)
       if not address then

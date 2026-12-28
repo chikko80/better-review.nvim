@@ -346,7 +346,18 @@ local function type_line(session, line, cb)
   end, { session.config })
 end
 
----Lets the user pick a session, and gives it the instructions
+---Starts a session in a new tab. It is shown: Claude Code may ask first whether it can trust the folder.
+---@param cb fun(err: string?)
+local function start(folder, line, cb)
+  local config = vim.g.review_claude_config or vim.env.CLAUDE_CONFIG_DIR
+  local claude = vim.g.review_claude_command
+    or (config and "CLAUDE_CONFIG_DIR=" .. vim.fn.shellescape(vim.fs.normalize(config)) .. " " or "") .. "claude"
+  require("better-review.rex").new_tab(nil, folder, claude .. " " .. vim.fn.shellescape(line), function(err, opened)
+    cb(not opened and err or nil)
+  end)
+end
+
+---Lets the user pick a session or start a new one, and gives it the instructions
 ---@param root string a folder of the repository
 ---@param folder string the one of the review
 ---@param done fun()? it has them
@@ -354,9 +365,6 @@ end
 ---@param what string? "merge request"
 function M.tell(root, folder, text, done, maker, what)
   sessions(function(err, list)
-    if err then
-      return vim.notify(err .. ". Your comments are still there", vim.log.levels.ERROR)
-    end
     run({ "git", "worktree", "list", "--porcelain" }, { cwd = root }, function(_, out)
       local folders = { folder }
       for path in out:gmatch("worktree ([^\n]+)") do
@@ -367,9 +375,13 @@ function M.tell(root, folder, text, done, maker, what)
       for _, session in ipairs(list) do
         wide = math.max(wide, vim.fn.strdisplaywidth(session.name))
       end
+      table.insert(list, { new = true, name = "A new Claude session", cwd = folder })
       vim.ui.select(list, {
-        prompt = "Which Claude session?" .. (maker and not runs and (" %s made this %s, but is closed"):format(maker.name, what) or ""),
+        prompt = "Which Claude session?" .. (err and " " .. err or maker and not runs and (" %s made this %s, but is closed"):format(maker.name, what) or ""),
         format_item = function(session, with_colors) -- snacks.nvim takes parts too
+          if session.new then
+            return "+ New Claude session in a new tab"
+          end
           local made = runs and (is_maker(session, maker) and "★ made this  " or (" "):rep(13)) or ""
           local parts = {
             { ("%s %-7s  %s%s  "):format(session.status == "idle" and "●" or "○", session.status, session.name, (" "):rep(wide - vim.fn.strdisplaywidth(session.name))) },
@@ -386,7 +398,8 @@ function M.tell(root, folder, text, done, maker, what)
         local path = ("%s/%s-%d.md"):format(dir, os.date("%Y-%m-%d-%H%M%S"), vim.uv.hrtime() % 1000000)
         vim.fn.writefile(vim.split(text, "\n", { plain = true }), path)
         local finish = require("better-review.status").start(("Telling %s…"):format(session.name), true, "Agent")
-        type_line(session, "Read " .. path .. " and do what it says.", function(failed)
+        local line = "Read " .. path .. " and do what it says."
+        local function told(failed)
           if failed then
             return finish(("%s was not told: %s. Your comments are still there"):format(session.name, failed), vim.log.levels.ERROR)
           end
@@ -394,7 +407,11 @@ function M.tell(root, folder, text, done, maker, what)
           if done then
             done()
           end
-        end)
+        end
+        if session.new then
+          return start(folder, line, told)
+        end
+        type_line(session, line, told)
       end)
     end)
   end)
