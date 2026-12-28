@@ -62,7 +62,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Mark files as reviewed (`r`): they fold up. If new commits change one, only what is new in it is open again
 - Or mark one change after the other (`m`): each one folds to one line, and stays marked until that change itself is another one
 - Skip files where [only comments changed](#only-comments-changed)
-- Mark all changes that [are the same](#less-to-read) in many files with one key (`M`)
+- Mark all changes that [are the same](#less-to-read) in many files with one key (`M`), or all files of one type, like `.md`
 - Hide [changes of code comments](#less-to-read)
 - Close [tests](#less-to-read) to one line, to read the code first
 - Skip files that [were only moved](#less-to-read)
@@ -279,7 +279,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `za` | `fold` | close the file to one line, or open it; also in the file list and on the description |
 | `r` | `reviewed` | the file is reviewed: folds it, but not if it has an open thread, and goes to the next one that is not; again: not reviewed. On a folder in the file list: all files in it, also in its subfolders; if all of them are reviewed, it takes the marks away. The marks are only on this computer, GitLab and GitHub do not know them |
 | `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. Where no change is, `m` goes to the next one that is not reviewed. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. In the [code map](#code-map): the function under the cursor. This takes the place of vim's `m` for bookmarks |
-| `M` | `reviewed_same` | the same for this change and all that say the same, in all files, see [Less to read](#less-to-read). Only with the setting `same_changes`, else it is vim's own `M` |
+| `M` | `reviewed_same` | the same for this change and all that say the same, in all files, see [Less to read](#less-to-read). Only with the setting `same_changes`, else it is vim's own `M`. On the name of a file, also in the file list, and without the setting: all files of its type, like all `.md` files; if all of them are reviewed, it takes the marks away |
 | `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. Only with the setting `undo_marks`, else it is vim's own `u` |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |

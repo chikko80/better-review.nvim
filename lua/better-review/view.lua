@@ -1516,6 +1516,23 @@ function View:folder()
   end, self.files) or {}, dir
 end
 
+---All files of the same type as the one whose name is under the cursor, in the code or in the file list
+---@return table[]? files nil if there is no name of a file
+---@return string? type its ending like ".md", or the whole name if it has none
+function View:same_type()
+  local row, file = self:row(), self:file()
+  if not file or row and row.kind ~= "header" then
+    return
+  end
+  local function type_of(one)
+    local name = vim.fs.basename(one.path)
+    return name:match("%.[^.]+$") or name
+  end
+  return vim.tbl_filter(function(other)
+    return type_of(other) == type_of(file)
+  end, self.files), type_of(file)
+end
+
 ---Goes to the line above a file that is shown
 ---@param mark boolean? see reach()
 function View:go_to_file(file, mark)
@@ -1555,7 +1572,8 @@ end
 
 ---After files were marked as reviewed, or not anymore: folds or unfolds them, and goes on to the next one to review.
 ---@param files table[] at least one, all marked or all not
-function View:marked(files)
+---@param here table? the file to go on from, else the last of them
+function View:marked(files, here)
   local open = self:open_threads()
   for _, file in ipairs(files) do
     self.opened[file.path] = file.reviewed or nil
@@ -1566,10 +1584,10 @@ function View:marked(files)
     end
   end
   self:render()
-  local file = files[#files]
-  if not file.reviewed then
+  if not files[1].reviewed then
     return
   end
+  local file = here or files[#files]
   local hidden = vim.iter(files):all(function(one)
     return self:is_hidden(one, open)
   end)

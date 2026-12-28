@@ -5085,9 +5085,11 @@ test("M marks all changes that are the same", function()
   before["Cargo.lock"], after["Cargo.lock"] = file("  old_name(1)"), file("  new_name(1, 2)")
   local view = local_review("same", before, after)
   eq(vim.iter(view.all):any(function(row) return row.same end), false)
-  keys("ggM")
+  keys("gg/new_name<CR>")
+  local from = vim.fn.line(".")
+  keys("M")
   eq(#messages > 0 and said("Reviewed:"), false)
-  assert(vim.fn.line(".") > 1, "vim's own M")
+  assert(vim.fn.line(".") ~= from, "vim's own M")
   vim.g.review_same_changes = true
   view:show(view.files)
   local function hints()
@@ -5374,6 +5376,55 @@ test("r on a folder in the file list marks all files in it, also in its subfolde
   view:toggle_hide_reviewed()
   vim.g.review_undo_marks = nil
   done("folder_marks")
+end)
+
+test("M on the name of a file marks all files of its type", function()
+  local before, after = {}, {}
+  for _, path in ipairs({ "Makefile", "a.md", "b.rs", "docs/c.md", "docs/cmd", "e.rs" }) do
+    before[path], after[path] = "old\n", "new one\n"
+  end
+  local view = local_review("type_marks", before, after)
+  local function reviewed()
+    return table.concat(vim.tbl_map(function(file) return file.reviewed and vim.fs.basename(file.path) .. " " or "" end, view.files))
+  end
+  local function on_file(name)
+    vim.api.nvim_set_current_win(view.win.files)
+    for lnum, item in pairs(view.items) do
+      if item.file and vim.fs.basename(item.file.path) == name then
+        vim.api.nvim_win_set_cursor(0, { lnum, 0 })
+      end
+    end
+    eq(line():find(name, 1, true) ~= nil, true)
+  end
+  local function by_name(name)
+    return vim.iter(view.files):find(function(file) return vim.fs.basename(file.path) == name end)
+  end
+  vim.g.review_undo_marks = true
+  messages = {}
+  on_file("a.md")
+  keys("r")
+  on_file("a.md")
+  keys("M") -- one is reviewed: the others too, but not "cmd"
+  local md = reviewed()
+  eq({ #vim.split(vim.trim(md), " "), md:find("a.md", 1, true) ~= nil, md:find("c.md", 1, true) ~= nil }, { 2, true, true })
+  eq(said("Reviewed: 1 file of type .md"), true)
+  keys("M") -- all were: none is
+  eq({ reviewed(), said("Not reviewed anymore: 2 files of type .md") }, { "", true })
+  keys("u") -- one step for all of them
+  eq(reviewed(), md)
+  on_file("Makefile")
+  keys("M") -- has no ending
+  eq({ said("Reviewed: 1 file of type Makefile"), by_name("Makefile").reviewed }, { true, true })
+  keys("u")
+
+  vim.api.nvim_set_current_win(view.win.new)
+  view:go_to_file(by_name("b.rs"))
+  keys("M") -- in the code, on its name
+  eq({ by_name("b.rs").reviewed, by_name("e.rs").reviewed }, { true, true })
+  local at = view:file()
+  eq(at.reviewed or false, false) -- went on to one that is still open
+  vim.g.review_undo_marks = nil
+  done("type_marks")
 end)
 
 test("u takes back the last marks, one step for each key press", function()

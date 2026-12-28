@@ -141,13 +141,21 @@ end
 ---and only if all of them are marked it takes the marks away.
 function Review:toggle_reviewed()
   local file = self.view:file()
-  local files, dir = { file }, nil
-  if not file then
-    files, dir = self.view:folder()
+  if file then
+    return self:toggle_files({ file }, file)
   end
+  local files, dir = self.view:folder()
   if #files == 0 then
     return warn("There is no file here")
   end
+  self:toggle_files(files, nil, ("in %s/"):format(dir)) -- a closed folder does not show it
+end
+
+---Marks these files as reviewed. Only if all of them are, it takes the marks away.
+---@param files table[] at least one
+---@param here table? the file under the cursor
+---@param which string? says which files these are, for the message
+function Review:toggle_files(files, here, which)
   local open = vim.tbl_filter(function(one)
     return not one.reviewed
   end, files)
@@ -156,9 +164,9 @@ function Review:toggle_reviewed()
   self:mark(vim.tbl_map(function(one)
     return self:whole_mark(one, on)
   end, files))
-  self.view:marked(files)
-  if dir then -- a closed folder does not show it
-    vim.notify(("%s: %d file%s in %s/"):format(on and "Reviewed" or "Not reviewed anymore", #files, #files == 1 and "" or "s", dir))
+  self.view:marked(files, here)
+  if which then
+    vim.notify(("%s: %d file%s %s"):format(on and "Reviewed" or "Not reviewed anymore", #files, #files == 1 and "" or "s", which))
   end
 end
 
@@ -190,8 +198,13 @@ local function vims_own(action)
   vim.api.nvim_feedkeys((vim.v.count > 0 and vim.v.count or "") .. vim.keycode(keymap.of(action)[1]), "n", false)
 end
 
----Like toggle_reviewed_change, for this change and all that are the same, in all files
+---Like toggle_reviewed_change, for this change and all that are the same, in all files.
+---On the name of a file: like toggle_reviewed, for all files of its type.
 function Review:toggle_reviewed_same()
+  local files, type = self.view:same_type()
+  if type then
+    return self:toggle_files(files, self.view:file(), "of type " .. type)
+  end
   if vim.g.review_same_changes ~= true then
     return vims_own("reviewed_same")
   end
@@ -1581,7 +1594,7 @@ keys = {
   end, "change is reviewed / not reviewed" },
   { "n", "reviewed_same", function(view)
     view.review:toggle_reviewed_same()
-  end, "the same for all changes like this one (with the setting same_changes)" },
+  end, "the same for all changes like this one (with the setting same_changes); on a file's name: all files of its type" },
   { "n", "undo_mark", function(view)
     view.review:undo_mark()
   end, "take back the last marks (with the setting undo_marks)" },
