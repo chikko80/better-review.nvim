@@ -42,7 +42,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 3: Review local changes without a merge request (`:Review local`): all that is not in the default branch, committed or not
 - 35, 36: Give comments to a running agent, which fixes them and answers (`S`). Copying them as text is gone, this replaces it
 - In local changes: show only what changed since an agent was told, and look for changes when coming back to the tab (not in tuicr)
-- Ask about the selected lines (`V`, `a`), not in tuicr's list
+- Ask about the selected lines (`V`, `a`) or the whole merge request (`a`), not in tuicr's list
 - Skip files where only comments changed (the setting `skip_comment_only`), not in tuicr's list
 - Mark all changes that are the same with one key (the setting `same_changes`, `M`), not in tuicr's list
 - Take back the last marks (the setting `undo_marks`, `u`), not in tuicr's list

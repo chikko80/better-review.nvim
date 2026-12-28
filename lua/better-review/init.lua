@@ -746,10 +746,10 @@ end
 ---@param answer boolean? answer, also if the comment is the user's own
 function Review:comment(answer)
   local about = self.view:commented()
-  if not about then
+  if answer and not (about and about.thread) then
+    return self:ask(true)
+  elseif not about then
     return warn("Go to a line of code, the name of a file or a comment first")
-  elseif answer and not about.thread then
-    return warn("Go to a comment first")
   elseif about.thread and (about.thread.notes[1].sending or about.note and about.note.sending) then
     return warn(("This comment is still on its way to %s, try again in a second"):format(self.forge.name))
   elseif not answer and about.note and about.note.edit then
@@ -1050,15 +1050,24 @@ function Review:finish()
   end)
 end
 
----Asks Claude about the selected lines. It can only read, and is gone with the window of the answer.
-function Review:ask()
-  local about = self.view:commented()
-  if not about or not about.line then
+---Asks Claude about the selected lines, or the whole change. It can only read, and is gone with the window of the answer.
+---@param all boolean?
+function Review:ask(all)
+  local about
+  if all then
+    about = self.full and { files = self.full, description = self.view.description }
+  else
+    about = self.view:commented()
+  end
+  if not about and all then
+    return warn("Still loading, try again in a second")
+  elseif not all and not (about and about.line) then
     return warn("Select lines of code first")
   elseif not self.folder.path then
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
   end
-  local where = ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
+  local where = all and (self.against and "all local changes" or "the whole " .. self.forge.what)
+    or ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
   require("better-review.input").open({
     title = "Ask about " .. where, enter = "ask",
     save = function(question)
@@ -1468,7 +1477,7 @@ keys = {
   end, "list of all comments, goes to the one you pick" },
   { "n", "answer", function(view)
     view.review:comment(true)
-  end, "answer a comment, also your own" },
+  end, "answer a comment, also your own; anywhere else: ask Claude about all of it" },
   { "n", "delete_comment", function(view)
     view.review:delete_comment()
   end, "delete your comment" },

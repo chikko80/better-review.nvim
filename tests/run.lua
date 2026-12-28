@@ -4251,6 +4251,27 @@ test("a asks Claude about the selected lines", function()
   local pid = tonumber(vim.fn.readfile(temp .. "/ask.pid")[1])
   keys("q")
   wait("stopped", function() return vim.uv.kill(pid, 0) ~= 0 end)
+  -- Without a selection it is about everything, but on a comment `a` still answers
+  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo 'All fine'\n"):format(temp), true)
+  keys("gg/^line 50 changed<CR>a")
+  assert(vim.api.nvim_win_get_config(0).title[1][1]:find("Ask about the whole merge request", 1, true))
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "is it safe?" })
+  keys("<CR>")
+  wait("answer", function() return shown():find("All fine", 1, true) end)
+  prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
+  for _, part in ipairs({ "Changes of src/cart.lua", "+line 50 changed\n", "is it safe?" }) do
+    assert(prompt:find(part, 1, true), part .. "\n" .. prompt)
+  end
+  assert(select(2, prompt:gsub("Changes of ", "")) > 1, prompt)
+  keys("q")
+  local long = { path = "long.lua", old_path = "long.lua", old_lines = {}, new_lines = { ("x"):rep(200001) } }
+  local small = { path = "b.lua", old_path = "a.lua", old_lines = { "1" }, new_lines = { "2" } }
+  require("better-review.ask")(temp, "all", { files = { long, small, { path = "p.png", binary = true } }, description = "About carts" }, "T", "why?")
+  wait("answer", function() return shown():find("All fine", 1, true) end)
+  prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
+  assert(prompt:find("Its description:\n\nAbout carts", 1, true) and prompt:find("Changes of b.lua (before: a.lua)", 1, true), #prompt)
+  assert(prompt:find("not shown here:\n\n- long.lua\n- p.png\n", 1, true) and #prompt < 2000, #prompt)
+  keys("q")
   os.remove(temp .. "/bin/claude")
   keys("gg")
 end)

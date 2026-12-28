@@ -1,4 +1,5 @@
--- Asks Claude about some lines, and shows the answer in a floating window.
+-- Asks Claude about some lines or the whole change, and shows the answer in a floating window.
+local MAX = 200000 -- characters of changes in one question
 
 ---The lines, removed ones too if the selection starts in them
 local function code(about)
@@ -15,20 +16,52 @@ local function code(about)
   return table.concat(out, "\n")
 end
 
----@param folder string with the code of the review; Claude can read only what is in there
----@param where string path and lines
----@param about table see View:commented
-return function(folder, where, about, title, question)
-  local win, set = require("better-review.description").float("Claude is reading…", where, "close")
-  local file = about.file
-  local diff = vim.text.diff(table.concat(file.old_lines, "\n") .. "\n", table.concat(file.new_lines, "\n") .. "\n") --[[@as string]]
-  local prompt = table.concat({
+local function changes(file)
+  return vim.text.diff(table.concat(file.old_lines, "\n") .. "\n", table.concat(file.new_lines, "\n") .. "\n") --[[@as string]]
+end
+
+---What Claude has to know for a question about some lines
+local function lines_prompt(where, about, title)
+  local diff = changes(about.file)
+  return {
     ("I am reviewing a change: %s. My question is about %s%s. The code of the change is in the current folder; look there for what you need."):format(
       title, where, about.side == "old" and not about.first and " of the old version, lines that may be removed now" or ""),
     "```\n" .. code(about) .. "\n```",
     #diff < 50000 and "All changes of that file:\n\n```diff\n" .. diff .. "```" or "The changes of that file are too long to show here.",
-    "Answer briefly, in markdown without tables. My question:\n\n" .. question,
-  }, "\n\n")
+  }
+end
+
+---The same for the whole change
+local function all_prompt(about, title)
+  local out = { ("I am reviewing a change: %s. My question is about all of it. The code of the change is in the current folder; look there for what you need."):format(title) }
+  if (about.description or "") ~= "" then
+    table.insert(out, "Its description:\n\n" .. about.description)
+  end
+  local size, left_out = 0, {}
+  for _, file in ipairs(about.files) do
+    local name = file.path .. (file.old_path and file.old_path ~= file.path and " (before: " .. file.old_path .. ")" or "")
+    local diff = not file.binary and not require("better-review.diff").is_generated(file) and changes(file)
+    if diff and size + #diff <= MAX then
+      size = size + #diff
+      table.insert(out, ("Changes of %s:\n\n```diff\n%s```"):format(name, diff))
+    else
+      table.insert(left_out, "- " .. name)
+    end
+  end
+  if #left_out > 0 then
+    table.insert(out, "Also changed, but too long, generated or no text, so not shown here:\n\n" .. table.concat(left_out, "\n"))
+  end
+  return out
+end
+
+---@param folder string with the code of the review; Claude can read only what is in there
+---@param where string path and lines, or that it is about everything
+---@param about table see View:commented; or { files, description } for the whole change
+return function(folder, where, about, title, question)
+  local win, set = require("better-review.description").float("Claude is reading…", where, "close")
+  local parts = about.files and all_prompt(about, title) or lines_prompt(where, about, title)
+  table.insert(parts, "Answer briefly, in markdown without tables. My question:\n\n" .. question)
+  local prompt = table.concat(parts, "\n\n")
   -- The folder may be somebody else's code: none of its settings and hooks are used (--safe-mode), and nothing outside is read (--restricted)
   local cmd = { "claude", "-p", "--safe-mode", "--restricted", "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--permission-mode", "dontAsk", "--no-session-persistence" }
   local config = vim.g.review_claude_config
