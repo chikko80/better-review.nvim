@@ -4264,6 +4264,17 @@ test("a asks Claude about the selected lines", function()
   end
   assert(select(2, prompt:gsub("Changes of ", "")) > 1, prompt)
   keys("q")
+  -- On the name of a file only about that one
+  os.remove(temp .. "/ask.in")
+  vim.fn.search("src/cart.lua.*\\[M\\]", "bw")
+  keys("a")
+  assert(vim.api.nvim_win_get_config(0).title[1][1]:find("Ask about src/cart.lua ", 1, true), vim.inspect(vim.api.nvim_win_get_config(0).title))
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "and this one?" })
+  keys("<CR>")
+  wait("answer", function() return shown():find("All fine", 1, true) end)
+  prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
+  assert(prompt:find("about the file src/cart.lua.", 1, true) and select(2, prompt:gsub("Changes of ", "")) == 1, prompt)
+  keys("q")
   local long = { path = "long.lua", old_path = "long.lua", old_lines = {}, new_lines = { ("x"):rep(200001) } }
   local small = { path = "b.lua", old_path = "a.lua", old_lines = { "1" }, new_lines = { "2" } }
   require("better-review.ask")(temp, "all", { files = { long, small, { path = "p.png", binary = true } }, description = "About carts" }, "T", "why?")

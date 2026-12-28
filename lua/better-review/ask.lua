@@ -31,9 +31,10 @@ local function lines_prompt(where, about, title)
   }
 end
 
----The same for the whole change
+---The same for the whole change, or one file of it
 local function all_prompt(about, title)
-  local out = { ("I am reviewing a change: %s. My question is about all of it. The code of the change is in the current folder; look there for what you need."):format(title) }
+  local out = { ("I am reviewing a change: %s. My question is about %s. The code of the change is in the current folder; look there for what you need."):format(
+    title, about.file and "the file " .. about.file.path or "all of it") }
   if (about.description or "") ~= "" then
     table.insert(out, "Its description:\n\n" .. about.description)
   end
@@ -56,7 +57,7 @@ end
 
 ---@param folder string with the code of the review; Claude can read only what is in there
 ---@param where string path and lines, or that it is about everything
----@param about table see View:commented; or { files, description } for the whole change
+---@param about table see View:commented; or { files, description } for the whole change, with `file` if it is only about that one
 return function(folder, where, about, title, question)
   local win, set = require("better-review.description").float("Claude is reading…", where, "close")
   local parts = about.files and all_prompt(about, title) or lines_prompt(where, about, title)

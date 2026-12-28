@@ -747,7 +747,7 @@ end
 function Review:comment(answer)
   local about = self.view:commented()
   if answer and not (about and about.thread) then
-    return self:ask(true)
+    return self:ask(true, about and not about.line and about.file)
   elseif not about then
     return warn("Go to a line of code, the name of a file or a comment first")
   elseif about.thread and (about.thread.notes[1].sending or about.note and about.note.sending) then
@@ -1050,12 +1050,13 @@ function Review:finish()
   end)
 end
 
----Asks Claude about the selected lines, or the whole change. It can only read, and is gone with the window of the answer.
----@param all boolean?
-function Review:ask(all)
+---Asks Claude about the selected lines, a file or the whole change. It can only read, and is gone with the window of the answer.
+---@param all boolean? not about lines
+---@param file table|false? only about this one
+function Review:ask(all, file)
   local about
   if all then
-    about = self.full and { files = self.full, description = self.view.description }
+    about = self.full and { files = file and { file } or self.full, file = file, description = self.view.description }
   else
     about = self.view:commented()
   end
@@ -1066,7 +1067,7 @@ function Review:ask(all)
   elseif not self.folder.path then
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
   end
-  local where = all and (self.against and "all local changes" or "the whole " .. self.forge.what)
+  local where = file and file.path or all and (self.against and "all local changes" or "the whole " .. self.forge.what)
     or ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
   require("better-review.input").open({
     title = "Ask about " .. where, enter = "ask",
@@ -1477,7 +1478,7 @@ keys = {
   end, "list of all comments, goes to the one you pick" },
   { "n", "answer", function(view)
     view.review:comment(true)
-  end, "answer a comment, also your own; anywhere else: ask Claude about all of it" },
+  end, "answer a comment, also your own; on a file's name: ask Claude about the file; anywhere else: about all of it" },
   { "n", "delete_comment", function(view)
     view.review:delete_comment()
   end, "delete your comment" },

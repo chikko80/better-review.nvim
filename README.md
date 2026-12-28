@@ -68,7 +68,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
-- Ask Claude about the selected lines (`V`, then `a`) or the whole merge request (`a`), the answer comes in a floating window
+- Ask Claude about the selected lines (`V`, then `a`), a file (`a` on its name) or the whole merge request (`a`), the answer comes in a floating window
 - Approve and [merge](#can-it-be-merged), from the overview or inside of a review; it says what is still in the way
 - See the comments of others below their lines; resolved ones are one line. `(2)` in the file list: two open ones
 - Only one file at a time (`\o`), if the long scroll is too much
@@ -94,7 +94,7 @@ You need:
 Optional:
 
 - [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
-- [Claude Code](https://claude.com/claude-code): answers questions about selected lines or the whole merge request, and the overview says which session made a merge request
+- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, a file or the whole merge request, and the overview says which session made a merge request
 - the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab; and [`:Review all`](#all-projects) knows which projects are open
 
 `:checkhealth better-review` says what is missing.
@@ -236,7 +236,7 @@ Then you pick the session. The one that made the merge request comes first, with
 
 ![A question about four selected lines, and Claude's answer in a floating window](https://github.com/user-attachments/assets/5d4cea25-d3e2-481e-8cbc-e48370350aaa)
 
-`V`, then `a` asks Claude something about the selected lines. `a` alone, where no comment is, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it.
+`V`, then `a` asks Claude something about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it.
 
 ## What happens on open
 
@@ -268,7 +268,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. Only with the setting `undo_marks`, else it is vim's own `u` |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
-| `a` | `answer` | answer a comment, also your own. Anywhere else: ask Claude about the whole merge request |
+| `a` | `answer` | answer a comment, also your own. On the name of a file, also in the file list: ask Claude about the file. Anywhere else: about the whole merge request |
 | `a` with lines selected | `ask` | ask Claude about them. So `ap` and the like do not work in visual mode, unless you change this key |
 | `dd` | `delete_comment` | delete your comment, also if it is posted; asks first, `Enter` is yes |
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
