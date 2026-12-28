@@ -4977,7 +4977,7 @@ test("u takes back the last marks, one step for each key press", function()
   end
   local before, after = {}, {}
   for _, name in ipairs({ "a", "b", "c" }) do
-    before[name .. ".lua"], after[name .. ".lua"] = file("old_name(1)"), file("new_name(1)")
+    before[name .. ".lua"], after[name .. ".lua"] = file("old_name(1)"), file("new_name(1, 2)")
   end
   local view = local_review("undo", before, after)
   local store = require("better-review.store")
@@ -5022,6 +5022,106 @@ test("u takes back the last marks, one step for each key press", function()
   eq({ said("No marks to take back"), vim.deep_equal(state(), marked) }, { true, true })
   vim.g.review_same_changes = nil
   done("undo_marks")
+end)
+
+test("warnings: what is found, and what is only moved or changed", function()
+  for _, language in ipairs({ "rust", "python" }) do
+    if not pcall(vim.treesitter.language.inspect, language) and not vim.treesitter.language.add(language) then
+      return io.write("skipped, no parser for " .. language .. ": ")
+    end
+  end
+  local risks = require("better-review.risks")
+  local function file(path, old, new)
+    return { path = path, old_path = path, status = "M", old_lines = diff.lines(old), new_lines = diff.lines(new),
+      changes = vim.tbl_map(function(h)
+        return { old = h[2] == 0 and h[1] + 1 or h[1], old_n = h[2], new = h[4] == 0 and h[3] + 1 or h[3], new_n = h[4] }
+      end, vim.text.diff(old, new, { result_type = "indices" })) }
+  end
+  local function found(...)
+    return vim.tbl_map(function(risk)
+      return ("%s %s %d"):format(risk.text, risk.side, risk.line)
+    end, risks.find({ ... }))
+  end
+  local function in_tests(text)
+    return "#[cfg(test)]\nmod tests {\n" .. text .. "}\n"
+  end
+  local one = "#[test]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n    assert!(ok());\n    x.unwrap();\n}\n"
+  eq(found(file("src/a.rs", "fn a() {\n    b().unwrap();\n}\n", "fn a() {\n    if c {\n        b().unwrap();\n        // d.unwrap()\n        let s = \"e.unwrap()\";\n        f.lock().unwrap();\n        g.unwrap();\n    }\n}\n#[allow(dead_code)]\nfn z() { unsafe { k() } }\n")),
+    { "new unwrap() new 7", "new allow() new 10", "new unsafe new 11" })
+  eq(found(file("src/a.rs", "fn a() {\n    b().unwrap();\n}\n", "\n"), file("src/b.rs", "\n", "fn a() {\n    b().unwrap();\n}\n")), {})
+  eq(found(file("src/a.rs", in_tests(one), in_tests(""))), { "test removed old 4" })
+  eq(found(file("src/a.rs", in_tests(one), in_tests("")), file("src/b.rs", "\n", in_tests(one))), {})
+  eq(found(file("src/a.rs", in_tests(one), in_tests((one:gsub("adds", "sums"))))), {})
+  eq(found(file("src/a.rs", in_tests(one), in_tests((one:gsub("#%[test%]", "%0\n#[ignore]"))))), { "test turned off new 4" })
+  eq(found(file("src/a.rs", in_tests(one), in_tests((one:gsub("    assert!.-\n", "    y.unwrap();\n"))))), { "check removed old 6" })
+  eq(found(file("src/a.rs", in_tests(one), in_tests((one:gsub("ok%(%)", "fine()"))))), {})
+  eq(found(file("src/a.rs", in_tests(one), in_tests((one:gsub("    assert.*;\n", "    for x in y {\n        assert!(x);\n    }\n"))))), {})
+  local two = "def test_a():\n    assert f()\n    assert g()\n"
+  eq(found(file("tests/test_a.py", two, "@pytest.mark.skip\n" .. two:gsub("    assert g.-\n", ""))), { "test turned off new 1", "check removed old 3" })
+  eq(found(file("a.py", two, "s = 'x # noqa'\nimport b  # noqa: F401\n")), { "new # noqa new 2" }) -- no test file
+end)
+
+test("warnings: the lines on top, the way to the places, and off", function()
+  local risks = require("better-review.risks")
+  local before = { ["a.lua"] = numbered(40, { [20] = "test_one" }), ["b_test.lua"] = numbered(20), ["c.lua"] = numbered(20) }
+  local after = { ["a.lua"] = numbered(40, { [20] = "x" }), ["b_test.lua"] = numbered(20, { [9] = "danger!" }), ["c.lua"] = numbered(20, { [5] = "danger!", [15] = "y" }) }
+  local view = local_review("warnings", before, after)
+  local find, calls = risks.find, 0
+  risks.find = function(files) -- there may be no parsers here
+    calls = calls + 1
+    return {
+      { kind = "removed", file = files[1], side = "old", line = 20, text = "test removed" },
+      { kind = "crash", file = files[2], side = "new", line = 9, text = "new unwrap()" },
+      { kind = "crash", file = files[3], side = "new", line = 5, text = "new panic!" },
+    }
+  end
+  local off = vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false)
+  keys("gg]w[w")
+  view:show(view.files)
+  eq({ calls, vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false), vim.fn.line(".") }, { 0, off, 1 })
+  vim.g.review_risk_warnings, vim.g.review_fold_tests = true, true
+  view:show(view.files)
+  view.folded = { ["b_test.lua"] = "auto" }
+  view:render()
+  local function top()
+    return vim.iter(view.all):map(function(row) return row.risk and row.kind == "about" and vim.trim(row.text) or nil end):totable()
+  end
+  local function at()
+    local row = view:row()
+    return { row.file.path, row.kind, row.risk }
+  end
+  for _, layout in ipairs({ function() end, view.toggle_one_column, view.toggle_one_file }) do
+    layout(view)
+    view.folded["b_test.lua"], view.only = "auto", "a.lua"
+    view:render()
+    eq(top(), { "! 1 test removed", "! 2 new unwrap() / expect() / panic!" })
+    keys("gg]w")
+    eq(at(), { "a.lua", "line", "test removed" })
+    keys("]w")
+    eq(at(), { "b_test.lua", "line", "new unwrap()" })
+    keys("]w]w")
+    eq(at(), { "c.lua", "line", "new panic!" })
+    view.folded["b_test.lua"] = "auto"
+    view:render()
+    keys("[w")
+    eq(at(), { "b_test.lua", "line", "new unwrap()" })
+    keys("2[w")
+    eq(at(), { "a.lua", "line", "test removed" })
+    view.folded["b_test.lua"] = "auto"
+    view:render()
+    keys("ggj<CR>")
+    eq(at(), { "b_test.lua", "line", "new unwrap()" })
+    vim.cmd("redraw")
+    layout(view)
+  end
+  keys("mgg]w]w") -- reviewed: the change is closed to one line
+  eq(at(), { "b_test.lua", "line", "new unwrap()" })
+  eq(calls, 1)
+  risks.find, vim.g.review_risk_warnings = find, nil
+  view:show(view.files)
+  eq({ top(), #view.risks }, { {}, 0 })
+  vim.g.review_fold_tests = nil
+  done("risk_warnings")
 end)
 
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()

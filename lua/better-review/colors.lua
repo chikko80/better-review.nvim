@@ -48,6 +48,7 @@ function M.setup()
     ReviewBlue = { fg = color({ "DiagnosticInfo", "Function" }, "fg", "#61afef") },
     ReviewRed = { fg = red },
     ReviewYellow = { fg = yellow },
+    ReviewWarning = { fg = mix(yellow, base, 0.75) },
     ReviewBadge = { fg = base, bg = yellow, bold = true },
     ReviewPart = { fg = base, bg = accent, bold = true },
     ReviewMuted = { fg = muted },

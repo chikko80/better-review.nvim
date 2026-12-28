@@ -25,7 +25,7 @@ end
 
 local SETTINGS = {
   "keys", "adaptive_scrolling", "only_new", "notify", "grey_unfolded", "one_file", "hide_reviewed", "one_column", "description_on_top", "ignore_space",
-  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "undo_marks", "hide_drafts", "hide_commits", "map",
+  "comment_style", "claude_config", "projects", "rex_tabs", "rex_session", "own_tab", "stacks_last", "skip_comment_only", "definition_shows_uses", "skip_moved_files", "fold_tests", "hide_comments", "same_changes", "undo_marks", "risk_warnings", "hide_drafts", "hide_commits", "map",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -221,6 +221,16 @@ function Review:mark(list)
   if win == self.view.win.files then
     vim.api.nvim_win_set_cursor(win, { math.min(cursor[1], vim.api.nvim_buf_line_count(0)), cursor[2] })
   end
+end
+
+---@param step 1|-1
+function Review:jump_to_warning(step)
+  if vim.g.review_risk_warnings ~= true then
+    return vims_own(step == 1 and "next_warning" or "prev_warning")
+  elseif #self.view.risks == 0 then
+    return warn("No warnings")
+  end
+  self.view:jump("warning", step)
 end
 
 ---Takes back the last marking, as it was before, and goes back to where that was
@@ -1420,7 +1430,13 @@ keys = {
   { { "n", "x" }, "prev_change", view_key("jump", "change", -1), "previous change" },
   { { "n", "x" }, "next_comment", view_key("jump", "comment", 1), "next comment" },
   { { "n", "x" }, "prev_comment", view_key("jump", "comment", -1), "previous comment" },
-  { "n", "open", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description" },
+  { { "n", "x" }, "next_warning", function(view)
+    view.review:jump_to_warning(1)
+  end, "next warning (with the setting risk_warnings)" },
+  { { "n", "x" }, "prev_warning", function(view)
+    view.review:jump_to_warning(-1)
+  end, "previous warning (the same)" },
+  { "n", "open", view_key("toggle"), "whole file / only changes; opens hidden lines, comments, the description; goes to a warning" },
   { "n", "reviewed", function(view)
     view.review:toggle_reviewed()
   end, "file is reviewed / not reviewed" },

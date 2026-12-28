@@ -6,6 +6,7 @@ local colors = require("better-review.colors")
 local diff = require("better-review.diff")
 local map = require("better-review.map")
 local rows = require("better-review.rows")
+local risks = require("better-review.risks")
 local only_comments = require("better-review.only_comments")
 local syntax = require("better-review.syntax")
 local tests = require("better-review.tests")
@@ -132,10 +133,15 @@ local function draw_header(view, buf, lnum, row, side)
   })
 end
 
----"58× the same" behind the first row of a change, in the half where the line has room for it; else over its end
-local function draw_same(view, win, buf, lnum, row, side)
-  local text, half, pos = (" %d× the same"):format(row.same), "new", "right_align"
-  for _, name in ipairs(view.one_column and { side } or { "old", "new" }) do
+---"58× the same" behind the first row of a change, or a warning, in the half where the line has room for it; else over its end
+local function draw_hint(view, win, buf, lnum, row, side)
+  local chunks = { row.risk and { "  ! " .. row.risk, "ReviewWarning" } }
+  table.insert(chunks, row.same and { (" %d× the same"):format(row.same), "ReviewMuted" } or nil)
+  local text, half, pos = "", "new", "right_align"
+  for _, chunk in ipairs(chunks) do
+    text = text .. chunk[1]
+  end
+  for _, name in ipairs(view.one_column and { side } or row.risk_side == "old" and { "new", "old" } or { "old", "new" }) do
     local other = view.one_column and win or view.win[name]
     local info = vim.fn.getwininfo(other)[1]
     local room = info.width - info.textoff + api.nvim_win_call(other, vim.fn.winsaveview).leftcol
@@ -144,7 +150,7 @@ local function draw_same(view, win, buf, lnum, row, side)
     end
   end
   if view.one_column or side == half then
-    api.nvim_buf_set_extmark(buf, ns, lnum, 0, { ephemeral = true, virt_text = { { text, "ReviewMuted" } }, virt_text_pos = pos, hl_mode = "combine" })
+    api.nvim_buf_set_extmark(buf, ns, lnum, 0, { ephemeral = true, virt_text = chunks, virt_text_pos = pos, hl_mode = "combine" })
   end
 end
 
@@ -154,8 +160,8 @@ local function draw_row(view, win, buf, lnum)
     return
   end
   local side = side_of(view, buf, row)
-  if row.same then
-    draw_same(view, win, buf, lnum, row, side)
+  if row.same or row.risk and row.kind ~= "about" then
+    draw_hint(view, win, buf, lnum, row, side)
   end
   if row.kind == "line" then
     return row[side] and draw_code(win, buf, lnum, row, side)
@@ -432,6 +438,33 @@ function View:find_same()
   end
 end
 
+function View:find_risks()
+  if vim.g.review_risk_warnings ~= true then
+    self.risks, self.risks_of = {}, nil
+  elseif self.risks_of ~= self.files then -- else only a setting was switched
+    self.risks, self.risks_of = risks.find(self.files), self.files
+  end
+end
+
+---Puts the warnings on their rows: `risk` says why, `risks` is how many are behind a closed row
+function View:place_risks()
+  local by_file = {}
+  for _, risk in ipairs(self.risks) do
+    by_file[risk.file] = by_file[risk.file] or {}
+    table.insert(by_file[risk.file], risk)
+  end
+  for _, row in ipairs(next(by_file) and self.all or {}) do
+    for _, risk in ipairs(row.file and by_file[row.file] or {}) do
+      if row.closed or row.kind == "closed" and rows.hides(row, risk.side, risk.line) then
+        row.risks = (row.risks or 0) + 1
+      elseif row.kind == "line" and row[risk.side] == risk.line and (not self.one_column or rows.side(row) == risk.side) then
+        row.risk = row.risk and row.risk ~= risk.text and row.risk .. ", " .. risk.text or risk.text
+        row.risk_side = risk.side
+      end
+    end
+  end
+end
+
 ---@return { file: table, key: string }[]? nil if it is there only once
 function View:same_as(file, key)
   local list = self.same[file.path .. "\n" .. key]
@@ -445,6 +478,7 @@ local RULES = { -- setting, and its word in the top line while it is on
   { "fold_tests", "tests" },
   { "skip_moved_files", "moved files" },
   { "same_changes", "same" },
+  { "risk_warnings", "risks" },
 }
 
 ---What the top line says about the whole review
@@ -1068,6 +1102,7 @@ end
 function View:show(files, message)
   self.files, self.message, self.map_items = files, message, nil
   self:find_same()
+  self:find_risks()
   self:render_files()
   self:render()
 end
@@ -1100,17 +1135,22 @@ function View:comment_width()
   return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - numbers - 2)
 end
 
----The rows of the description. Side by side it goes over both halves.
+---The rows of the description, and the warnings. Side by side they go over both halves.
 function View:about_rows(width)
-  if not vim.g.review_description_on_top then
-    return {}
+  local function build(room)
+    local about = vim.g.review_description_on_top and description.rows(self.description, room, self.description_open) or {}
+    local warnings = #self.risks > 0 and risks.rows(self.risks) or {}
+    if #about > 0 and #warnings > 0 then
+      table.insert(about, { kind = "about", text = "", marks = {} })
+    end
+    return vim.list_extend(about, warnings)
   end
   local old = not self.one_column and self.win.old
   if not (old and api.nvim_win_is_valid(old)) then
-    return description.rows(self.description, width, self.description_open)
+    return build(width)
   end
   local left = math.max(1, api.nvim_win_get_width(old) - NUMBERS_WIDTH)
-  local about = description.rows(self.description, left + 1 + NUMBERS_WIDTH + width, self.description_open)
+  local about = build(left + 1 + NUMBERS_WIDTH + width)
   description.split(about, { { "old", left }, { "divider", 1 }, { "numbers", NUMBERS_WIDTH } })
   return about
 end
@@ -1201,6 +1241,7 @@ function View:render(before)
       row.comments = count[row.file.path]
     end
   end
+  self:place_risks()
   self:fill()
   local lnum = not at_top and before and (before.file or before.thread) and rows.find(self.rows, before) or 1
   if before and before.kind == "about" then
@@ -1379,9 +1420,14 @@ local function is_open_change(list, i)
   return is_change(list, i) and not file.reviewed and not (file.marked and file.marked[list[i].key])
 end
 
-local jumps = { file = is_header, to_review = is_to_review, change = is_change, open_change = is_open_change, comment = is_comment }
+local function is_warning(list, i)
+  return list[i].risk and list[i].kind == "line"
+end
 
----@param what "file"|"to_review"|"change"|"open_change"|"comment"
+local jumps = { file = is_header, to_review = is_to_review, change = is_change, open_change = is_open_change, comment = is_comment, warning = is_warning }
+local hidden = { comment = "comments", warning = "risks" } -- where a closed row says how many are in it
+
+---@param what "file"|"to_review"|"change"|"open_change"|"comment"|"warning"
 ---@param step 1|-1
 function View:jump(what, step)
   local matches = jumps[what]
@@ -1394,7 +1440,7 @@ function View:jump(what, step)
   for _ = 1, vim.v.count1 do
     local i = lnum
     repeat
-      if what == "comment" and self.all[i].comments and (step == 1 or i ~= lnum) then -- in a closed file or change
+      if hidden[what] and self.all[i][hidden[what]] and (step == 1 or i ~= lnum) then -- in a closed file or change
         local count = #self.all
         if self.all[i].kind == "closed" then
           self:open_closed(self.all[i])
@@ -1408,7 +1454,7 @@ function View:jump(what, step)
     until not self.all[i] or matches(self.all, i)
     lnum = self.all[i] and i or lnum
   end
-  local top = what == "comment" and math.max(1, lnum - 5) or lnum -- a comment needs the code above it
+  local top = hidden[what] and math.max(1, lnum - 5) or lnum -- it needs the code above it
   self:reach(lnum, top, nil, api.nvim_get_current_win() ~= self.win.files)
 end
 
@@ -1596,7 +1642,7 @@ end
 function View:toggle()
   local row = self:row()
   if row and row.kind == "about" then
-    return self:toggle_description()
+    return row.risk and self:go_to_risk(row.risk) or self:toggle_description()
   elseif row and row.thread then
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
     return self:render()
@@ -1894,6 +1940,31 @@ function View:go_to_thread(id)
     end
   end
   return false
+end
+
+---Goes to the place of a warning, and opens what it is in
+---@return true
+function View:go_to_risk(risk)
+  self:reveal(risk.file)
+  self.folded[risk.file.path] = false
+  self:render()
+  local function find()
+    for lnum, row in ipairs(self.all) do
+      if row.file == risk.file and (row.kind == "line" and row[risk.side] == risk.line or row.kind == "closed" and rows.hides(row, risk.side, risk.line)) then
+        return lnum, row
+      end
+    end
+  end
+  local lnum, row = find()
+  while row and row.kind == "closed" do -- in closed tests there may be another one
+    self:open_closed(row)
+    lnum, row = find()
+  end
+  if lnum then
+    api.nvim_set_current_win(risk.side == "old" and self.win.old or self.win.new)
+    self:reach(lnum, math.max(1, lnum - 5), nil, true)
+  end
+  return true
 end
 
 ---Where the user is, for go_to_place() of a later nvim. The number of the row would not do: comments come and go.
@@ -2380,7 +2451,7 @@ end
 function M.open(title, keys, box_keys)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, closed_dirs = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     own_tab = vim.g.review_own_tab == true, one_column = vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false,

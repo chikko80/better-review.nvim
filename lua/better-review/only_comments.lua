@@ -13,7 +13,7 @@ local ACTIVE = {
 local queries = {} ---@type table<string, vim.treesitter.Query|false> by language
 
 ---The comments and the strings of a language; false if it has no comments
-local function query_of(lang)
+function M.query_of(lang)
   if queries[lang] == nil then
     local found, has_comments = {}, false
     for name, named in pairs(vim.treesitter.language.inspect(lang).symbols) do
@@ -43,7 +43,7 @@ local function read(path, lines)
     return { code = {}, active = {}, only = {}, idle = {} }
   end
   local parser, source = syntax.parser_for(path, lines)
-  local query = parser and query_of(parser:lang())
+  local query = parser and M.query_of(parser:lang())
   local root = query and parser:parse()[1]:root()
   if not root or root:has_error() then -- then a "comment" may be something else
     return
