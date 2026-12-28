@@ -68,6 +68,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Skip files that [were only moved](#less-to-read)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
+- Many files? Claude reads them first (`\p`): it sorts them into [chapters](#chapters), in the order to read them, and names suspicious spots
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines (`V`, then `a`), a file (`a` on its name) or the whole merge request (`a`), the answer comes in a floating window
 - Approve and [merge](#can-it-be-merged), from the overview or inside of a review; it says what is still in the way
@@ -95,7 +96,7 @@ You need:
 Optional:
 
 - [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
-- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, a file or the whole merge request, and the overview says which session made a merge request
+- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, a file or the whole merge request, sorts the files into [chapters](#chapters), and the overview says which session made a merge request
 - the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab; and [`:Review all`](#all-projects) knows which projects are open
 
 `:checkhealth better-review` says what is missing.
@@ -251,7 +252,7 @@ The last line of the list, `+ New Claude session in a new tab`, starts one: in t
 
 ![A question about four selected lines, and Claude's answer in a floating window](https://github.com/user-attachments/assets/5d4cea25-d3e2-481e-8cbc-e48370350aaa)
 
-`V`, then `a` asks Claude something about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it.
+`V`, then `a` asks Claude something about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it. [`claude_model` and `claude_effort`](#settings) say which model answers, and how long it thinks.
 
 ## What happens on open
 
@@ -378,7 +379,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `hide_comments` | `false` | `true`: changes of code comments are not shown, see [Less to read](#less-to-read). `\/` switches it, and from then on its last choice counts. |
 | `fold_tests` | `false` | `true`: tests are closed to one line, see [Less to read](#less-to-read). `\t` switches it, and from then on its last choice counts. |
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
-| `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a`, for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. A new session from the list of `S` uses it too. Sessions are found in `~/.claude` and all `~/.claude-*`. |
+| `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a` and for [chapters](#chapters), for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. A new session from the list of `S` uses it too. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `claude_command` | `claude` | What starts a new session from the list of `S`, typed into your shell, so an alias works too. Then `claude_config` does not count for it. |
 | `claude_model` | not set | The model that answers questions with `a` and sorts the [chapters](#chapters), for example `"opus"`, `"sonnet"` or a full name. Not set: the default of Claude Code. |
 | `claude_effort` | not set | How long it thinks about them: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Not set: the default of Claude Code. |
@@ -453,7 +454,7 @@ Lines at the top of the file list say what should not be missed, but only what t
 ! 3 new unwrap() / panic!
 ```
 
-`Enter` on such a line goes to the first place, `]w` and `[w` go through all of them. A file with one has a yellow `!` in the list, and the title of the list says how many there are. The place itself has a small `! test removed` behind the line. It works in Rust and Python, if their treesitter parser is installed:
+`Enter` on such a line goes to the first place, `]w` and `[w` go through all of them, also the suspicious spots of [chapters](#chapters). A file with one has a yellow `!` in the list, and the title of the list says how many there are. The place itself has a small `! test removed` behind the line. It works in Rust and Python, if their treesitter parser is installed:
 
 - **Test removed**: no test in the shown changes has its name now. A moved test does not count, and neither does a renamed one, as far as its name or its lines are similar.
 - **Test turned off**: `#[ignore]`, or `skip` or `xfail` of pytest, on a test that was there before without it.

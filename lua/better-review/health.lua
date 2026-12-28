@@ -51,7 +51,7 @@ function M.check()
 
   health.start("better-review.nvim: optional")
   program("wt", "go to definition only works if you have a worktree at the commit of the merge or pull request (https://worktrunk.dev)")
-  program("claude", "you cannot ask Claude about selected lines, or give comments to an agent")
+  program("claude", "you cannot ask Claude about selected lines, let it sort the files into chapters, or give comments to an agent")
   program("rex", "you cannot give comments to an agent, that needs the Rex terminal")
 end
 
