@@ -503,7 +503,7 @@ function View:badges(room)
     table.remove(words)
     text = #words > 0 and " " .. table.concat(words, " · ") .. " · … " or ""
   end
-  return before .. (text ~= "" and "%#ReviewPart#" .. text or "") .. after
+  return before .. (text ~= "" and "%#ReviewMuted#" .. text or "") .. after
 end
 
 function View:frame_group()
