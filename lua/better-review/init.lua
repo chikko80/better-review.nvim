@@ -9,6 +9,7 @@ local forge_of = require("better-review.forge")
 local git = require("better-review.git")
 local keymap = require("better-review.keys")
 local marks = require("better-review.marks")
+local menu = require("better-review.menu")
 local status = require("better-review.status")
 local store = require("better-review.store")
 local tests = require("better-review.tests")
@@ -1513,6 +1514,9 @@ local function keys_for(is_whole)
 end
 
 local function help(view)
+  if menu.show() then
+    return
+  end
   local lines = keymap.help(keys_for(view.whole == true))
   if not view.whole then
     vim.list_extend(lines, { "", "  In the box with the commits:" })

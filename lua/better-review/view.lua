@@ -5,6 +5,7 @@
 local colors = require("better-review.colors")
 local diff = require("better-review.diff")
 local map = require("better-review.map")
+local menu = require("better-review.menu")
 local rows = require("better-review.rows")
 local risks = require("better-review.risks")
 local only_comments = require("better-review.only_comments")
@@ -2611,7 +2612,7 @@ end
 
 ---Opens a review with nothing in it yet, in the current window.
 ---@param title string
----@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string }[] modes, key, action, description
+---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string, [5]: string }[] modes, key, what it does, description, action
 ---@param box_keys table[] the same, for the box with the commits
 ---@param whole boolean? whole files and no changes: there is only one half, so it is always one column
 function M.open(title, keys, box_keys, whole)
@@ -2635,16 +2636,19 @@ function M.open(title, keys, box_keys, whole)
         key[3](self)
       end, { buffer = buf, nowait = true, desc = key[4] })
     end
+    api.nvim_create_autocmd({ "BufEnter", "CursorMoved" }, { buffer = buf, callback = function()
+      return menu.name(buf, name == "commits" and box_keys or keys) -- true ends it; which-key may load after the review
+    end })
     for _, key in ipairs({ "<ScrollWheelDown>", "<ScrollWheelUp>" }) do
       vim.keymap.set({ "n", "x" }, key, function()
         return self:wheel(key)
-      end, { buffer = buf, expr = true })
+      end, { buffer = buf, expr = true, desc = "which_key_ignore" })
     end
   end
   for _, clicks in ipairs({ "", "2-", "3-", "4-" }) do -- fast clicks have their own names
     vim.keymap.set({ "n", "x" }, "<" .. clicks .. "LeftRelease>", function()
       self:click()
-    end, { buffer = self.buf.files })
+    end, { buffer = self.buf.files, desc = "which_key_ignore" })
   end
   vim.b[self.buf.new].winbuf_include = true
   vim.b[self.buf.new].snacks_main = true -- pickers open files here, else in the window of the sidebar

@@ -311,7 +311,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\f` | `toggle_moved_files` | files that were only moved count as reviewed, or not, see [Less to read](#less-to-read); remembered |
 | `Tab` | `switch_window` | file list, old half, new half (in one column: file list, code). `Ctrl-i` is the same key in many terminals, so it does not jump forward in here |
 | `q` | `close` | close |
-| `g?` | `help` | help, with your keys |
+| `g?` | `help` | help, with your keys. With [which-key.nvim](https://github.com/folke/which-key.nvim): a menu of all keys, the next one you press runs; `g?` in there is the help |
 
 In the box with the commits (there is one if the merge request has at least two; `✓` are the ones shown):
 
@@ -351,6 +351,8 @@ keys = {
   ask = false,
 },
 ```
+
+With [which-key.nvim](https://github.com/folke/which-key.nvim), keys that start the same are a menu too: press `]`, `[`, `g` or `\\` and wait a moment. In a review these menus show only its own keys. Vim's keys, like `gg`, still work.
 
 If your key is the default of something else, yours wins, and the other one needs a new key. The help and the hints show your keys. Fixed are only `Esc` in floating windows, `Enter` in the one of `gd`, and `Enter` and `Shift-Enter` where you write a comment.
 

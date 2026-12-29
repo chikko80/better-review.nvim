@@ -4699,6 +4699,44 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   keys("g?")
   eq(vim.api.nvim_win_get_config(0).relative, "")
 
+  -- The menus of which-key, with a stand-in
+  local added, shown = {}, 0
+  local leader = vim.g.mapleader
+  vim.g.mapleader = " "
+  local config = { loaded = true, mappings = { { lhs = "gg", mode = "n" }, { lhs = "gs", mode = "n", group = true }, { lhs = "zz", mode = "n" }, { lhs = "]c", mode = "n", buffer = 99999 } } }
+  package.loaded["which-key.config"] = config
+  package.loaded["which-key"] = {
+    add = function(spec)
+      for _, one in ipairs(spec) do
+        assert(vim.api.nvim_buf_is_valid(one.buffer))
+        added[one[1]] = one.group or one.hidden or one.desc or "no name"
+      end
+    end,
+    show = function()
+      shown = shown + 1
+    end,
+  }
+  vim.keymap.set("n", "]zz", "x")
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+  eq({ added["]c"], added["gs"], added["\\s"] or added["<localleader>s"] }, { "change", "Claude session", "side by side / one column" })
+  eq({ added["]"], added["g"], added["\\"] }, { "next", "go to", "show / hide" })
+  eq({ added["gg"], added["]zz"], added["zz"], added["d"] }, { true, true }) -- z and d have no menu, there is only za and dd
+  eq(#config.mappings, 3)
+  for lhs, name in pairs(added) do
+    assert(name ~= "no name", lhs)
+  end
+  added = {}
+  vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+  eq(added, {})
+  keys("g?")
+  eq({ shown, vim.api.nvim_win_get_config(0).relative }, { 1, "" })
+  keys("g?") -- right after it, as if pressed in the menu: the help
+  eq({ shown, vim.api.nvim_win_get_config(0).relative }, { 1, "editor" })
+  keys("g?")
+  vim.keymap.del("n", "]zz")
+  vim.g.mapleader = leader
+  package.loaded["which-key"], package.loaded["which-key.config"] = nil, nil
+
   messages = {}
   reopen({ resolve = { "X", "<leader>x" }, list_comments = false, reviewed = "a", toggle_spaces = "\\s", nonsense = "k" })
   assert(said("there is no nonsense"))

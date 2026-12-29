@@ -57,6 +57,12 @@ local function leader(name)
 end
 
 ---@param lhs string
+---@return string what Neovim gets when it is pressed
+function M.raw(lhs)
+  return vim.keycode((lhs:gsub("<(.-)>", leader)))
+end
+
+---@param lhs string
 ---@return string as people write it: "Ctrl-o"
 local function pretty(lhs)
   return (lhs:gsub("<(.-)>", function(name)
@@ -76,11 +82,11 @@ function M.show(action)
 end
 
 ---@param entries { [1]: string|string[], [2]: string, [3]: function, [4]: string }[] modes, action, what it does, description
----@return { [1]: string[], [2]: string, [3]: function, [4]: string }[] the same with keys. A default gives way to a key of the user's.
+---@return { [1]: string[], [2]: string, [3]: function, [4]: string, [5]: string }[] the same with keys, and the action last. A default gives way to a key of the user's.
 function M.resolve(entries)
   local own, taken, out = vim.g.review_keys or {}, {}, {}
   local function id(mode, lhs)
-    return mode .. vim.keycode((lhs:gsub("<(.-)>", leader)))
+    return mode .. M.raw(lhs)
   end
   for _, entry in ipairs(entries) do
     if own[entry[2]] ~= nil then
@@ -97,7 +103,7 @@ function M.resolve(entries)
         return own[entry[2]] ~= nil or not taken[id(mode, lhs)]
       end, list(entry[1]))
       if #modes > 0 then
-        out[#out + 1] = { modes, lhs, entry[3], entry[4] }
+        out[#out + 1] = { modes, lhs, entry[3], entry[4], entry[2] }
       end
     end
   end
