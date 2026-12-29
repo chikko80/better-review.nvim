@@ -4653,6 +4653,35 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   eq(vim.fn.winsaveview().leftcol, 0)
   vim.o.columns = columns
 
+  -- Like in Claude Code: the end is right above the box, and what is short starts further down
+  local function on_top() return vim.api.nvim_win_call(view.win.chat, function() return vim.fn.line("w0") end) end
+  local function at_the_end()
+    return vim.api.nvim_win_call(view.win.chat, function() return vim.fn.line("w$") == vim.fn.line("$") end)
+  end
+  local height = vim.fn.getwininfo(view.win.chat)[1].height
+  local lines = view.chat_lines
+  local function show(count)
+    view.chat_lines = function()
+      local rows = {}
+      for i = 1, count do rows[i] = { text = "row " .. i, marks = {} } end
+      return rows
+    end
+    view:render_chat()
+    view:end_of_chat()
+  end
+  show(2)
+  eq({ vim.fn.getbufline(view.buf.chat, height - 1)[1], on_top(), at_the_end() }, { "row 1", 1, true })
+  show(height + 5)
+  eq({ on_top(), at_the_end() }, { 6, true })
+  vim.api.nvim_set_current_win(view.win.chat) -- reading in there: the text stays where it is
+  keys("gg")
+  show(height + 9)
+  eq(on_top(), 1)
+  vim.api.nvim_set_current_win(win)
+  view.chat_lines = lines
+  view:render_chat()
+  view:end_of_chat()
+
   -- The next one goes on, and does not say again what Claude knows
   answers("Second")
   ask("gg/^line 50 changed<CR>Va", "and this?")

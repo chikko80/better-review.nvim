@@ -1280,7 +1280,7 @@ function Review:show_answer(question, is_new)
   local view = self.view
   if view.chat then
     view:render_chat()
-    view:show_question(question, is_new)
+    view:end_of_chat(is_new)
   end
   if not is_new and not (view.chat and view:on_screen()) then
     vim.notify(("%s: %s · %s shows it"):format(question.err and "No answer" or "Answer ready", question.where or question.text:gsub("%s+", " "):sub(1, 40), keymap.show("toggle_chat")))
@@ -1294,10 +1294,6 @@ function Review:toggle_chat()
     self.wants_map = false
   end
   view:show_right(on and "chat" or nil)
-  local questions = chat.of(self.id).questions
-  if on and #questions > 0 then
-    view:show_question(questions[#questions])
-  end
 end
 
 ---@param place { path: string, side: "old"|"new"|nil, line: integer?, asked: boolean? } asked: the number is from the code on the screen, not from the folder

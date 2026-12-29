@@ -949,33 +949,41 @@ function View:render_map()
 end
 
 ---The chat with Claude on the right, see chat.lua
+---The last lines are right above the box to type in, with empty ones above if there is little to show.
 function View:render_chat()
   local win = self.win.chat
-  self.chat_rows = self.chat_lines(win and api.nvim_win_is_valid(win) and api.nvim_win_get_width(win) or MAP_WIDTH)
+  local info = win and api.nvim_win_is_valid(win) and vim.fn.getwininfo(win)[1]
+  local rows = self.chat_lines(info and info.width or MAP_WIDTH)
+  local empty = math.max(0, (info and info.height or 0) - #rows)
+  local moved = empty - self.chat_empty
+  self.chat_rows, self.chat_empty = {}, empty
+  for _ = 1, empty do
+    table.insert(self.chat_rows, { text = "", marks = {} })
+  end
+  vim.list_extend(self.chat_rows, rows)
+  local shown = info and api.nvim_win_call(win, vim.fn.winsaveview)
   set_list(self.buf.chat, vim.tbl_map(function(row)
     return row.text
   end, self.chat_rows), {})
   for i, row in ipairs(self.chat_rows) do
     require("better-review.description").color(self.buf.chat, ns, i - 1, row.marks)
   end
+  if shown then -- the same text stays where it was
+    shown.lnum, shown.topline = math.max(1, shown.lnum + moved), math.max(1, shown.topline + moved)
+    api.nvim_win_call(win, function()
+      vim.fn.winrestview(shown)
+    end)
+  end
 end
 
----Puts a question at the top of the chat, but not while the user is reading in there
----@param question table
+---Shows the end of the chat, but not while the user is reading or typing in there
 ---@param force boolean? then too
-function View:show_question(question, force)
-  local win = self.win.chat
-  local current = api.nvim_get_current_win()
-  if not (win and api.nvim_win_is_valid(win)) or (current == win or current == self.win.ask) and not force then
-    return
-  end
-  for lnum, row in ipairs(self.chat_rows) do
-    if row.question == question then
-      return api.nvim_win_call(win, function()
-        api.nvim_win_set_cursor(win, { lnum, 0 })
-        vim.cmd("normal! zt")
-      end)
-    end
+function View:end_of_chat(force)
+  local win, current = self.win.chat, api.nvim_get_current_win()
+  if win and api.nvim_win_is_valid(win) and (force or current ~= win and current ~= self.win.ask) then
+    api.nvim_win_call(win, function()
+      vim.cmd("normal! Gzb")
+    end)
   end
 end
 
@@ -1133,7 +1141,7 @@ end
 function View:open_right(total)
   local name = self.map and "map" or "chat"
   self.win[name] = api.nvim_open_win(self.buf[name], false, { split = "right", win = self.win.new, width = self:right_width(total) })
-  options(self.win[name], self.buf[name], { winfixwidth = true })
+  options(self.win[name], self.buf[name], { winfixwidth = true, scrolloff = name == "chat" and 0 or vim.go.scrolloff })
   vim.b[self.buf[name]].winbuf_host = self.win.new
   if name == "chat" then
     local height = math.min(ASK_ROWS, math.floor(api.nvim_win_get_height(self.win.chat) / 3))
@@ -1197,6 +1205,7 @@ function View:show_right(name)
     self:render()
     if self.chat then
       self:render_chat()
+      self:end_of_chat(true)
     end
   end
 end
@@ -2729,6 +2738,7 @@ function View:attach(win)
     self:render_map() -- there is more or less room than before
   elseif self.chat then
     self:render_chat()
+    self:end_of_chat(true)
   end
   self:show_current()
 end
@@ -2953,7 +2963,7 @@ local ASK_KEYS = { switch_window = true, toggle_chat = true } -- all others are 
 function M.open(title, keys, box_keys, whole, behind)
   colors.setup()
   local self = setmetatable({
-    title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, map_rows = {}, chat_rows = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, chapter_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, map_rows = {}, chat_rows = {}, chat_empty = 0, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, chapter_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false, real_code = not whole and vim.g.review_real_code == true,
@@ -3053,6 +3063,7 @@ function M.open(title, keys, box_keys, whole, behind)
       self:render_files()
       if self.chat then
         self:render_chat()
+        self:end_of_chat()
       end
     end
   end)
