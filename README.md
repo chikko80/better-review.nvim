@@ -12,7 +12,7 @@
 
 **Works in any terminal, best in [Rex](https://www.superlogical.com/rex).**
 
-> **Under heavy development.** I use this every day for my own reviews and improve it as I go, so keys, settings and looks can still change from one day to the next.
+> **Actively developed.** I use it every day for my own reviews and keep improving it along the way, so expect new things often, and a small change here and there.
 
 ![In Rex: a merge request is chapterized, a suspicious spot is checked with go to definition and gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/403c0443-7d54-40f0-af92-36df9dcc874f)
 
