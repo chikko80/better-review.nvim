@@ -76,14 +76,11 @@ end
 
 ---The lines above the file list, and the list
 function Review:show_info()
-  local folder, files = self.folder, self.view.files
-  local reviewed = #vim.tbl_filter(function(file)
-    return file.reviewed
-  end, files)
+  local folder = self.folder
   self.view.info = {
     { self.view.title, "ReviewPath" },
     { self.whole and "whole files, no changes" or self.against and "not in " .. self.against or "folder: " .. folder.text, folder.bad and "ReviewRed" or "ReviewMuted" },
-    { #files > 0 and ("reviewed: %d of %d"):format(reviewed, #files) or "", "ReviewMuted", counts = true },
+    { "", "ReviewMuted", counts = true }, -- see View:count_reviewed()
     { "", "ReviewMuted" },
   }
   if self.elsewhere > 0 then

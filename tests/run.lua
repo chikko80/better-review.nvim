@@ -1981,7 +1981,7 @@ test("reviewed files can be hidden, and nothing gets stuck on them", function()
     view:render_files()
     view:marked({ f })
   end
-  view.info = { { "reviewed", "ReviewMuted", counts = true } }
+  view.info = { { "", "ReviewMuted", counts = true } }
   view:show(list)
   mark(list[2], true)
   eq({ line(), shown() }, { "3.lua [A]", "1234" })
@@ -1990,7 +1990,7 @@ test("reviewed files can be hidden, and nothing gets stuck on them", function()
   view:jump("file", 1)
   view:toggle_hide_reviewed() -- the cursor was on it
   eq({ line(), shown() }, { "3.lua [A]", "134" })
-  eq(vim.api.nvim_buf_get_lines(view.buf.files, 0, 1, false), { " reviewed, 1 hidden" })
+  eq(vim.api.nvim_buf_get_lines(view.buf.files, 0, 1, false), { " reviewed: 1 of 4, 1 hidden" })
   view:jump("file", 1)
   mark(list[4], true) -- the last one: goes on with the first
   eq({ line(), shown() }, { "1.lua [A]", "13" })
@@ -5770,7 +5770,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   view.review:show_files(view.files, view.review.shown)
   keys("gg/▶ tests<CR><CR>") -- closed by its own setting, and opened
   local function info() return list_text():match("reviewed:[^\n]*") end
-  local function hidden() return list_text():match(", (%d+) hidden") end
+  local function hidden() return list_text():match("(%d+) without real code %(\\x%)") end
   local function texts() return vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false) end
   local function state() return { texts(), vim.deepcopy(view.opened), vim.deepcopy(view.folded), list_text(), view:badges() } end
   local store, off = require("better-review.store"), state()
@@ -5780,7 +5780,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   keys("gg\\x")
   assert(said("Only real code: on"))
   eq(shown_rows(view), on)
-  eq({ info(), store.read("settings").real_code, vim.g.review_fold_tests, vim.g.review_hide_comments == true }, { "reviewed: 0 of 5, 3 hidden", true, true, false })
+  eq({ info(), store.read("settings").real_code, vim.g.review_fold_tests, vim.g.review_hide_comments == true }, { "reviewed: 0 of 2", true, true, false })
   assert(view:badges():find("real code", 1, true), view:badges())
   assert(not list_text():find("README", 1, true) and list_text():find("a.rs", 1, true), list_text())
   keys("\\x")
@@ -5811,22 +5811,22 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   keys("m")
   eq({ line(), view:progress(a), a.reviewed }, { "fn c() { c() }", "1/3", false })
   keys("m")
-  eq({ info(), vim.tbl_count(marks()) }, { "reviewed: 1 of 5, 3 hidden", 2 })
+  eq({ info(), vim.tbl_count(marks()) }, { "reviewed: 1 of 2", 2 })
   local win = vim.api.nvim_get_current_win()
   vim.api.nvim_set_current_win(view.win.files)
   vim.fn.search("src/", "w")
   keys("r") -- the folder: b.rs is in it, but nobody has seen that
-  eq(info(), "reviewed: 2 of 5, 3 hidden")
+  eq({ info(), hidden() }, { "reviewed: 2 of 2 ✓", "3" })
   vim.fn.search("a.rs", "w")
   keys("M") -- it takes the marks away, also only from those that are shown
-  eq(info(), "reviewed: 0 of 5, 3 hidden")
+  eq(info(), "reviewed: 0 of 2")
   keys("M")
   eq({ marks()["src/b.rs"], marks()["tests/d.rs"], marks()["README.md"] }, {})
   vim.api.nvim_set_current_win(win)
 
   -- With reviewed files hidden too nothing is left, and it says why
   keys("zr")
-  eq(hidden(), "5")
+  eq({ info(), hidden() }, { "reviewed: 2 of 2 ✓, 2 hidden", "3" })
   assert(line():find("No real code left: only tests, docs, imports or comments (\\x shows them)", 1, true), line())
   keys("zr")
 
@@ -5834,7 +5834,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   assert(view:go_to_line("src/b.rs", 1, 0, "use b::B;") and line() == "use b::B;")
   eq(hidden(), "2")
   keys("m")
-  eq({ hidden(), info() }, { "3", "reviewed: 3 of 5, 3 hidden" })
+  eq({ hidden(), info() }, { "2", "reviewed: 3 of 3 ✓, 1 hidden" })
 
   -- The other layouts, and a chapter with nothing to show
   for _, layout in ipairs({ view.toggle_one_column, view.toggle_one_file }) do
@@ -5848,7 +5848,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   end
   view.review.chapters = { story = "", spots = {}, on = true, head = view.review.mr.tree or view.review.mr.head, chapters = { chapter("Code", "src/a.rs", "src/c.rs"), chapter("Rest", "README.md", "tests/d.rs") } }
   view.review:show_files(view.files, view.review.shown)
-  assert(list_text():find("2 Rest  0/2, 2 hidden", 1, true) and not table.concat(texts(), "\n"):find("Why Rest", 1, true), list_text())
+  assert(list_text():find("2 Rest  2 hidden\n", 1, true) and not table.concat(texts(), "\n"):find("Why Rest", 1, true), list_text())
   vim.api.nvim_set_current_win(view.win.files)
   vim.fn.search("2 Rest", "w")
   messages = {}

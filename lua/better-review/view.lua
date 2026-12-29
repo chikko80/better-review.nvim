@@ -627,7 +627,7 @@ end
 M.tree_items = tree_items
 
 ---The files by chapter, see chapters.lua. The files in it are a tree, or have only their name, with the folder where two are the same.
-local function chapter_items(view, width)
+local function chapter_items(view, width, open)
   local items, count = {}, {}
   local function say(text, depth, chapter)
     for _, part in ipairs(threads.wrap(text, math.max(10, width - 2 - 2 * depth))) do
@@ -652,14 +652,11 @@ local function chapter_items(view, width)
     if closed == nil then
       closed = chapter.skim
     end
-    local done = #vim.tbl_filter(function(file)
-      return file.reviewed
-    end, chapter.files)
-    local left_out = #vim.tbl_filter(function(file)
-      return view:is_left_out(file)
-    end, chapter.files)
-    local state = done == #chapter.files and "✓" or ("%d/%d%s%s"):format(done, #chapter.files, chapter.skim and " skim" or "", left_out > 0 and (", %d hidden"):format(left_out) or "")
-    table.insert(items, { depth = 0, name = ("%d %s"):format(i, chapter.title), chapter = chapter, closed = closed, state = state, done = state == "✓" })
+    local reviewed, total, left_out = view:count_reviewed(chapter.files, open)
+    local done = total > 0 and reviewed == total
+    local state = done and "✓" or total > 0 and ("%d/%d%s"):format(reviewed, total, chapter.skim and " skim" or "") or ""
+    state = state .. (left_out > 0 and ("%s%d hidden"):format(state ~= "" and ", " or "", left_out) or "")
+    table.insert(items, { depth = 0, name = ("%d %s"):format(i, chapter.title), chapter = chapter, closed = closed, state = state, done = done })
     if not closed then
       say(chapter.why, 1, chapter)
       local shown = vim.tbl_filter(function(file)
@@ -719,6 +716,22 @@ end
 ---Whether it is hidden though the user has not reviewed it: no key may mark it then
 function View:is_left_out(file, open)
   return self.real_code and not file.reviewed and self:is_hidden(file, open)
+end
+
+---How many of the files are reviewed. Those that are left out do not count, or the user could never get done.
+---@return integer reviewed
+---@return integer total
+---@return integer left_out
+function View:count_reviewed(files, open)
+  local reviewed, left_out = 0, 0
+  for _, file in ipairs(files) do
+    if file.reviewed then
+      reviewed = reviewed + 1
+    elseif self:is_left_out(file, open) then
+      left_out = left_out + 1
+    end
+  end
+  return reviewed, #files - left_out, left_out
 end
 
 ---The file itself if it is shown, else the next one that is, or the last
@@ -806,8 +819,16 @@ function View:render_files()
     self.map_items = nil
   end
   for _, info in ipairs(self.info) do
-    table.insert(lines, " " .. info[1] .. (info.counts and hidden > 0 and (", %d hidden"):format(hidden) or ""))
-    table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
+    local texts = { info[1] }
+    if info.counts and #self.files > 0 then
+      local reviewed, total, left_out = self:count_reviewed(self.files, open)
+      texts[1] = ("reviewed: %d of %d%s%s"):format(reviewed, total, total > 0 and reviewed == total and " ✓" or "", hidden > left_out and (", %d hidden"):format(hidden - left_out) or "")
+      texts[2] = left_out > 0 and ("%d without real code (%s)"):format(left_out, require("better-review.keys").show("toggle_real_code")) or nil
+    end
+    for _, text in ipairs(texts) do
+      table.insert(lines, " " .. text)
+      table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
+    end
   end
   local with_risk = {}
   for _, risk in ipairs(self.risks) do
@@ -824,7 +845,7 @@ function View:render_files()
   table.insert(lines, #self.risks > 0 and "" or nil)
   local win = self.win.files
   local width = win and api.nvim_win_is_valid(win) and api.nvim_win_get_width(win) or CHAPTERS_WIDTH
-  for _, item in ipairs(self.chapters and chapter_items(self, width) or tree_items(self.visible, self.closed_dirs)) do
+  for _, item in ipairs(self.chapters and chapter_items(self, width, open) or tree_items(self.visible, self.closed_dirs)) do
     local indent = " " .. ("  "):rep(item.depth)
     local lnum = #lines
     self.items[lnum + 1] = item
