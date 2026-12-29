@@ -8,22 +8,22 @@
 
 </div>
 
-**Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand what is wrong back to the agent that wrote it.
+**Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Go to definition works right in the diff, in one long scroll or one file at a time. Hide what is boring, mark what you have read, comment, approve and merge, without a browser.
 
-**Built for fast code review with agents: Claude explains, you decide, your agent fixes.**
+**You do the review. Claude helps on the way: ask when something is unclear, and let your agent fix what you found.**
 
 **Works in any terminal, best in [Rex](https://www.superlogical.com/rex).**
 
 > **Actively developed.** I use it every day for my own reviews and keep improving it along the way, so expect new things often, and a small change here and there.
 
-![In Rex: a merge request is chapterized, Claude answers a question about a suspicious line in the chat, go to definition works meanwhile, the answer goes to the Claude Code session that wrote the code, which fixes it while the rest is reviewed, then only the new change is reviewed, and it is merged](https://github.com/chikko80/better-review.nvim/releases/download/v1.3.0/workflow.gif)
+![In Rex: a merge request is opened from the list of all projects, tests and docs are hidden, the files are put into chapters, the code map and one column are shown, Claude answers a question, go to definition leads to a bug, which gets a comment, changes, files and chapters are marked as reviewed, the agent that wrote the code fixes the comment, only the new change is reviewed, and it is approved and merged](https://github.com/chikko80/better-review.nvim/releases/download/v1.3.0/workflow.gif)
 
-- **[Chapterize](#chapterize)**: 40 changed files become a few chapters with a summary, and hints where a bug may be
-- **[Less to read](#read-less-understand-more)**: one key hides tests, docs, imports and comments, another one marks the same change in many files
 - **[Made for reading code](#made-for-reading-code)**: go to definition works right in the diff, in one long scroll, side by side or in one column
+- **[Less to read](#read-less-understand-more)**: one key hides tests, docs, imports and comments, another one marks the same change in many files
+- **[From the list to the merge](#from-the-list-to-the-merge)**: see what is ready in all your projects, comment, approve and merge, without a browser
+- **[Chapterize](#chapterize)**: 40 changed files become a few chapters with a summary, and hints where a bug may be
 - **[Ask while you read](#ask-while-you-read)**: Claude knows the whole merge request and answers in a chat next to the code
 - **[Works with your agents](#work-with-your-agents)**: `S` hands your comments, or an answer from the chat, to the Claude Code session that wrote the code. It fixes and pushes
-- **[From the list to the merge](#from-the-list-to-the-merge)**: see what is ready in all your projects, comment, approve and merge, without a browser
 
 Chapters, questions about the code and agents need [Claude Code](https://claude.com/claude-code). What opens or finds tabs needs Rex. Everything else works without them. Pull requests that add other agents or terminals are welcome.
 
