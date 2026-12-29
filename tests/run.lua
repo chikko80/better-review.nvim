@@ -5059,6 +5059,45 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   assert(prompt():find("The code has changed since my last question", 1, true) and prompt():find("Changes of src/cart.lua", 1, true), prompt())
   view.review.mr.head = mr_head
 
+  -- S gives an answer to an agent, with what was said before: in the chat the one of the cursor, in the code the last one
+  local agents, select, input = require("better-review.agents"), vim.ui.select, vim.ui.input
+  local tell, can_tell, told, offered = agents.tell, agents.can_tell, nil, nil
+  agents.can_tell = function() return true end
+  agents.tell = function(_, _, text, _, _, _, task) told = { text, task } end
+  vim.ui.select = function(items, _, cb)
+    offered = vim.tbl_map(function(item) return item[1] end, items)
+    cb(vim.iter(items):find(function(item) return vim.startswith(item[1], "Tell an agent to fix it") end))
+  end
+  local function fix(at, extra)
+    told, offered = nil, nil
+    vim.ui.input = function(_, cb) cb(extra) end
+    if at then
+      vim.api.nvim_set_current_win(view.win.chat)
+      vim.fn.cursor(1, 1)
+      assert(vim.fn.search("\\V" .. at) > 0, at)
+    end
+    keys("S")
+    wait("menu", function() return offered end)
+  end
+  fix("Third", nil)
+  eq({ offered[1], told }, { "Tell an agent to fix it: go on" })
+  fix("Second", "keep it short")
+  eq({ offered[1], told[2] }, { "Tell an agent to fix it: and this?", "the answer to fix" })
+  for _, part in ipairs({ "and this?", "> Second", "## What I want\n\nkeep it short", "push it to the branch", "merge_requests/5", "only as context\n\nMy question about src/cart.lua:5", "> It is **a line**" }) do
+    assert(told[1]:find(part, 1, true), part .. "\n" .. told[1])
+  end
+  assert(not told[1]:find("Third", 1, true), told[1])
+  fix("It is a line", "")
+  assert(told[1]:find("what is it?", 1, true) and not told[1]:find("What I want", 1, true) and not told[1]:find("as context", 1, true), told[1])
+  vim.api.nvim_set_current_win(win)
+  fix(nil, "")
+  assert(told[1]:find("still?\n\nIts answer:\n\n> Fourth", 1, true), told[1])
+  keys("\\i")
+  fix(nil, "")
+  eq(told, nil) -- the chat is closed: not offered
+  keys("\\i")
+  agents.tell, agents.can_tell, vim.ui.select, vim.ui.input = tell, can_tell, select, input
+
   -- The session is gone: a new one hears what was said
   claude([[case "$*" in *--resume*) echo "No conversation found with session ID: s1" >&2; exit 1;; esac
 echo ']] .. vim.json.encode({ type = "result", result = "Fifth", session_id = "s2" }) .. "'\n")

@@ -1059,6 +1059,18 @@ function View:open_from_chat()
   end
 end
 
+---@return review.Question? the one that the cursor is on in the chat, from anywhere else the last one; nil if the chat is closed
+---@return boolean? in_chat
+function View:question()
+  local in_chat = api.nvim_get_current_win() == self.win.chat
+  for lnum = in_chat and api.nvim_win_get_cursor(0)[1] or self.win.chat and #self.chat_rows or 0, 1, -1 do -- the empty line below an answer is about it too
+    local row = self.chat_rows[lnum]
+    if row and row.question then
+      return row.question, in_chat
+    end
+  end
+end
+
 ---@param all table? the functions and types of the code that is shown, see map.fetch
 function View:set_functions(all)
   self.functions, self.map_items = all, nil

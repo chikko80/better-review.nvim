@@ -1014,12 +1014,18 @@ end
 ---@param on_gitlab boolean where they are, and where the answers go
 function Review:tell_agent(items, on_gitlab)
   local agents = require("better-review.agents")
-  local folder, mr = self.folder.path or self.repo.root, self.mr
+  local folder = self.folder.path or self.repo.root
   agents.tell(self.repo.root, folder, agents.text(items, {
     title = self.view.title, folder = folder, push = not self.against, whole = self.whole,
     link = self.iid and self.forge.link(self.repo, self.iid) or nil, what = self.forge.what,
     answer = on_gitlab and self.forge.answer(self.repo, self.iid, agents.SIGN) or agents.answer_here(drafts.file(self.id)),
-  }), self.against and not self.whole and function()
+  }), self:remember_told(), self.session, self.forge.what)
+end
+
+---@return fun()? for local changes: remembers them, to show later only what the agent has changed
+function Review:remember_told()
+  local mr = self.mr
+  return self.against and not self.whole and function()
     -- What was on screen, not what is on disk now: the agent may have started, and the user has not seen that
     self.new = nil
     if git.keep(self.repo.root, mr.tree) then
@@ -1028,7 +1034,34 @@ function Review:tell_agent(items, on_gitlab)
       store.write(self.id, "told", vim.empty_dict())
       warn("Could not remember the code as it is now (too big?), so the next time all changes are shown")
     end
-  end or nil, self.session, self.forge.what)
+  end or nil
+end
+
+---Gives an answer of the chat to an agent, which fixes the code: the chat itself can only read
+---@param question review.Question
+function Review:fix(question)
+  local agents = require("better-review.agents")
+  vim.ui.input({
+    prompt = "Fix it. Anything to add? ",
+    win = { keys = { i_esc = { "<esc>", { "cmp_close", "cancel" }, mode = "i", expr = true } } }, -- snacks.nvim: else it takes two
+  }, function(extra)
+    if not extra then
+      return
+    end
+    local before = {}
+    for _, one in ipairs(chat.of(self.id).questions) do
+      if one == question then
+        break
+      elseif one.answer then
+        table.insert(before, one)
+      end
+    end
+    local folder = self.folder.path or self.repo.root
+    agents.tell(self.repo.root, folder, agents.fix_text(question, vim.list_slice(before, math.max(1, #before - 2)), { -- "and how?" needs what was said before
+      title = self.view.title, folder = folder, push = not self.against, extra = vim.trim(extra),
+      link = self.iid and self.forge.link(self.repo, self.iid) or nil, what = self.forge.what,
+    }), self:remember_told(), self.session, self.forge.what, "the answer to fix")
+  end)
 end
 
 ---The user's comments that are only here, for tell_agent
@@ -1156,6 +1189,17 @@ function Review:finish(jobs)
   local function offer(text, action)
     table.insert(choices, { text, action })
   end
+  local question, in_chat = self.view:question()
+  local function offer_fix()
+    local text = question.text:gsub("%s+", " ")
+    offer("Tell an agent to fix it: " .. vim.fn.strcharpart(text, 0, 50) .. (vim.fn.strchars(text) > 50 and "…" or ""), function()
+      self:fix(question)
+    end)
+  end
+  local can_fix = can_tell and question and question.answer
+  if can_fix and in_chat then
+    offer_fix()
+  end
   if open > 0 and can_tell then
     offer(self.against and "Tell an agent" or "Keep them here, tell an agent", function()
       self:tell_agent(self:open_items(drafts.open(self.id)), false)
@@ -1175,6 +1219,9 @@ function Review:finish(jobs)
     offer(("Tell an agent about your %d open comment%s on %s"):format(#posted, #posted == 1 and "" or "s", self.forge.name), function()
       self:tell_agent(posted, true)
     end)
+  end
+  if can_fix and not in_chat then
+    offer_fix()
   end
   local chapterize
   if self.shown and not self.whole and #(self.full or {}) > 0 then

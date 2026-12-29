@@ -8,7 +8,7 @@
 
 </div>
 
-**Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand your comments back to the agent that wrote it.
+**Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand what is wrong back to the agent that wrote it.
 
 **Built for fast code review with agents: Claude explains, you decide, your agent fixes.**
 
@@ -22,7 +22,7 @@
 - **[Less to read](#read-less-understand-more)**: one key hides tests, docs, imports and comments, another one marks the same change in many files
 - **[Made for reading code](#made-for-reading-code)**: go to definition works right in the diff, in one long scroll, side by side or in one column
 - **[Ask while you read](#ask-while-you-read)**: Claude knows the whole merge request and answers in a chat next to the code
-- **[Works with your agents](#work-with-your-agents)**: a running Claude Code session gets your comments, fixes the code and answers below them
+- **[Works with your agents](#work-with-your-agents)**: `S` hands your comments, or an answer from the chat, to the Claude Code session that wrote the code. It fixes and pushes
 - **[From the list to the merge](#from-the-list-to-the-merge)**: see what is ready in all your projects, comment, approve and merge, without a browser
 
 Chapters, questions about the code and agents need [Claude Code](https://claude.com/claude-code). What opens or finds tabs needs Rex. Everything else works without them. Pull requests that add other agents or terminals are welcome.
@@ -75,12 +75,14 @@ Something is unclear? Press `a` and ask. Claude knows the whole merge request.
 - **You read on**: the answer comes in a chat next to the code. You see what Claude does, like which file it reads, and can ask the next question already.
 - **Point at it**: select lines or a comment (`V`, then `a`), or press `a` on the name of a file.
 - **`Enter` on an answer** goes to the code it talks about.
+- **A bug?** `S` gives the answer to a running Claude Code session, which fixes the code and pushes.
 - **Vim's keys** work where you type, and the chat is still there tomorrow.
 
-Only you see the chat, and Claude can only read files. [More about the chat](#chat-with-claude)
+Only you see the chat, and the Claude in it can only read files. [More about the chat](#chat-with-claude)
 
 ## Work with your agents
 
+- **[Hand over an answer](#chat-with-claude)** (`S` in the chat): Claude has explained what is wrong, and the agent that wrote the code fixes it. You don't have to write a comment first.
 - **[Hand over your comments](#agents)** (`S`): pick a running Claude Code session. The one that made the merge request is on top. It fixes the code, pushes, and answers below your comments. Resolving them is up to you.
 - **Go to the session** that made the merge request (`gs`).
 
@@ -280,6 +282,7 @@ Ask while you read, and go on reading: the answers come in a chat on the right o
 - While Claude works you see what it does, like which file it reads, and the answer as it is written.
 - You can ask more at once: they wait in line. The chat opens by itself, `\i` closes and opens it. It takes the place of the [code map](#code-map).
 - `Enter` in the chat goes to the place in the code that the line names, like `src/cart.lua:12`, or to what the question was about.
+- The chat can only read. To have the code fixed, press `S` on an answer: "Tell an agent to fix it". From the code it is the last answer, while the chat is open. You can add a sentence, or just press `Enter`. Then you pick the session, like for [comments](#agents): the one that made the merge request comes first. It gets your question, the answer and up to three questions before that. It checks whether the answer is right, fixes the code and pushes. Nothing is posted: what it did, it says in its own tab (`gs`). This needs Rex.
 - There is one chat per review, and Claude remembers what was said in it. It goes on while the chat or the review is closed, and you are told when an answer is there. It is still there tomorrow. `S` starts a new one.
 - After new commits, or if you pick other ones, the chat says that the code has changed, and Claude hears it with your next question.
 - Only you see it: nothing of it goes to GitLab or GitHub.

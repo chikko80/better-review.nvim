@@ -54,6 +54,32 @@ function M.text(items, about)
   return table.concat(out, "\n\n") .. "\n"
 end
 
+---What an agent has to know to fix what an answer in the chat is about
+---@param question review.Question it has an answer
+---@param before review.Question[] what was asked before
+---@param about { title: string, folder: string, link: string?, push: boolean, what: string, extra: string }
+function M.fix_text(question, before, about)
+  local function quote(one)
+    return ("My question%s:\n\n%s\n\nIts answer:\n\n> %s"):format(one.where and " about " .. one.where .. (one.side == "old" and " (removed lines, numbers in the old file)" or "") or "", one.text, (one.answer:gsub("\n", "\n> ")))
+  end
+  local out = {
+    "# Fix this: " .. about.title,
+    "I reviewed this" .. (about.link and " (" .. about.link .. ")" or "") .. " and asked another Claude about it, which could only read. Fix what its answer below says is wrong."
+      .. "\n\n- Check first whether the answer is right. If it is not, change nothing and tell me why."
+      .. "\n- The reviewed code is in `" .. about.folder .. "`. If you already work on this branch in another folder, use that one."
+      .. (about.push and "\n- Commit the fix and push it to the branch of the " .. about.what .. ", or I cannot see it. Never force push. Post nothing there, and resolve no comments." or "\n- I see the changes on disk, you do not have to commit them.")
+      .. "\n- Fix only this. At the end, tell me in one or two sentences what you changed.",
+  }
+  if about.extra ~= "" then
+    table.insert(out, "## What I want\n\n" .. about.extra)
+  end
+  table.insert(out, "## What to fix\n\n" .. quote(question))
+  if #before > 0 then
+    table.insert(out, "## What we said before that, only as context\n\n" .. table.concat(vim.tbl_map(quote, before), "\n\n"))
+  end
+  return table.concat(out, "\n\n") .. "\n"
+end
+
 ---What an agent has to know to rebase a merge request that has conflicts
 ---@param mr { title: string, target: string, source: string? } see forge.open_mrs
 ---@param about { name: string, link: string, folder: string, what: string } name: "!5"; what: "merge request"

@@ -228,7 +228,7 @@ function M.rows(chat, width, head, find, live)
   end
   local ask = require("better-review.keys").show("ask")
   if #chat.questions == 0 then
-    for _, part in ipairs(require("better-review.threads").wrap(("No questions yet. %s asks Claude. It knows the whole change. To ask about a file, go to its name; about lines or a comment, select them first (V)."):format(ask), math.max(10, width - 2))) do
+    for _, part in ipairs(require("better-review.threads").wrap(("No questions yet. %s asks Claude. It knows the whole change. To ask about a file, go to its name; about lines or a comment, select them first (V). %s can give an answer to an agent that fixes it."):format(ask, require("better-review.keys").show("send")), math.max(10, width - 2))) do
       add(" " .. part, "ReviewMuted")
     end
     return rows
