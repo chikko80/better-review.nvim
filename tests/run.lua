@@ -562,6 +562,11 @@ test("picks from the open merge requests", function()
   eq({ merges(), sent() }, { 5, later })
   merge(running, mr(), "Merged !5 into main") -- it has just passed
   eq({ merges(), sent() }, { 6, { sha = "abc" } })
+  yes = 2
+  local manual = mr({ detailedMergeStatus = "CI_STILL_RUNNING", headPipeline = { status = "MANUAL" } })
+  merge(manual, manual, "!5 needs no approval")
+  assert(asked:find("Somebody has to start its manual job first", 1, true), asked)
+  yes = 1
   merge(mr(), running, "not ready: ● pipeline running") -- the user was not asked to wait
   eq(merges(), 6)
   back()
@@ -2625,6 +2630,9 @@ test("what keeps a merge request from being merged", function()
   eq(missing(project, running, 0), { pipeline = true })
   eq(missing(project, vim.tbl_extend("force", running, { draft = true, status = "draft_status" }), 0), { draft = true, pipeline = true })
   eq(missing(project, running, 1), nil) -- an open thread
+  local manual = vim.tbl_extend("force", running, { pipeline = "manual" })
+  eq(lines(manual), { "● pipeline waits for a manual job" })
+  eq(missing(project, manual, 0), { pipeline = "manual" })
   eq(missing({ host = "github.com", path = "a/b" }, { state = "opened", status = "ci_checks", pipeline = "checks_running" }, 0), nil)
   eq(lines({ status = "not_open", state = "merged" }, 3), { "◌ merged" })
   local info = require("better-review.merge").info

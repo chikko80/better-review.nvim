@@ -3,7 +3,7 @@ local forge_of = require("better-review.forge")
 local status = require("better-review.status")
 local M = {}
 local ALL = { draft = true, approval = true, pipeline = true }
-local RUNNING = "● pipeline running"
+local RUNNING, MANUAL = "● pipeline running", "● pipeline waits for a manual job"
 
 -- GitLab names only the first problem it finds. Those not here have a line of their own below, or their name is shown.
 local STATUS = {
@@ -61,7 +61,8 @@ function M.lines(state, open, stacked)
   if CHECKING[status] then
     add("◌ checking…", "ReviewMuted")
   elseif status and not (stacked and BLOCKED[status]) and not OWN_LINE[status] and not (pipeline and vim.startswith(status, "ci_")) then
-    add("● " .. (STATUS[status] or status:gsub("_", " ")))
+    -- GitLab calls that "still running" too, but nothing goes on until somebody starts the job
+    add(state.pipeline == "manual" and vim.startswith(status, "ci_") and MANUAL or "● " .. (STATUS[status] or status:gsub("_", " ")))
   end
   if open > 0 then
     add(("◆ %d thread%s"):format(open, open == 1 and "" or "s"))
@@ -98,15 +99,18 @@ function M.is_ready(state, open)
 end
 
 ---What the user could do so that it can be merged: mark it as ready, approve it, let GitLab wait for the pipeline. Whether they may approve is asked before that, see M.run
----@return { draft: true?, approval: true?, pipeline: true? }? missing empty: it is ready; nil: something else is in the way
+---@return { draft: true?, approval: true?, pipeline: true|"manual"? }? missing empty: it is ready; nil: something else is in the way
 function M.missing(repo, state, open)
   if M.is_ready(state, open) then
     return {}
   end
   local lines, forge = M.lines(state, open), forge_of(repo)
+  local function says(text)
+    return vim.iter(lines):any(function(line) return line[1] == text end)
+  end
   local missing = {
     draft = state.draft or nil, approval = state.status == "not_approved" and forge.may_approve ~= nil or nil,
-    pipeline = forge.auto_merge ~= nil and vim.iter(lines):any(function(line) return line[1] == RUNNING end) or nil,
+    pipeline = forge.auto_merge ~= nil and (says(MANUAL) and "manual" or says(RUNNING)) or nil,
   }
   local count = vim.tbl_count(missing)
   return state.state == "opened" and count > 0 and #lines == count and missing or nil
@@ -186,7 +190,8 @@ local function words(missing, name, target, method)
     local steps = (missing.draft and missing.approval and "This is a draft and an approval is missing. Mark it as ready, approve it yourself, and let GitLab merge it"
       or missing.draft and "This is a draft. Mark it as ready, and let GitLab merge it"
       or missing.approval and "An approval is missing. Approve this yourself, and let GitLab merge it" or "Let GitLab merge this")
-    return ("%s into %s when the pipeline passes? If it has passed by now, it is merged right away."):format(steps, target), ("Setting auto-merge for %s…"):format(name)
+    local note = missing.pipeline == "manual" and "Somebody has to start its manual job first." or "If it has passed by now, it is merged right away."
+    return ("%s into %s when the pipeline passes? %s"):format(steps, target, note), ("Setting auto-merge for %s…"):format(name)
   end
   return ("%s %s%s? This cannot be undone."):format(
     missing.draft and missing.approval and "This is a draft and an approval is missing. Mark it as ready, approve it yourself and merge it into"
