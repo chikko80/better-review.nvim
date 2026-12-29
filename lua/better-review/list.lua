@@ -1,11 +1,11 @@
 -- The overview: a buffer with the open merge requests (on GitHub pull requests), below the Claude session that made them.
 -- That of all projects has them below their project, with the session behind them.
+local actions = require("better-review.actions")
 local forge_of = require("better-review.forge")
 local agents = require("better-review.agents")
 local chapters = require("better-review.chapters")
 local keymap = require("better-review.keys")
 local git = require("better-review.git")
-local status = require("better-review.status")
 local stacks = require("better-review.stacks")
 local store = require("better-review.store")
 local M = {}
@@ -140,24 +140,6 @@ local function title_of(entry)
   return (depth > 0 and ("  "):rep(depth - 1) .. "└ " or "") .. title
 end
 
----Switches one between draft and ready
-local function toggle_draft(row)
-  local mr, repo = row.mr, row.project.repo
-  if shown.closed then
-    return vim.notify(("%s%d is %s"):format(forge_of(repo).sign, mr.iid, mr.merge.state), vim.log.levels.WARN)
-  end
-  local draft, forge = not mr.merge.draft, forge_of(repo)
-  local name = forge.sign .. mr.iid
-  local finish = status.start((draft and "Making %s a draft…" or "Marking %s as ready…"):format(name), forge.name)
-  forge.set_draft(repo, mr.iid, draft, function(err)
-    if err then
-      return finish(("%s did not change %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
-    end
-    finish(("%s is %s"):format(name, draft and "a draft" or "ready"))
-    M.load({ row.project })
-  end)
-end
-
 local function merge(row)
   local repo = row.project.repo
   require("better-review.merge").run(repo, row.mr, shown.on.last(repo, row.mr) == row.mr.head, function(cb)
@@ -209,22 +191,6 @@ local function chapterize(rows)
     vim.notify("Claude could not be started: " .. err, vim.log.levels.ERROR)
   end
   M.render()
-end
-
----@return string? why it cannot be approved yet
-local function unseen(row)
-  local seen = shown.on.last(row.project.repo, row.mr)
-  return not seen and "not reviewed yet" or seen ~= row.mr.head and "new commits since your review" or nil
-end
-
-local function approve(row)
-  local repo, mr, why = row.project.repo, row.mr, unseen(row)
-  if why then
-    return vim.notify(("Not approved, %s%d: %s"):format(forge_of(repo).sign, mr.iid, why), vim.log.levels.WARN)
-  end
-  require("better-review.merge").approve(repo, mr.iid, mr.head, function()
-    M.load({ row.project })
-  end)
 end
 
 ---@return { session: table?, mixed: boolean?, entries: table[] }[] in the order of the newest change, those without a session last.
@@ -825,42 +791,6 @@ local function open_in_browser(row)
   end
 end
 
----@return string? why there is nothing to rebase
-local function no_conflicts(mr)
-  -- While GitLab checks it says no conflicts, also if there are some
-  return not mr.merge.conflicts and (require("better-review.merge").is_checking(mr.merge) and "still checking" or "no conflicts") or nil
-end
-
----Gives one with conflicts to an agent
-local function rebase(row)
-  local repo, mr = row.project.repo, row.mr
-  local forge, popup = forge_of(repo), shown.popup
-  local name, why = forge.sign .. mr.iid, no_conflicts(mr)
-  if why then
-    return vim.notify(("Nothing to rebase, %s: %s"):format(name, why), vim.log.levels.WARN)
-  end
-  agents.tell(repo.root, repo.root, agents.rebase_text(mr, { name = name, link = link_of(row), folder = repo.root, what = forge.what }), function(new)
-    if new and popup then -- it is in front of the new tab
-      quit()
-    end
-  end, row.session, forge.what, "the rebase of " .. name)
-end
-
----@param choices table[] text, what it does, and whether it is grey
-local function choose(choices, prompt, arg)
-  vim.ui.select(choices, {
-    prompt = prompt,
-    format_item = function(choice, colors) -- colors: only the picker of snacks.nvim can show them
-      return colors and { { choice[1], choice[3] and "ReviewMuted" or nil } } or choice[1]
-    end,
-    snacks = { win = { input = { keys = { ["<Esc>"] = { "cancel", mode = { "n", "i" } } } } } }, -- else it takes two
-  }, function(choice)
-    if choice then
-      choice[2](arg)
-    end
-  end)
-end
-
 ---What can be done with all selected ones
 local function menu_of_many(rows)
   local todo = vim.tbl_filter(function(row) return chapters_of(row) ~= "current" end, rows)
@@ -869,39 +799,37 @@ local function menu_of_many(rows)
     table.insert(choices, { ("Chapterize %d, those without new chapters"):format(#todo), function() chapterize(todo) end })
   end
   table.insert(choices, { ("Chapterize all %d%s"):format(#rows, #todo < #rows and " again" or ""), function() chapterize(rows) end })
-  choose(choices, ("%d selected"):format(#rows))
+  actions.choose(choices, ("%d selected"):format(#rows))
+end
+
+---@param jobs table[]? see merge.waiting_jobs
+---@return review.About
+local function about(row, jobs)
+  local repo, mr = row.project.repo, row.mr
+  local function load()
+    M.load({ row.project })
+  end
+  local merge_text, mergeable = require("better-review.merge").entry(repo, mr.merge, mr.open)
+  local state, err = chapters_of(row)
+  local note = { reading = " (Claude is at it)", failed = (" again (failed: %s)"):format(cut((err or ""):gsub("%s+", " "), 60)), current = " again", old = " again (new commits)" }
+  return {
+    repo = repo, mr = mr, state = mr.merge, unseen = actions.unseen(mr.head, shown.on.last(repo, mr)), session = row.session, jobs = jobs or {},
+    merge = { merge_text, function() merge(row) end, not mergeable },
+    chapterize = { "Chapterize" .. (note[state] or ""), function() chapterize({ row }) end, state == "reading" },
+    approved = function()
+      shown.on.approved(repo, mr)
+      load()
+    end,
+    changed = load, leave = shown.popup and quit or nil,
+  }
 end
 
 ---What can be done with the merge request under the cursor
 ---@param jobs table[] see merge.waiting_jobs
 local function menu_with(row, jobs)
-  local mr = row.mr
-  local merge_text, mergeable = require("better-review.merge").entry(row.project.repo, mr.merge, mr.open)
-  local why_not = unseen(row)
-  local choices = { -- the third one: grey, it only says why not
-    { "Open the review", open },
-    { why_not and ("Approve (%s)"):format(why_not) or "Approve", approve, why_not ~= nil },
-    { merge_text, merge, not mergeable },
-    { mr.merge.draft and "Mark as ready" or "Make it a draft", toggle_draft },
-  }
-  local start = require("better-review.merge").start_entry(row.project.repo, mr.iid, jobs, function() M.load({ row.project }) end)
-  if start then
-    table.insert(choices, 4, start)
-  end
-  if agents.can_tell() then
-    local none = no_conflicts(mr)
-    table.insert(choices, { "Tell an agent to rebase" .. (none and (" (%s)"):format(none) or ""), rebase, none ~= nil })
-  end
-  if shown.closed then
-    choices = { choices[1] }
-  end
-  local state, err = chapters_of(row)
-  local about = { reading = " (Claude is at it)", failed = (" again (failed: %s)"):format(cut((err or ""):gsub("%s+", " "), 60)), current = " again", old = " again (new commits)" }
-  table.insert(choices, { "Chapterize" .. (about[state] or ""), function() chapterize({ row }) end, state == "reading" })
-  if row.session then
-    table.insert(choices, { "Go to the Claude session", go_to_session })
-  end
-  choose(choices, ("%s%d %s"):format(forge_of(row.project.repo).sign, mr.iid, mr.title), row)
+  local choices = actions.choices(about(row, jobs))
+  table.insert(choices, 1, { "Open the review", function() open(row) end })
+  actions.choose(choices, ("%s%d %s"):format(forge_of(row.project.repo).sign, row.mr.iid, row.mr.title))
 end
 
 local function menu(row)
@@ -957,7 +885,7 @@ local keys = {
     shown.on.hide_drafts(vim.g.review_hide_drafts ~= true)
     render()
   end, "hide drafts / show them" },
-  { "n", "list_draft", on_mr(toggle_draft), "draft / ready" },
+  { "n", "list_draft", on_mr(function(row) actions.toggle_draft(about(row)) end), "draft / ready" },
   { "n", "list_merge", on_mr(merge), "merge" },
   { "n", "close", function()
     if shown.popup then

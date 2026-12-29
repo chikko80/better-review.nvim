@@ -1,6 +1,7 @@
 -- Ties it together: opens a merge request (on GitHub a pull request, but the code says merge request), prepares its folder, and does what the keys say.
 -- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
 -- One of whole files (`:Review file`) is like that too, with `whole`: there are no changes and no commits in it.
+local actions = require("better-review.actions")
 local chapters = require("better-review.chapters")
 local chat = require("better-review.chat")
 local commits = require("better-review.commits")
@@ -695,7 +696,7 @@ end
 function Review:prepare_folder()
   local head = self.mr.head
   self:set_folder({ text = "preparing…" })
-  git.worktree(self.repo.root, self.forge.wt .. self.iid, head, function(err, path, actual)
+  git.worktree(self.repo.root, self.forge.wt .. self.iid, head, self.mr.source, function(err, path, actual)
     if self.view.closed or head ~= self.mr.head then
       return
     elseif err then
@@ -1107,6 +1108,38 @@ function Review:send_comments(tell)
   next_one()
 end
 
+---What the menu needs to know about the merge request
+---@param jobs table[] see merge.waiting_jobs
+---@param chapterize table?
+---@return review.About
+function Review:menu_facts(jobs, chapterize)
+  local merge, mr = require("better-review.merge"), self.mr
+  local seen = progress.last(self.id, mr.head)
+  local function changed()
+    if not self.view.closed then
+      self:fetch()
+    end
+  end
+  local text, possible = "Merge", true
+  -- "✓ ready", as the file list says: GitLab's status is from before `x` resolved the last thread
+  if self.merge and self.merge.status and self.shown_fetch and select(2, merge.is_ready(self.merge, self:count_open())) ~= "✓ ready" then
+    text, possible = merge.entry(self.repo, self.merge, self:count_open())
+  end
+  return {
+    repo = self.repo, state = self.merge, session = self.session, jobs = jobs, chapterize = chapterize, changed = changed,
+    mr = { iid = self.iid, title = mr.title, head = mr.head, target = mr.target, source = mr.source }, unseen = actions.unseen(mr.head, seen),
+    merge = { text, function()
+      merge.run_from_review(self.repo, self.iid, mr.head, seen == mr.head, function()
+        return not self.view.closed
+      end, changed)
+    end, not possible },
+    approved = function()
+      self:note_reviewed(mr) -- all of it, also with only some commits shown
+      progress.save(self.id, mr.head, 0, 0)
+    end,
+  }
+end
+
 ---@param jobs table[]? see merge.waiting_jobs; nil: asks for them first
 function Review:finish(jobs)
   if not jobs then
@@ -1143,46 +1176,22 @@ function Review:finish(jobs)
       self:tell_agent(posted, true)
     end)
   end
-  if not self.against then
-    offer("Approve", function()
-      local mr = self.mr
-      require("better-review.merge").approve(self.repo, self.iid, mr.head, function()
-        self:note_reviewed(mr) -- all of it, also with only some commits shown
-        progress.save(self.id, mr.head, 0, 0)
-      end)
-    end)
-    local known = self.merge and self.merge.status and self.shown_fetch
-    if not self.merge or self.merge.state == "opened" then
-      local text = "Merge"
-      -- "✓ ready", as the file list says: GitLab's status is from before `x` resolved the last thread
-      if known and select(2, require("better-review.merge").is_ready(self.merge, self:count_open())) ~= "✓ ready" then
-        text = require("better-review.merge").entry(self.repo, self.merge, self:count_open())
-      end
-      offer(text, function()
-        local head = self.mr.head
-        require("better-review.merge").run_from_review(self.repo, self.iid, head, progress.last(self.id, head) == head, function()
-          return not self.view.closed
-        end, function()
-          if not self.view.closed then
-            self:fetch()
-          end
-        end)
-      end)
-    end
-  end
-  local start = require("better-review.merge").start_entry(self.repo, self.iid, jobs, function()
-    if not self.view.closed then
-      self:fetch()
-    end
-  end)
-  if start then
-    offer(start[1], start[2])
-  end
-  if self.shown and not self.whole and #(self.full or {}) > 0 and not self.reading and chapters.state(self.id) ~= "reading" then
+  local chapterize
+  if self.shown and not self.whole and #(self.full or {}) > 0 then
+    local reading = self.reading or chapters.state(self.id) == "reading"
     local old = self.chapters.chapters and self.chapters.head ~= (self.mr.tree or self.mr.head)
-    offer("Chapterize" .. (self.chapters.chapters and " again" or "") .. (old and (self.against and " (code changed)" or " (new commits)") or ""), function()
+    local note = reading and " (Claude is at it)" or (self.chapters.chapters and " again" or "") .. (old and (self.against and " (code changed)" or " (new commits)") or "")
+    chapterize = { "Chapterize" .. note, function()
+      if reading then
+        return warn("Claude is still chapterizing")
+      end
       self:read_chapters()
-    end)
+    end, reading }
+  end
+  if self.against then
+    table.insert(choices, chapterize)
+  else
+    vim.list_extend(choices, actions.choices(self:menu_facts(jobs, chapterize)))
   end
   local said = #chat.of(self.id).questions
   if said > 0 then
@@ -1232,16 +1241,8 @@ function Review:finish(jobs)
   if #choices == 0 then
     return warn("You have no comments here. Write some with " .. keymap.show("comment"))
   end
-  vim.ui.select(choices, {
-    prompt = open == 0 and (self.whole and "No open comments" or "No unsent comments") or ("Your %d %s comment%s"):format(open, self.against and "open" or "unsent", open == 1 and "" or "s"),
-    format_item = function(choice)
-      return choice[1]
-    end,
-  }, function(choice)
-    if choice then
-      choice[2]()
-    end
-  end)
+  actions.choose(choices, open == 0 and (self.whole and "No open comments" or "No unsent comments")
+    or ("Your %d %s comment%s"):format(open, self.against and "open" or "unsent", open == 1 and "" or "s"))
 end
 
 ---Goes to the box where a question is typed. Claude knows the change. What is selected goes along: lines or a comment; the name of a file also without a selection. It can only read. The answer comes in the chat.
@@ -1528,7 +1529,7 @@ function Review:take(mr, by_itself)
   if is_new then
     self:load(opening)
   else
-    before.start = mr.start
+    before.start, before.title, before.target, before.source = mr.start, mr.title, mr.target, mr.source
     self.mr = before -- the same, and a running load() compares it
   end
   if is_new or not by_itself then
@@ -2159,6 +2160,10 @@ local function overview(repo, popup)
     id = id_of,
     last = function(repo, mr)
       return progress.last(id_of(repo, mr.iid), mr.head)
+    end,
+    approved = function(repo, mr) -- counts as reviewed, as inside of a review
+      store.write(id_of(repo, mr.iid), "reviewed", { head = mr.head })
+      progress.save(id_of(repo, mr.iid), mr.head, 0, 0)
     end,
     hide_drafts = function(on)
       set("hide_drafts", on)

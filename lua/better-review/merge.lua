@@ -432,7 +432,7 @@ end
 ---@return table? line text, what it does, and whether it is grey
 function M.start_entry(repo, iid, jobs, done)
   if #jobs == 0 then
-    return
+    return nil
   end
   local forge, names = forge_of(repo), table.concat(names_of(jobs), " and ")
   local locked = vim.iter(jobs):any(function(job) return not job.may_play end)

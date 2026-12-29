@@ -398,8 +398,13 @@ test("picks from the open merge requests", function()
     return #vim.tbl_filter(function(l) return l:find("/approve", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   end
   local before_approval = approvals()
+  local no_confirm, question = vim.fn.confirm, nil
+  vim.fn.confirm = function(text) question = text return 2 end
   menu(2)
-  assert(said("Not approved, !5: not reviewed yet"), vim.inspect(messages))
+  eq(offered[2], "Approve (not reviewed yet)")
+  assert(question:find("Approve !5? You have not reviewed all of it.", 1, true), question)
+  vim.wait(100)
+  vim.fn.confirm = no_confirm
   answer({ mr_abc })
   store.write(id .. "5", "reviewed", { head = "old" })
   menu(4)
@@ -412,7 +417,9 @@ test("picks from the open merge requests", function()
   eq(offered[2], "Approve")
   wait("approved", function() return said("Approved !5") end)
   eq(approvals(), before_approval + 1)
+  wait("counts as reviewed", function() return store.read(id .. "5", "open").code == 0 end)
   store.write(id .. "5", "reviewed", vim.empty_dict())
+  store.write(id .. "5", "open", vim.empty_dict())
   vim.fn.delete(temp .. "/posts.log")
   menu(1)
   wait("opened from the menu", function() return vim.fn.search("line ten", "nw") > 0 end)
@@ -1331,6 +1338,31 @@ test("after :restart only the empty tabs of the session are closed", function()
   require("better-review").close_empty_tabs()
   eq(#vim.api.nvim_list_tabpages(), 1)
   eq(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "some-file")
+end)
+
+test("a folder that was deleted does not keep its branch: git forgets it, but none that is there", function()
+  local gone, there = temp .. "/gone", temp .. "/there"
+  local function add(path, branch) sh(repo, "git", "worktree", "add", "-q", path, "-b", branch, head) end
+  add(gone, "gone-one")
+  add(there, "there-one")
+  add(temp .. "/other", "other-one")
+  vim.uv.fs_rename(gone, temp .. "/moved")
+  vim.uv.fs_rename(temp .. "/other", temp .. "/moved-too")
+  fake_wt("echo 'no folder' >&2; exit 1\n")
+  local function look(branch)
+    local err
+    require("better-review.git").worktree(repo, "mr:5", ("0"):rep(40), branch, function(e) err = e end)
+    wait("answer", function() return err end)
+    return err, sh(repo, "git", "worktree", "list", "--porcelain")
+  end
+  local err, list = look("there-one")
+  assert(err:find("no folder", 1, true) and list:find("gone-one", 1, true) and list:find("there-one", 1, true), list)
+  err, list = look("gone-one")
+  assert(err:find("no folder", 1, true) and not list:find("gone-one", 1, true) and list:find("there-one", 1, true) and list:find("other-one", 1, true), list)
+  assert(sh(repo, "git", "branch", "--list", "gone-one"):find("gone-one", 1, true)) -- the branch stays
+  sh(repo, "git", "worktree", "remove", "--force", there)
+  sh(repo, "git", "worktree", "remove", temp .. "/other")
+  sh(repo, "git", "branch", "-q", "-D", "gone-one", "there-one", "other-one")
 end)
 
 test("a failing wt only costs gd", function()
@@ -2442,11 +2474,11 @@ test("comments are written, changed and sent", function()
   vim.ui.select = function(items, _, cb)
     choices = #items
     cb(vim.iter(items):find(function(item)
-      return item[1] == "Post them to GitLab" or #items == 3 and item[1] == "Approve"
+      return item[1] == "Post them to GitLab" or #items == 5 and vim.startswith(item[1], "Approve")
     end))
   end
   keys("S")
-  eq(choices, 7)
+  eq(choices, 9)
   wait("sent", function()
     return said("Sent 3 comments")
   end)
@@ -2462,8 +2494,12 @@ test("comments are written, changed and sent", function()
   } })
   eq({ sent[2].position.old_line, sent[2].position.new_line, sent[2].position.line_range }, { 12, 12 })
   eq(sent[3], { body = "because" })
-  keys("S") -- only approving, merging and chapters are left
-  eq(choices, 3)
+  local confirm, asked = vim.fn.confirm, nil
+  vim.fn.confirm = function(question) asked = question return 1 end
+  keys("S") -- nothing about comments is left
+  vim.fn.confirm = confirm
+  eq(choices, 5)
+  assert(asked:find("You have not reviewed all of it", 1, true), asked)
   wait("approved", function()
     return said("Approved !5")
   end)
@@ -2751,7 +2787,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   open("5")
   wait("draft", function() return list_text():find("merge: ◌ draft", 1, true) end)
   choose()
-  eq(choices, { "Approve", "Mark as ready and merge", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Mark as ready and merge", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   wait("looked", function() return said("GitLab did not say who can approve it") end)
   answer({ diffHeadSha = "newer" }) -- somebody pushed, and that is not on the screen
   choose()
@@ -2763,7 +2799,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   wait("ready", function() return list_text():find("✓ READY TO MERGE", 1, true) end)
   answer({})
   choose()
-  eq(choices, { "Approve", "Merge", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   wait("asked", function() return asked end)
   assert(asked:find("into main", 1, true), asked)
   vim.wait(100)
@@ -2776,7 +2812,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   vim.cmd("Review 5")
   wait("approval missing", function() return list_text():find("merge: ● approval missing", 1, true) end)
   choose()
-  eq(choices, { "Approve", "Approve and merge", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Approve and merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   wait("looked", function() return said("GitLab did not say who can approve it") end)
   local waiting = { headPipeline = { status = "RUNNING" }, autoMergeEnabled = true }
   answer(waiting)
@@ -2787,14 +2823,14 @@ test("S merges from inside of a review, with the same checks as the list", funct
   wait("auto-merge", function() return list_text():find("↻ auto-merge", 1, true) end)
   asked = nil
   choose()
-  eq(choices, { "Approve", "Cancel auto-merge", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Cancel auto-merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   wait("canceled", function() return said("!5 is not merged by itself any more") end)
   assert(asked:find("Cancel that?", 1, true), asked)
   answer({}, "merged")
   vim.cmd("Review 5")
   wait("it says so", function() return list_text():find("✓ MERGED", 1, true) end)
   choose()
-  eq(choices, { "Approve", "Chapterize" }) -- nothing left to merge
+  eq(choices, { "Chapterize" }) -- nothing left to merge or approve
   vim.ui.select, vim.fn.confirm = ui_select, confirm
   write(temp .. "/mr.json", mr_json(head))
   keys("q")
@@ -4733,7 +4769,7 @@ esac
   local before = #posts()
   choose("Keep them here, tell an agent")
   wait("told", function() return said("helper has your comments") end)
-  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve", "Merge", "Chapterize", "Delete them" })
+  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Delete them" })
   eq(#sessions, 2) -- and a new one
   assert(sessions[1]:find("idle", 1, true) and sessions[1]:find("helper", 1, true), sessions[1])
   eq(sent(), "send-key enter -s s2 -b block:b-1")
@@ -4776,7 +4812,7 @@ esac
   local can_tell = agents.can_tell
   agents.can_tell = function() return false end
   choose("nothing")
-  eq(choices, { "Post them to GitLab", "Approve", "Merge", "Chapterize", "Delete them" })
+  eq(choices, { "Post them to GitLab", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Chapterize", "Delete them" })
   agents.can_tell = can_tell
 
   -- The session that made it is first and says so, also if it runs again since then. If it is closed, the title says it
@@ -5305,7 +5341,7 @@ test("the overview chapterizes several in the background, and says how it goes",
   in_review(true)
   assert(vim.tbl_contains(offered, "Chapterize again"), vim.inspect(offered))
   in_review() -- Claude is at it
-  assert(not vim.iter(offered):any(function(text) return vim.startswith(text, "Chapterize") end), vim.inspect(offered))
+  assert(vim.tbl_contains(offered, "Chapterize (Claude is at it)"), vim.inspect(offered))
   wait("new ones", function() return list_text():find("1 Second time  0/1", 1, true) end)
   if vim.api.nvim_win_is_valid(overview) then
     vim.api.nvim_set_current_win(overview)
@@ -5704,9 +5740,11 @@ on_github("a review from start to end", function()
     choices = vim.tbl_map(function(item) return item[1] end, items)
     cb(items[1])
   end
+  local confirm = vim.fn.confirm
+  vim.fn.confirm = function() return 1 end
   keys("S")
-  vim.ui.select = ui_select
-  eq(choices, { "Approve", "Merge (not ready: ◆ 1 thread)", "Chapterize" })
+  vim.ui.select, vim.fn.confirm = ui_select, confirm
+  eq(choices, { "Approve (not reviewed yet)", "Merge (not ready: ◆ 1 thread)", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   wait("not approved", function() return said("Not approved: GitHub does not allow you to approve your own pull request") end)
   eq(gh_posts()[#gh_posts()], { to = "pulls/5/reviews -X POST", data = { event = "APPROVE", commit_id = head } })
   local text = require("better-review.github").answer(hub_repo, 5, "CLAUDE: ")

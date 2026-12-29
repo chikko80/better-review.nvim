@@ -62,7 +62,7 @@ local function ask(repo, iid, fields, cb, ...)
   graphql(repo, query, cb, "-f", "owner=" .. (owner or ""), "-f", "name=" .. (name or ""), ...)
 end
 
-local FIELDS = "id number title body state isDraft mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefOid "
+local FIELDS = "id number title body state isDraft mergeable mergeStateStatus reviewDecision baseRefName baseRefOid headRefName headRefOid "
   .. "author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } "
 local CHECKS = { FAILURE = "checks_failed", ERROR = "checks_failed", PENDING = "checks_running", EXPECTED = "checks_running" }
 
@@ -97,7 +97,7 @@ end
 local function open_mrs(repo, cb, closed)
   -- shortcut: the newest 100 only, and 100 threads of each, read more pages once a project has more
   local fields = closed and "number title state baseRefName headRefOid author { login } " -- only what the list says about them
-    or FIELDS:gsub("body ", "") .. "headRefName isCrossRepository headRef { branchProtectionRule { id } } reviewThreads(first: 100) { nodes { isResolved } } latestOpinionatedReviews(first: 100) { nodes { state } } "
+    or FIELDS:gsub("body ", "") .. "isCrossRepository headRef { branchProtectionRule { id } } reviewThreads(first: 100) { nodes { isResolved } } latestOpinionatedReviews(first: 100) { nodes { state } } "
   ask(repo, nil, ("viewerDefaultMergeMethod defaultBranchRef { name } pullRequests(states: %s, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { %s} }"):format(
     closed and "[MERGED, CLOSED]" or "OPEN", fields), function(err, answer)
     local project = vim.tbl_get(answer or {}, "data", "repository")
@@ -142,7 +142,7 @@ function M.mr(repo, iid, cb)
       return cb(err or "GitHub gave no pull request")
     end
     local function done(base)
-      local mr = { title = pr.title, description = pr.body, base = base, start = pr.baseRefOid, head = pr.headRefOid }
+      local mr = { title = pr.title, description = pr.body, base = base, start = pr.baseRefOid, head = pr.headRefOid, target = pr.baseRefName, source = pr.headRefName }
       gitlab.cache(repo, iid, mr)
       mr.merge = merge_state(pr) -- not saved: it changes all the time
       cb(nil, mr)

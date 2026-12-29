@@ -18,7 +18,7 @@ local function cache_file(repo, iid)
   return vim.fs.joinpath(vim.fn.stdpath("cache"), "better-review.nvim", name .. ".json")
 end
 
----@alias review.Mr { title: string, description: string?, base: string, start: string?, head: string }
+---@alias review.Mr { title: string, description: string?, base: string, start: string?, head: string, target: string?, source: string? }
 
 ---The merge request as it was last time, if it was opened before.
 ---@return review.Mr?
@@ -372,7 +372,7 @@ function M.mr(repo, iid, cb)
     if not (refs and refs.base_sha and refs.head_sha) then
       return cb("GitLab has no diff for this merge request")
     end
-    local mr = { title = data.title, description = data.description, base = refs.base_sha, start = refs.start_sha, head = refs.head_sha }
+    local mr = { title = data.title, description = data.description, base = refs.base_sha, start = refs.start_sha, head = refs.head_sha, target = data.target_branch, source = data.source_branch }
     M.cache(repo, iid, mr)
     mr.merge = { -- not saved: it changes all the time. See merge.lua
       state = data.state or "opened", draft = data.draft == true, conflicts = data.has_conflicts == true, auto = data.merge_when_pipeline_succeeds == true,

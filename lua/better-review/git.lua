@@ -323,21 +323,36 @@ end
 
 ---The folder with the code at the merge request's head: an existing worktree, or one made by worktrunk.
 ---@param name string what worktrunk calls it: "mr:5"
+---@param branch string? its branch
 ---@param cb fun(err: string?, path: string?, head: string?)
-function M.worktree(repo, name, sha, cb)
+function M.worktree(repo, name, sha, branch, cb)
   git(repo, { "worktree", "list", "--porcelain" }, function(err, out)
     if err then
       return cb(err)
     end
-    local path
+    local path, on_branch, gone
     for _, line in ipairs(diff.lines(out)) do
-      path = line:match("^worktree (.+)$") or path
+      local new = line:match("^worktree (.+)$")
+      path, on_branch = new or path, not new and on_branch
+      if branch and line == "branch refs/heads/" .. branch then
+        on_branch = true
+      elseif on_branch and vim.startswith(line, "prunable") and vim.fn.isdirectory(path) == 0 then -- not said of locked ones
+        gone = path
+      end
       if line == "HEAD " .. sha and vim.fn.isdirectory(path) == 1 then
         return cb(nil, path, sha)
       end
     end
     if vim.fn.executable("wt") == 0 then
       return cb("worktrunk (`wt`) is needed to create the folder, and is not installed")
+    end
+    if gone then -- its folder was deleted, but git still has the branch checked out there, and wt gives up. Only forgets that
+      return git(repo, { "worktree", "remove", gone }, function(remove_err)
+        if remove_err then
+          return cb(remove_err)
+        end
+        M.worktree(repo, name, sha, branch, cb)
+      end)
     end
     -- no hooks: they may need a yes, which nobody can give here, and a review only reads the code
     run({ "wt", "-C", repo, "switch", name, "--no-cd", "--no-hooks", "--format", "json" }, {}, function(wt_err, json)
