@@ -362,10 +362,10 @@ test("picks from the open merge requests", function()
   listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   eq(mutations(), before_menu + 1)
   menu()
-  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Mark as ready and merge", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   messages = {}
   menu(3)
-  assert(said("not ready: ◌ draft"), vim.inspect(messages))
+  wait("looked", function() return said("GitLab did not say who can approve it") end)
   -- One with conflicts goes to an agent, any other does not
   local agents, told = require("better-review.agents"), nil
   local tell = agents.tell
@@ -442,7 +442,7 @@ test("picks from the open merge requests", function()
     keys("<C-S-m>")
     wait(message, function() return said(message) end)
   end
-  merge(mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true }), mr(), "not ready: ◌ draft")
+  merge(mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true, resolvableDiscussionsCount = 1 }), mr(), "not ready: ◌ draft  ◆ 1 thread")
   merge(mr({ resolvableDiscussionsCount = 1 }), mr(), "not ready: ◆ 1 thread")
   merge(mr({ detailedMergeStatus = vim.NIL }), mr(), "not ready")
   eq(asked, nil)
@@ -466,7 +466,7 @@ test("picks from the open merge requests", function()
   local function rights(left, can_approve, can_merge)
     local list = answer
     answer = function(nodes)
-      write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = nodes } },
+      write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = nodes } }, mergeRequestSetDraft = { errors = {} },
         project = { mergeRequest = { approvalsLeft = left, userPermissions = { canApprove = can_approve, canMerge = can_merge } } } } }))
     end
     return function() answer = list end
@@ -500,6 +500,40 @@ test("picks from the open merge requests", function()
   answer({ mr({ detailedMergeStatus = "NEED_REBASE" }) }) -- GitLab only says that after the approval
   wait("not merged", function() return said("Approved !5. Not merged, !5 is not ready: ● needs a rebase") end)
   eq(merges(), 2)
+  back()
+
+  -- A draft: marked as ready first
+  local draft, marked = mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true }), mutations()
+  back = rights(0, true, true)
+  yes = 2
+  merge(draft, draft, "!5 needs no approval")
+  assert(asked:find("This is a draft. Mark it as ready and merge it into main", 1, true), asked)
+  vim.wait(100)
+  eq(mutations(), marked)
+  yes = 1
+  merge(draft, mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true, diffHeadSha = "newer" }), "has just changed")
+  eq(mutations(), marked)
+  merge(draft, draft, "Marking !5 as ready and merging it…")
+  wait("marked", function() return mutations() == marked + 1 end)
+  eq(merges(), 2) -- GitLab still says draft
+  answer({ mr() })
+  wait("merged", function() return said("Merged !5 into main") end)
+  eq({ mutations(), merges(), approvals() }, { marked + 1, 3, before + 2 })
+  merge(draft, draft, "Marking !5 as ready and merging it…")
+  wait("marked", function() return mutations() == marked + 2 end)
+  answer({ waits }) -- nobody was asked to approve it
+  wait("not merged", function() return said("Marked !5 as ready. Not merged, !5 is not ready: ● approval missing") end)
+  eq({ merges(), approvals() }, { 3, before + 2 })
+  back()
+  back = rights(1, true, true) -- and an approval is missing
+  merge(draft, draft, "Marking !5 as ready, approving and merging it…")
+  assert(asked:find("This is a draft and an approval is missing", 1, true), asked)
+  wait("marked", function() return mutations() == marked + 3 end)
+  answer({ waits })
+  wait("approved", function() return approvals() == before + 3 end)
+  answer({ mr() })
+  wait("merged", function() return said("Merged !5 into main") end)
+  eq({ mutations(), merges(), approvals() }, { marked + 3, 4, before + 3 })
   back()
   local bodies = vim.fn.readfile(temp .. "/posts.log")
   eq(vim.json.decode(bodies[#bodies]), { sha = "abc" })
@@ -2558,8 +2592,8 @@ test("S merges from inside of a review, with the same checks as the list", funct
   open("5")
   wait("draft", function() return list_text():find("merge: ◌ draft", 1, true) end)
   choose()
-  eq(choices, { "Approve", "Merge (not ready: ◌ draft)" })
-  wait("not ready", function() return said("Not merged, !5 is not ready: ◌ draft") end)
+  eq(choices, { "Approve", "Mark as ready and merge" })
+  wait("looked", function() return said("GitLab did not say who can approve it") end)
   answer({ diffHeadSha = "newer" }) -- somebody pushed, and that is not on the screen
   choose()
   wait("newer", function() return said("Not merged, !5 has just changed") end)

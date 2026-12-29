@@ -1119,13 +1119,12 @@ function Review:finish()
     end)
     local known = self.merge and self.merge.status and self.shown_fetch
     if not self.merge or self.merge.state == "opened" then
-      local ready, why, approves = true, nil, false
-      if known then
-        why = select(2, require("better-review.merge").is_ready(self.merge, self:count_open()))
-        approves = require("better-review.merge").needs_approval(self.repo, self.merge, self:count_open())
-        ready = why == "✓ ready" -- as the file list says: GitLab's status is from before `x` resolved the last thread
+      local text = "Merge"
+      -- "✓ ready", as the file list says: GitLab's status is from before `x` resolved the last thread
+      if known and select(2, require("better-review.merge").is_ready(self.merge, self:count_open())) ~= "✓ ready" then
+        text = require("better-review.merge").entry(self.repo, self.merge, self:count_open())
       end
-      offer(ready and "Merge" or approves and "Approve and merge" or ("Merge (not ready: %s)"):format(why), function()
+      offer(text, function()
         local head = self.mr.head
         require("better-review.merge").run_from_review(self.repo, self.iid, head, store.read(self.id, "reviewed").head == head, function()
           return not self.view.closed
