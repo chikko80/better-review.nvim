@@ -5,6 +5,9 @@ local description = require("better-review.description")
 local store = require("better-review.store")
 local M = {}
 
+local TICK = 100 -- ms, for the moving sign and new text
+local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+
 ---@class review.Question
 ---@field where string? what was selected: path and lines, or a comment
 ---@field path string?
@@ -22,6 +25,10 @@ local M = {}
 ---@field questions review.Question[]
 ---@field queue table[] those without an answer; the first one is being asked
 ---@field on_change fun(question: review.Question)? set while the review is open
+---@field on_tick fun()? the same, called often while Claude is working
+---@field live { doing: string, text: string, since: integer }? what it does right now, and the answer so far
+---@field drawn table<review.Question, table[]>? rows of answers, for M.rows while Claude is working
+---@field timer uv.uv_timer_t?
 ---@field process vim.SystemObj?
 ---@field busy boolean?
 ---@field gone boolean?
@@ -138,8 +145,16 @@ local function ask_next(chat)
   end
   chat.busy = true
   local question = job.question
+  chat.live = { doing = "Thinking", text = "", since = vim.uv.now() }
+  chat.timer = assert(vim.uv.new_timer())
+  chat.timer:start(TICK, TICK, vim.schedule_wrap(function()
+    if chat.on_tick and chat.live and not chat.gone then
+      chat.on_tick()
+    end
+  end))
   chat.process = claude.run(job.folder, prompt_of(chat, job), nil, function(err, answer, session)
-    chat.busy, chat.process = false, nil
+    chat.timer:close()
+    chat.busy, chat.process, chat.live, chat.timer = false, nil, nil, nil
     if chat.gone then
       return
     elseif err and chat.session and err:find("No conversation found", 1, true) then -- Claude Code deletes old ones
@@ -158,7 +173,11 @@ local function ask_next(chat)
       vim.notify(("%s: the answer to your question is ready"):format(job.title))
     end
     ask_next(chat)
-  end, { session = chat.session })
+  end, { session = chat.session, on_step = function(doing, text)
+    if chat.live then
+      chat.live.doing, chat.live.text = doing, text
+    end
+  end })
 end
 
 ---@param chat review.Chat
@@ -194,9 +213,11 @@ end
 ---@param width integer
 ---@param head string? the commit on the screen
 ---@param find fun(path: string): string?
+---@param live boolean? only what Claude does right now is new
 ---@return { text: string, marks: table[], question: review.Question?, place: table? }[] rows place: where Enter goes to, if not to one of the marks
-function M.rows(chat, width, head, find)
+function M.rows(chat, width, head, find, live)
   local rows = {}
+  chat.drawn = live and chat.drawn or {}
   local function add(text, group, question, place)
     table.insert(rows, { text = text, marks = text ~= "" and { { from = 0, to = #text, group = group } } or {}, question = question, place = place })
   end
@@ -212,6 +233,19 @@ function M.rows(chat, width, head, find)
     end
     return rows
   end
+  ---@param drawn table[]?
+  local function answer(question, text, drawn)
+    add(" Claude", "ReviewGreen", question)
+    if not drawn then
+      drawn = {}
+      for _, row in ipairs(description.rows(text, width - 1)) do
+        mark_places(row, find)
+        table.insert(drawn, { text = row.text, marks = row.marks, question = question })
+      end
+    end
+    vim.list_extend(rows, drawn)
+    return drawn
+  end
   for i, question in ipairs(chat.questions) do
     local before = chat.questions[i - 1]
     if before and before.head ~= question.head then
@@ -224,18 +258,20 @@ function M.rows(chat, width, head, find)
     end
     add("", nil, question)
     if question.answer then
-      add(" Claude", "ReviewGreen", question)
-      for _, row in ipairs(description.rows(question.answer, width - 1)) do
-        mark_places(row, find)
-        table.insert(rows, { text = row.text, marks = row.marks, question = question })
-      end
+      chat.drawn[question] = answer(question, question.answer, chat.drawn[question])
     elseif question.err then
       for _, part in ipairs(require("better-review.threads").wrap("No answer: " .. question.err:gsub("%s+", " "), math.max(10, width - 2))) do
         add(" " .. part, "ReviewRed", question)
       end
     else
-      local reading = chat.queue[1] and chat.queue[1].question == question
-      add(reading and " ↻ Claude is reading…" or " ○ waits for the one before", "ReviewMuted", question)
+      local now = chat.queue[1] and chat.queue[1].question == question and chat.live
+      if now and vim.trim(now.text) ~= "" then
+        answer(question, now.text)
+        add("", nil, question)
+      end
+      local passed = now and vim.uv.now() - now.since or 0
+      local doing = now and (" %s %s · %ds"):format(SPINNER[math.floor(passed / TICK) % #SPINNER + 1], now.doing:gsub("%s+", " "), math.floor(passed / 1000))
+      add(doing and vim.fn.strcharpart(doing, 0, width - 1) or " ○ waits for the one before", "ReviewMuted", question)
     end
     add("")
   end

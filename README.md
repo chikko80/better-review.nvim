@@ -262,6 +262,7 @@ Ask while you read, and go on reading: the answers come in a chat on the right o
 - `a` asks. Claude knows the whole merge request, or all local changes: with the first question it gets the title, the description and the changes of all files. So the first answer to a big one takes longer, and the next ones are quicker.
 - `a` on the name of a file, also in the file list, asks about that file. To ask about lines or a comment, select them first: `V`, then `a`. Anywhere else only your question is sent.
 - You type in the box below the chat, with all of Vim's keys. `Enter` sends the question, and the cursor is back in the code; `Shift-Enter` makes a new line. `Esc` in normal mode or `q` goes back without sending: the text stays, and `a` goes on with it. If you select other lines first, it is about those.
+- While Claude works you see what it does, like which file it reads, and the answer as it is written.
 - You can ask more at once: they wait in line. The chat opens by itself, `\i` closes and opens it. It takes the place of the [code map](#code-map).
 - `Enter` in the chat goes to the place in the code that the line names, like `src/cart.lua:12`, or to what the question was about.
 - There is one chat per review, and Claude remembers what was said in it. It goes on while the chat or the review is closed, and you are told when an answer is there. It is still there tomorrow. `S` starts a new one.

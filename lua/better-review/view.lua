@@ -950,23 +950,34 @@ end
 
 ---The chat with Claude on the right, see chat.lua
 ---The last lines are right above the box to type in, with empty ones above if there is little to show.
-function View:render_chat()
+---@param live boolean? only what Claude does right now is new
+function View:render_chat(live)
   local win = self.win.chat
   local info = win and api.nvim_win_is_valid(win) and vim.fn.getwininfo(win)[1]
-  local rows = self.chat_lines(info and info.width or MAP_WIDTH)
+  local rows = self.chat_lines(info and info.width or MAP_WIDTH, live)
   local empty = math.max(0, (info and info.height or 0) - #rows)
   local moved = empty - self.chat_empty
+  local old = self.chat_rows
+  self.chat_at_end = info and info.botline >= #old and (api.nvim_get_current_win() ~= win or api.nvim_win_get_cursor(win)[1] >= #old)
   self.chat_rows, self.chat_empty = {}, empty
   for _ = 1, empty do
     table.insert(self.chat_rows, { text = "", marks = {} })
   end
   vim.list_extend(self.chat_rows, rows)
   local shown = info and api.nvim_win_call(win, vim.fn.winsaveview)
-  set_list(self.buf.chat, vim.tbl_map(function(row)
+  local same = 0 -- so many lines from the top stay as they are: a selection in them stays too
+  while live and old[same + 1] and self.chat_rows[same + 1] and old[same + 1].text == self.chat_rows[same + 1].text do
+    same = same + 1
+  end
+  local buf = self.buf.chat
+  api.nvim_buf_clear_namespace(buf, ns, same, -1)
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, #old > 0 and same or 0, -1, false, vim.tbl_map(function(row)
     return row.text
-  end, self.chat_rows), {})
-  for i, row in ipairs(self.chat_rows) do
-    require("better-review.description").color(self.buf.chat, ns, i - 1, row.marks)
+  end, vim.list_slice(self.chat_rows, same + 1)))
+  vim.bo[buf].modifiable = false
+  for i = same + 1, #self.chat_rows do
+    require("better-review.description").color(buf, ns, i - 1, self.chat_rows[i].marks)
   end
   if shown then -- the same text stays where it was
     shown.lnum, shown.topline = math.max(1, shown.lnum + moved), math.max(1, shown.topline + moved)
@@ -976,11 +987,11 @@ function View:render_chat()
   end
 end
 
----Shows the end of the chat, but not while the user is reading or typing in there
+---Shows the end of the chat, but not while the user is in there and looks at something further up
 ---@param force boolean? then too
 function View:end_of_chat(force)
   local win, current = self.win.chat, api.nvim_get_current_win()
-  if win and api.nvim_win_is_valid(win) and (force or current ~= win and current ~= self.win.ask) then
+  if win and api.nvim_win_is_valid(win) and (force or self.chat_at_end or current ~= win and current ~= self.win.ask) then
     api.nvim_win_call(win, function()
       vim.cmd("normal! Gzb")
     end)
@@ -3007,6 +3018,7 @@ function M.open(title, keys, box_keys, whole, behind)
   vim.b[self.buf.new].snacks_main = true -- pickers open files here, else in the window of the sidebar
   vim.b[self.buf.new].winbuf_name = title
   vim.b[self.buf.new].winbuf_own_row = true
+  vim.b[self.buf.chat].snacks_scroll = false -- it scrolls with each new line
   vim.b[self.buf.commits].snacks_scroll = false -- a key pressed while it is still moving would take another commit
   self.buf.divider = api.nvim_create_buf(false, true)
   by_buf[self.buf.divider] = self

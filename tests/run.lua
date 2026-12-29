@@ -4623,7 +4623,7 @@ test("a asks Claude in a chat, which goes on with what was said", function()
     write(temp .. "/bin/claude", ("#!/bin/sh\necho \"$@\" > %s/ask.args; cat > %s/ask.in\n"):format(temp, temp) .. script, true)
   end
   local function answers(text, session)
-    claude(("cat <<'EOF'\n%s\nEOF\n"):format(vim.json.encode({ result = text, session_id = session or "s1" })))
+    claude(("cat <<'EOF'\n%s\nEOF\n"):format(vim.json.encode({ type = "result", result = text, session_id = session or "s1" })))
   end
   local function shown() return table.concat(vim.api.nvim_buf_get_lines(view.buf.chat, 0, -1, false), "\n") end
   local function ask(press, text)
@@ -4721,10 +4721,10 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   vim.api.nvim_set_current_win(win)
 
   -- Two at once: one after the other. Closed, it says that there is an answer
-  claude("sleep 0.3; echo '" .. vim.json.encode({ result = "Slow", session_id = "s1" }) .. "'\n")
+  claude("sleep 0.3; echo '" .. vim.json.encode({ type = "result", result = "Slow", session_id = "s1" }) .. "'\n")
   ask("gg/^line 50 changed<CR>a", "is it safe?")
   ask("gg/^line 50 changed<CR>a", "really?")
-  assert(shown():find("Claude is reading", 1, true) and shown():find("waits for the one before", 1, true) and select(2, shown():gsub("You\n", "")) == 3, shown())
+  assert(shown():find("Thinking · 0s", 1, true) and shown():find("waits for the one before", 1, true) and select(2, shown():gsub("You\n", "")) == 3, shown())
   messages = {}
   keys("\\i")
   eq({ view.win.chat, view.chat }, { nil, false })
@@ -4732,6 +4732,25 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   assert(said("Answer ready: is it safe? · \\i shows it"), vim.inspect(messages))
   keys("\\i")
   assert(view.win.chat and shown():find("Slow", 1, true), shown())
+
+  -- What Claude does right now, and the answer as it is written; what was said before a look at a file is not part of it
+  local function event(one) return vim.json.encode({ type = "stream_event", event = one }) end
+  local function text(piece) return event({ type = "content_block_delta", delta = { type = "text_delta", text = piece } }) end
+  local start = event({ type = "message_start" })
+  local read = vim.json.encode({ type = "assistant", message = { content = { { type = "tool_use", name = "Read", input = { file_path = vim.uv.fs_realpath(view.review.folder.path) .. "/src/cart.lua" } } } } })
+  claude(("cat <<'EOF'\n%s\n%s\n%s\nEOF\nsleep 0.5\ncat <<'EOF'\n%s\n%s\nEOF\nsleep 0.5\ncat <<'EOF'\n%s\n%s\nEOF\n"):format(
+    start, text("Let me look."), read, start, text("It **ad"), text("ds** up"), vim.json.encode({ type = "result", result = "It **adds** up", session_id = "s1" })))
+  ask("gg/^line 50 changed<CR>a", "live?")
+  wait("step", function() return shown():find("Reading src/cart.lua · 0s", 1, true) end)
+  wait("piece", function() return shown():find("Writing · 0s", 1, true) end)
+  assert(shown():find("It **ad\n", 1, true) and not shown():find("Let me look", 1, true) and at_the_end(), shown())
+  vim.api.nvim_win_call(view.win.chat, function() vim.cmd("normal! ggzt") end)
+  local ticks = shown()
+  wait("tick", function() return shown() ~= ticks end)
+  eq(vim.fn.getwininfo(view.win.chat)[1].topline, 1) -- scrolled up to read: it stays there
+  wait("answer", function() return shown():find("It adds up", 1, true) end)
+  assert(not shown():find("Writing", 1, true), shown())
+  eq(chat.of(id).timer, nil)
 
   -- The code map takes its place, and the other way round
   view:show_right("map")
@@ -4756,7 +4775,7 @@ test("a asks Claude in a chat, which goes on with what was said", function()
 
   -- The session is gone: a new one hears what was said
   claude([[case "$*" in *--resume*) echo "No conversation found with session ID: s1" >&2; exit 1;; esac
-echo ']] .. vim.json.encode({ result = "Fifth", session_id = "s2" }) .. "'\n")
+echo ']] .. vim.json.encode({ type = "result", result = "Fifth", session_id = "s2" }) .. "'\n")
   ask("gg/^line 50 changed<CR>Va", "again?")
   wait("answer", function() return shown():find("Fifth", 1, true) end)
   assert(prompt():find("This is what we said before", 1, true) and prompt():find("Fourth", 1, true) and prompt():find("again?", 1, true), prompt())
@@ -6495,7 +6514,7 @@ test(":Review file: whole files, with comments that stay until they are taken ou
   wait("the answer", function() return has("because of it") end)
 
   -- A question says that too
-  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo '{\"result\":\"All fine\",\"session_id\":\"s\"}'\n"):format(temp), true)
+  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo '{\"type\":\"result\",\"result\":\"All fine\",\"session_id\":\"s\"}'\n"):format(temp), true)
   local chat = require("better-review.chat")
   for keys_, parts in pairs({ ["gg/^line 7$<CR>Vja"] = { "My question is about a/one.lua:7-8", "```\nline 7\nline 8\n```" }, ["gg/^line 7$<CR>a"] = { "- a/one.lua\n- a/two_test.lua" } }) do
     keys(keys_)

@@ -1268,6 +1268,14 @@ function Review:watch_chat()
   chat.of(self.id).on_change = function(question)
     self:show_answer(question)
   end
+  chat.of(self.id).on_tick = function()
+    if self.view.chat and self.view:on_screen() then
+      self.view:render_chat(true)
+      if self.view.chat_at_end then -- else the user has scrolled up to read
+        self.view:end_of_chat()
+      end
+    end
+  end
 end
 
 ---The code that is on the screen; nil for whole files, those are as they are on disk
@@ -1986,10 +1994,10 @@ local function create(title, fields, behind)
   view.open_function = function(fn)
     review:open_function(fn)
   end
-  view.chat_lines = function(width)
+  view.chat_lines = function(width, live)
     return chat.rows(chat.of(review.id), width, review:chat_head(), function(path)
       return review:find_path(path)
-    end)
+    end, live)
   end
   view.on_question = function(text)
     return review:send_question(text)
@@ -2016,7 +2024,7 @@ local function create(title, fields, behind)
     if review.reading then
       review.reading:kill("sigterm")
     end
-    chat.of(review.id).on_change = nil -- it goes on
+    chat.of(review.id).on_change, chat.of(review.id).on_tick = nil, nil -- it goes on
     review:save_place()
     remember()
   end
