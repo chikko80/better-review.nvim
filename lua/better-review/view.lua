@@ -20,6 +20,7 @@ local FILES_WIDTH, MAP_WIDTH, CHAT_WIDTH, CHAPTERS_WIDTH = 34, 60, 80, 50
 local SEAMS = { "seam1", "seam2", "seam3" }
 local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
+local ASK_ROWS = 6 -- for typing a question, with its title
 local TITLE = "%!v:lua.require'better-review.view'.title()"
 local NUMBERS_WIDTH, BOTH_NUMBERS_WIDTH = 7, 13 -- of the number column, see M.numbers
 
@@ -42,6 +43,9 @@ end
 function View:parts()
   local names = self.one_column and { "files", "new" } or { "files", "old", "new" }
   table.insert(names, (select(2, self:right())))
+  if self.win.ask then
+    table.insert(names, "ask")
+  end
   if self.win.commits then
     table.insert(names, "commits")
   end
@@ -236,7 +240,7 @@ api.nvim_set_decoration_provider(ns, {
   end,
   on_win = function(_, _, buf)
     local view = by_buf[buf]
-    return view ~= nil and view:complete() and buf ~= view.buf.files and buf ~= view.buf.map and buf ~= view.buf.chat and buf ~= view.buf.commits
+    return view ~= nil and view:complete() and buf ~= view.buf.files and buf ~= view.buf.map and buf ~= view.buf.chat and buf ~= view.buf.ask and buf ~= view.buf.commits
   end,
   on_range = function(_, win, buf, first, _, last, last_col)
     local view = by_buf[buf]
@@ -512,7 +516,7 @@ function View:color_frame()
     local win = self.win[name]
     if win and api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == self.buf[name] then
       vim.wo[win][0].winhighlight = ("CursorLine:ReviewCursorLine,WinBar:@,WinBarNC:@,WinSeparator:@"):gsub("@", self:frame_group())
-      vim.wo[win][0].fillchars = FILLCHARS:format(self.win.commits and name ~= "commits" and " " or "─")
+      vim.wo[win][0].fillchars = FILLCHARS:format((name == "ask" or self.win.commits and name ~= "commits") and " " or "─")
     end
   end
 end
@@ -583,6 +587,9 @@ function M.title()
   local on_top = row_on_top(view)
   if on_top and view.seams then
     view:close_seams()
+  end
+  if win == view.win.ask then -- there is a line right above it
+    return "%#ReviewMuted#  Ask" .. (view.asks_about and " · %#ReviewPath#" .. view.asks_about:gsub("%%", "%%%%") or "") .. " "
   end
   if not on_top and row_of_files(view) and (win == view.win.commits or not view.win.commits) then
     return row_part(view, win)
@@ -958,7 +965,8 @@ end
 ---@param force boolean? then too
 function View:show_question(question, force)
   local win = self.win.chat
-  if not (win and api.nvim_win_is_valid(win)) or api.nvim_get_current_win() == win and not force then
+  local current = api.nvim_get_current_win()
+  if not (win and api.nvim_win_is_valid(win)) or (current == win or current == self.win.ask) and not force then
     return
   end
   for lnum, row in ipairs(self.chat_rows) do
@@ -969,6 +977,49 @@ function View:show_question(question, force)
       end)
     end
   end
+end
+
+---Goes to the box below the chat, to type a question in it. What was typed before is still there.
+function View:write_question()
+  local current = api.nvim_get_current_win()
+  self.asked_from = current == self.win.files and "files" or current == self.win.old and "old" or current == self.win.chat and "chat" or "new"
+  api.nvim_set_current_win(self.win.ask)
+  api.nvim_win_set_cursor(0, { api.nvim_buf_line_count(self.buf.ask), 0 })
+  vim.cmd("startinsert!")
+end
+
+---@return string
+function View:typed()
+  return vim.trim(table.concat(api.nvim_buf_get_lines(self.buf.ask, 0, -1, false), "\n"))
+end
+
+---Back to where the user was before typing
+function View:leave_question()
+  api.nvim_set_current_win(self.win[self.asked_from or "new"] or self.win.new)
+end
+
+---The box to type in is a normal buffer, with all of Vim's keys
+local function set_up_ask(self)
+  local buf = self.buf.ask
+  vim.bo[buf].modifiable, vim.bo[buf].undolevels = true, vim.go.undolevels
+  vim.bo[buf].filetype = "markdown"
+  vim.b[buf].completion = false -- blink.cmp
+  vim.keymap.set({ "n", "i" }, "<CR>", function()
+    local text = self:typed()
+    if text ~= "" and self.on_question(text) then
+      api.nvim_buf_set_lines(buf, 0, -1, false, {})
+      self:leave_question()
+    end
+  end, { buffer = buf, desc = "send the question" })
+  vim.keymap.set("i", "<S-CR>", "<CR>", { buffer = buf, desc = "new line" })
+  for _, key in ipairs({ "<Esc>", unpack(require("better-review.keys").of("close")) }) do
+    vim.keymap.set("n", key, function()
+      self:leave_question()
+    end, { buffer = buf, nowait = true, desc = "back to the review" })
+  end
+  api.nvim_create_autocmd("BufLeave", { buffer = buf, callback = function()
+    vim.cmd.stopinsert()
+  end })
 end
 
 ---Enter in the chat: goes to the place in the code under the cursor, else to the first one in the line, else to what the question is about
@@ -1049,7 +1100,7 @@ end
 function View:size_files()
   local total = 0
   for _, name in ipairs(self:parts()) do
-    total = total + (name == "commits" and 0 or api.nvim_win_get_width(self.win[name]))
+    total = total + ((name == "commits" or name == "ask") and 0 or api.nvim_win_get_width(self.win[name]))
   end
   self:keep_sizes(function()
     local width = self:files_width(total)
@@ -1084,6 +1135,13 @@ function View:open_right(total)
   self.win[name] = api.nvim_open_win(self.buf[name], false, { split = "right", win = self.win.new, width = self:right_width(total) })
   options(self.win[name], self.buf[name], { winfixwidth = true })
   vim.b[self.buf[name]].winbuf_host = self.win.new
+  if name == "chat" then
+    local height = math.min(ASK_ROWS, math.floor(api.nvim_win_get_height(self.win.chat) / 3))
+    self.win.ask = api.nvim_open_win(self.buf.ask, false, { split = "below", win = self.win.chat, height = height })
+    options(self.win.ask, self.buf.ask, { winfixwidth = true, winfixheight = true, wrap = true, linebreak = true, cursorline = false })
+    api.nvim_win_set_height(self.win.ask, height)
+    vim.b[self.buf.ask].winbuf_host = self.win.new
+  end
 end
 
 ---Closes some of the review's windows
@@ -1114,10 +1172,11 @@ function View:show_right(name)
       local win, before = self:right()
       local total = api.nvim_win_get_width(self.win.new) + (win and api.nvim_win_get_width(win) or 0)
       if before then
-        if api.nvim_get_current_win() == win then
+        local current = api.nvim_get_current_win()
+        if current == win or current == self.win.ask then
           api.nvim_set_current_win(self.win.new)
         end
-        self:drop({ before, unpack(SEAMS) })
+        self:drop({ "ask", before, unpack(SEAMS) })
       end
       if name then
         self:open_right(total)
@@ -1320,7 +1379,7 @@ function View:show_box(on)
     return self.win.commits and self:size_box()
   end
   local host, current = self.win.new, nil
-  for _, name in ipairs({ "files", "old", "map", "chat" }) do
+  for _, name in ipairs({ "files", "old", "map", "chat", "ask" }) do
     current = self.win[name] == api.nvim_get_current_win() and name or current
   end
   self:save_position()
@@ -1723,7 +1782,7 @@ end
 ---Whether the cursor is in the file list, the map or the chat
 function View:in_list()
   local win = api.nvim_get_current_win()
-  return win == self.win.files or win == self.win.map or win == self.win.chat
+  return win == self.win.files or win == self.win.map or win == self.win.chat or win == self.win.ask
 end
 
 ---The row under the cursor and which half it is in, see rows.side for one column; nothing in the file list.
@@ -2681,7 +2740,7 @@ function View:detach()
     return
   end
   local function close()
-    for _, name in ipairs({ "seam1", "seam2", "seam3", "divider", "old", "files", "map", "chat", "commits" }) do
+    for _, name in ipairs({ "seam1", "seam2", "seam3", "divider", "old", "files", "map", "ask", "chat", "commits" }) do
       if win[name] and api.nvim_win_is_valid(win[name]) and not pcall(api.nvim_win_close, win[name], true) then
         api.nvim_win_set_buf(win[name], other_file(nil, self.before and self.before.buf)) -- the last window of nvim
       end
@@ -2749,7 +2808,7 @@ function View:leave()
     self:replace_host()
     return self:close()
   end
-  local newest = math.max(self.win.old or 0, self.win.files, self:right() or 0)
+  local newest = math.max(self.win.old or 0, self.win.files, self:right() or 0, self.win.ask or 0)
   self:detach()
   if moved_to then
     self.saved = self.saved and vim.tbl_extend("force", self.saved, { force = true })
@@ -2883,6 +2942,8 @@ end
 -- The others are about the code under the cursor, or mark it
 local CHAT_KEYS = { open = true, ask = true, send = true, switch_window = true, close = true, help = true, toggle_chat = true, toggle_map = true, toggle_commits = true, toggle_one_column = true }
 
+local ASK_KEYS = { switch_window = true, toggle_chat = true } -- all others are Vim's: it is for typing
+
 ---Opens a review with nothing in it yet, in the current window.
 ---@param title string
 ---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string, [5]: string }[] modes, key, what it does, description, action
@@ -2897,7 +2958,7 @@ function M.open(title, keys, box_keys, whole, behind)
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false, real_code = not whole and vim.g.review_real_code == true,
   }, View)
-  for _, name in ipairs({ "files", "old", "new", "map", "chat", "commits" }) do
+  for _, name in ipairs({ "files", "old", "new", "map", "chat", "ask", "commits" }) do
     local buf = api.nvim_create_buf(name == "new", true)
     self.buf[name], by_buf[buf] = buf, self
     vim.bo[buf].buftype, vim.bo[buf].swapfile = "nofile", false
@@ -2905,8 +2966,8 @@ function M.open(title, keys, box_keys, whole, behind)
     vim.bo[buf].filetype = (name == "old" or name == "new") and "review" or "review-" .. name
     vim.bo[buf].modifiable = false
     api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
-    local own = name == "commits" and box_keys or name == "chat" and vim.tbl_filter(function(key)
-      return CHAT_KEYS[key[5]]
+    local own = name == "commits" and box_keys or (name == "chat" or name == "ask") and vim.tbl_filter(function(key)
+      return (name == "chat" and CHAT_KEYS or ASK_KEYS)[key[5]]
     end, keys) or keys
     for _, key in ipairs(own) do
       vim.keymap.set(key[1], key[2], function()
@@ -2929,6 +2990,7 @@ function M.open(title, keys, box_keys, whole, behind)
       end, { buffer = self.buf[name], desc = "which_key_ignore" })
     end
   end
+  set_up_ask(self)
   vim.b[self.buf.new].winbuf_include = true
   vim.b[self.buf.new].snacks_main = true -- pickers open files here, else in the window of the sidebar
   vim.b[self.buf.new].winbuf_name = title

@@ -1200,7 +1200,7 @@ function Review:finish()
   end)
 end
 
----Asks Claude, which knows the change. What is selected goes along: lines or a comment; the name of a file also without a selection. It can only read. The answer comes in the chat.
+---Goes to the box where a question is typed. Claude knows the change. What is selected goes along: lines or a comment; the name of a file also without a selection. It can only read. The answer comes in the chat.
 function Review:ask()
   local view = self.view
   local about
@@ -1211,6 +1211,20 @@ function Review:ask()
       return warn("Select lines of code, the name of a file or a comment")
     end
   end
+  if not self:can_ask() then
+    return
+  elseif about or view:typed() == "" then -- else it goes on with the question that is there
+    self.asks = about
+    view.asks_about = about and self:place_of(about).where or nil
+  end
+  if not view.chat then
+    self:toggle_chat()
+  end
+  view:write_question()
+end
+
+---@return boolean? if not, the user is told why
+function Review:can_ask()
   if not (self.shown and self.full) then
     return warn("Still loading, try again in a second")
   elseif not self.folder.path then
@@ -1218,34 +1232,35 @@ function Review:ask()
   elseif self.whole and #self.full == 0 then
     return warn("There are no files to ask about")
   end
-  local question = {}
-  if about then
-    local on = about.thread or about
-    local path = about.thread and on.path or not about.thread and on.file.path or nil
-    local place = path and path .. (on.line and ":" .. require("better-review.threads").lines(on) or "")
-    question = {
-      where = about.thread and "the comment" .. (place and " on " .. place or "") or place,
-      path = path, side = on.side, line = on.from or on.line,
-    }
+  return true
+end
+
+---@param about table see View:commented
+---@return table question see chat.lua, without its text
+function Review:place_of(about)
+  local on = about.thread or about
+  local path = about.thread and on.path or not about.thread and on.file.path or nil
+  local place = path and path .. (on.line and ":" .. require("better-review.threads").lines(on) or "")
+  return {
+    where = about.thread and "the comment" .. (place and " on " .. place or "") or place,
+    path = path, side = on.side, line = on.from or on.line,
+  }
+end
+
+---@return boolean? sent
+function Review:send_question(text)
+  if not self:can_ask() then
+    return
   end
-  require("better-review.input").open({
-    title = "Ask Claude" .. (question.where and " · " .. question.where or ""), enter = "ask",
-    save = function(text)
-      if text == "" then
-        return
-      end
-      question.text, question.head = text, self:chat_head()
-      vim.schedule(function() -- the window of the question closes first
-        if not view.chat then
-          self:toggle_chat()
-        end
-        chat.ask(chat.of(self.id), question, {
-          folder = self.folder.path, title = view.title, description = view.description, files = self.full, whole = self.whole, about = about,
-        })
-        self:show_answer(question, true)
-      end)
-    end,
+  local view, about = self.view, self.asks
+  local question = about and self:place_of(about) or {}
+  question.text, question.head = text, self:chat_head()
+  self.asks, view.asks_about = nil, nil
+  chat.ask(chat.of(self.id), question, {
+    folder = self.folder.path, title = view.title, description = view.description, files = self.full, whole = self.whole, about = about,
   })
+  self:show_answer(question, true)
+  return true
 end
 
 function Review:watch_chat()
@@ -1978,6 +1993,9 @@ local function create(title, fields, behind)
     return chat.rows(chat.of(review.id), width, review:chat_head(), function(path)
       return review:find_path(path)
     end)
+  end
+  view.on_question = function(text)
+    return review:send_question(text)
   end
   view.go_from_chat = function(place)
     review:go_from_chat(place)
