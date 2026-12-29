@@ -313,7 +313,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\f` | `toggle_moved_files` | files that were only moved count as reviewed, or not, see [Less to read](#less-to-read); remembered |
 | `Tab` | `switch_window` | file list, old half, new half (in one column: file list, code). `Ctrl-i` is the same key in many terminals, so it does not jump forward in here |
 | `q` | `close` | close |
-| `g?` | `help` | help, with your keys. With [which-key.nvim](https://github.com/folke/which-key.nvim): a menu of all keys, the next one you press runs; `g?` in there is the help |
+| `g?` | `help` | menu of all your keys, in groups; the next one you press runs. `g?` in there: the help, which says more about each |
 
 In the box with the commits (there is one if the merge request has at least two; `✓` are the ones shown):
 

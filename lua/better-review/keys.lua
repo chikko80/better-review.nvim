@@ -64,7 +64,7 @@ end
 
 ---@param lhs string
 ---@return string as people write it: "Ctrl-o"
-local function pretty(lhs)
+function M.pretty(lhs)
   return (lhs:gsub("<(.-)>", function(name)
     local key = leader(name)
     if key then
@@ -78,7 +78,7 @@ end
 ---@param action string
 function M.show(action)
   local first = M.of(action)[1]
-  return first and pretty(first) or "(no key)"
+  return first and M.pretty(first) or "(no key)"
 end
 
 ---@param entries { [1]: string|string[], [2]: string, [3]: function, [4]: string }[] modes, action, what it does, description
@@ -110,15 +110,16 @@ function M.resolve(entries)
   return out
 end
 
+---@param keys table[] from M.resolve
 ---@return string[] for the help: each action once, with all its keys
-function M.help(entries)
+function M.help(keys)
   local lines, by_action, wide = {}, {}, 0
-  for _, key in ipairs(M.resolve(entries)) do
+  for _, key in ipairs(keys) do
     local line = by_action[key[3]]
     if line then
-      line[1] = line[1] .. " " .. pretty(key[2])
+      line[1] = line[1] .. " " .. M.pretty(key[2])
     else
-      line = { pretty(key[2]), key[4] }
+      line = { M.pretty(key[2]), key[4] }
       by_action[key[3]] = line
       lines[#lines + 1] = line
     end

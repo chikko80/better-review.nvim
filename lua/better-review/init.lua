@@ -1515,14 +1515,19 @@ local function keys_for(is_whole)
   end, keys)
 end
 
-local function help(view)
-  if menu.show() then
-    return
+---@param own table[] from keymap.resolve
+local function long_help(view, own)
+  local lines, titles = {}, {}
+  local function add(title, group)
+    vim.list_extend(lines, #lines > 0 and { "", " " .. title } or { " " .. title })
+    titles[#titles + 1] = #lines - 1
+    vim.list_extend(lines, keymap.help(group))
   end
-  local lines = keymap.help(keys_for(view.whole == true))
+  for _, group in ipairs(menu.groups(own)) do
+    add(group.title, group.keys)
+  end
   if not view.whole then
-    vim.list_extend(lines, { "", "  In the box with the commits:" })
-    vim.list_extend(lines, keymap.help(box_keys))
+    add("In the box with the commits", keymap.resolve(box_keys))
   end
   local width = 0
   for _, line in ipairs(lines) do
@@ -1530,6 +1535,9 @@ local function help(view)
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  for _, row in ipairs(titles) do
+    vim.api.nvim_buf_set_extmark(buf, vim.api.nvim_create_namespace("better-review.menu"), row, 0, { end_col = #lines[row + 1], hl_group = "Title" })
+  end
   vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
   vim.api.nvim_open_win(buf, true, {
     relative = "editor", style = "minimal", border = "rounded", title = " Review keys ",
@@ -1537,6 +1545,13 @@ local function help(view)
     row = math.max(0, math.floor((vim.o.lines - #lines) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - width) / 2)),
   })
   keymap.closes(buf, { "close", "help" })
+end
+
+local function help(view)
+  local own = keymap.resolve(keys_for(view.whole == true))
+  menu.open(view, vim.api.nvim_get_current_buf() == view.buf.commits and view.box_keys or own, function()
+    long_help(view, own)
+  end)
 end
 
 local function view_key(method, ...)

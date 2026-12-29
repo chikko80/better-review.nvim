@@ -4692,6 +4692,26 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   eq(vim.g.review_one_column, not one_column)
   keys("\\s")
   keys("g?")
+  local shown_menu = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  for _, part in ipairs({ "Mark as reviewed", "Comments", "Next / previous", "Go to", "Show / hide", "]c [c", "resolve comment" }) do
+    assert(shown_menu:find(part, 1, true), part .. "\n" .. shown_menu)
+  end
+  keys("\\s") -- runs in the review
+  eq({ vim.g.review_one_column, vim.api.nvim_win_get_config(0).relative, vim.bo.filetype }, { not one_column, "", "review" })
+  keys("g?\\s")
+  eq(vim.g.review_one_column, one_column)
+  keys("g?q") -- closes only the menu
+  eq({ vim.api.nvim_win_get_config(0).relative, vim.bo.filetype }, { "", "review" })
+  local grouped = {}
+  for _, group in ipairs(require("better-review.menu").groups(vim.tbl_map(function(action)
+    return { { "n" }, "", nil, "", action }
+  end, vim.tbl_keys(require("better-review.menu").names)))) do
+    for _, key in ipairs(group.keys) do
+      grouped[key[5]] = true
+    end
+  end
+  eq(vim.tbl_count(grouped), vim.tbl_count(require("better-review.menu").names)) -- each key has a place in the menu
+  keys("g?g?")
   local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
   for _, part in ipairs({ "\n  \\s ", "\n  Ctrl-o ", "\n  Esc Ctrl-o ", "\n  Enter " }) do
     assert(text:find(part, 1, true), part .. text)
@@ -4700,7 +4720,7 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   eq(vim.api.nvim_win_get_config(0).relative, "")
 
   -- The menus of which-key, with a stand-in
-  local added, shown = {}, 0
+  local added = {}
   local leader = vim.g.mapleader
   vim.g.mapleader = " "
   local config = { loaded = true, mappings = { { lhs = "gg", mode = "n" }, { lhs = "gs", mode = "n", group = true }, { lhs = "zz", mode = "n" }, { lhs = "]c", mode = "n", buffer = 99999 } } }
@@ -4711,9 +4731,6 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
         assert(vim.api.nvim_buf_is_valid(one.buffer))
         added[one[1]] = one.group or one.hidden or one.desc or "no name"
       end
-    end,
-    show = function()
-      shown = shown + 1
     end,
   }
   vim.keymap.set("n", "]zz", "x")
@@ -4728,11 +4745,6 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   added = {}
   vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
   eq(added, {})
-  keys("g?")
-  eq({ shown, vim.api.nvim_win_get_config(0).relative }, { 1, "" })
-  keys("g?") -- right after it, as if pressed in the menu: the help
-  eq({ shown, vim.api.nvim_win_get_config(0).relative }, { 1, "editor" })
-  keys("g?")
   vim.keymap.del("n", "]zz")
   vim.g.mapleader = leader
   package.loaded["which-key"], package.loaded["which-key.config"] = nil, nil

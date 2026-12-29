@@ -1,4 +1,4 @@
--- The menus of which-key.nvim in a review, for those who have it: short names, and only keys of the review.
+-- The menu with all keys of a review, and the ones of which-key.nvim for those who have it: short names, and only keys of the review.
 local M = {}
 
 local keymap = require("better-review.keys")
@@ -79,19 +79,146 @@ function M.name(buf, keys)
   return true
 end
 
-local closed = 0
+---@type { [1]: string, [2]: string[] }[] title, actions; the ones of a pair come next first
+local GROUPS = {
+  { "Mark as reviewed", { "reviewed_change", "reviewed", "reviewed_same", "undo_mark" } },
+  { "Comments", { "comment", "comment_all", "answer", "ask", "delete_comment", "resolve", "list_comments", "start_review", "send" } },
+  { "Next / previous", { "next_file", "prev_file", "next_change", "prev_change", "next_unreviewed", "prev_unreviewed", "next_comment", "prev_comment", "next_warning", "prev_warning", "next_commit", "prev_commit", "next_in_stack", "prev_in_stack" } },
+  { "Go to", { "definition", "back", "session", "commits", "commit_leave", "description", "switch_window" } },
+  { "Commits", { "commit_toggle", "commit_only", "commit_all" } },
+  { "Show / hide", { "open", "fold", "toggle_real_code", "toggle_tests", "toggle_comments", "toggle_spaces", "toggle_moved_files", "toggle_reviewed_files", "toggle_one_file", "toggle_one_column", "toggle_grey", "toggle_commits", "toggle_map", "toggle_chapters" } },
+  { "Review", { "add_file", "remove_file", "help", "close" } },
+}
 
----The menu with all keys of the review. Its own key, pressed in there, is for the help.
----@return boolean false if there is no menu to show
-function M.show()
-  local config = package.loaded["which-key.config"]
-  if not (config and config.loaded) or vim.uv.now() - closed < 50 then -- which-key closes first and then types the key
-    return false
+---@param keys table[] from `keys.resolve`
+---@return { title: string, keys: table[] }[] without empty ones
+function M.groups(keys)
+  local out = {}
+  for _, group in ipairs(GROUPS) do
+    local found = {}
+    for _, action in ipairs(group[2]) do
+      vim.list_extend(found, vim.tbl_filter(function(key)
+        return key[5] == action
+      end, keys))
+    end
+    out[#out + 1] = #found > 0 and { title = group[1], keys = found } or nil
   end
-  require("which-key").show({ global = false, expand = false })
-  vim.uv.update_time()
-  closed = vim.uv.now()
-  return true
+  return out
+end
+
+---@return { [1]: string, [2]: string }[][] for each group: its title, then a key and its name; the two of a pair are one
+local function blocks_of(keys)
+  return vim.tbl_map(function(group)
+    local block, by_name, done = { { group.title } }, {}, {}
+    for _, key in ipairs(group.keys) do
+      local name = M.names[key[5]]
+      if vim.tbl_contains(key[1], "n") and not done[key[5]] then -- its other keys are in the help
+        done[key[5]] = true
+        if by_name[name] then
+          by_name[name][1] = by_name[name][1] .. " " .. keymap.pretty(key[2])
+        else
+          by_name[name] = { keymap.pretty(key[2]), name }
+          table.insert(block, by_name[name])
+        end
+      end
+    end
+    return block
+  end, M.groups(keys))
+end
+
+---@param blocks table[] see blocks_of
+---@param height integer
+---@return table[][] columns the blocks from top to bottom, a new column where the next one does not fit
+local function columns_of(blocks, height)
+  local columns, used = { {} }, 0
+  for _, block in ipairs(blocks) do
+    if used > 0 and used + 1 + #block > height then
+      table.insert(columns, {})
+      used = 0
+    end
+    if used > 0 then
+      table.insert(columns[#columns], { "" })
+    end
+    vim.list_extend(columns[#columns], block)
+    used = #columns[#columns]
+  end
+  return columns
+end
+
+local width_of = vim.api.nvim_strwidth
+
+---@return string[] lines
+---@return table[] marks row, from, to, highlight
+---@return integer width
+local function draw(columns)
+  local lines, marks, width = {}, {}, 0
+  for i, column in ipairs(columns) do
+    local key_width, column_width = 0, 0
+    for _, item in ipairs(column) do
+      key_width = math.max(key_width, item[2] and width_of(item[1]) or 0)
+    end
+    for row, item in ipairs(column) do
+      local line = (lines[row] or "")
+      line = line .. (" "):rep(width + (i == 1 and 1 or 3) - width_of(line))
+      local from = #line
+      line = line .. item[1]
+      table.insert(marks, { row - 1, from, #line, item[2] and "Special" or "Title" })
+      if item[2] then
+        line = line .. (" "):rep(key_width - width_of(item[1]) + 2) .. item[2]
+      end
+      lines[row], column_width = line, math.max(column_width, width_of(line))
+    end
+    for row = #column + 1, #lines do
+      column_width = math.max(column_width, width_of(lines[row]))
+    end
+    width = column_width
+  end
+  return lines, marks, width + 1
+end
+
+---All keys of the review in groups, in a floating window. The next key runs, its own key is for the help.
+---@param view table
+---@param keys table[] from `keys.resolve`
+---@param help fun() shows the help
+function M.open(view, keys, help)
+  local blocks = blocks_of(keys)
+  local lines, marks, width
+  for height = 12, 200 do -- the lowest one that is not too wide
+    lines, marks, width = draw(columns_of(blocks, height))
+    if width <= vim.o.columns - 4 then
+      break
+    end
+  end
+  local before = vim.api.nvim_get_current_win()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  local ns = vim.api.nvim_create_namespace("better-review.menu")
+  for _, mark in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(buf, ns, mark[1], mark[2], { end_col = mark[3], hl_group = mark[4] })
+  end
+  vim.bo[buf].modifiable, vim.bo[buf].bufhidden = false, "wipe"
+  local height = math.min(#lines, vim.o.lines - 4)
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = "editor", style = "minimal", border = "rounded", title = " Review ",
+    footer = (" the next key runs · %s more about them · Esc closes "):format(keymap.show("help")), footer_pos = "right",
+    width = math.max(width, math.min(60, vim.o.columns - 4)), height = height,
+    row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1), col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+  })
+  for _, key in ipairs(keys) do
+    if vim.tbl_contains(key[1], "n") then
+      vim.keymap.set("n", key[2], function()
+        vim.api.nvim_win_close(win, true)
+        vim.api.nvim_set_current_win(before)
+        if key[5] == "help" then
+          help()
+        else
+          key[3](view)
+        end
+      end, { buffer = buf, nowait = true, desc = M.names[key[5]] })
+    end
+  end
+  keymap.closes(buf, { "close" })
+  M.name(buf, keys)
 end
 
 return M
