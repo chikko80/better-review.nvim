@@ -1136,6 +1136,12 @@ function Review:finish()
       end)
     end
   end
+  if self.shown and not self.whole and #(self.full or {}) > 0 and not self.reading and chapters.state(self.id) ~= "reading" then
+    local old = self.chapters.chapters and self.chapters.head ~= (self.mr.tree or self.mr.head)
+    offer("Chapterize" .. (self.chapters.chapters and " again" or "") .. (old and (self.against and " (code changed)" or " (new commits)") or ""), function()
+      self:read_chapters()
+    end)
+  end
   if self.shown and (next(store.read(self.id)) or store.read(self.id, "reviewed").head) then
     offer("Reset the review: take away all my marks", function()
       local count = #vim.tbl_filter(function(file)

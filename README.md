@@ -291,7 +291,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |
 | `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What could not be posted stays, to try again. Again: end it. It stays on when you close nvim |
-| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; approve; [merge](#can-it-be-merged); reset the review, which takes away all your marks (`u` brings them back) but no comments; delete your comments that are only here |
+| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; approve; [merge](#can-it-be-merged); [chapterize](#chapters), also again; reset the review, which takes away all your marks (`u` brings them back) but no comments; delete your comments that are only here |
 | `gd` | `definition` | go to definition, on unchanged and added lines. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Ctrl-o` | `back` | back, also from a definition |
 | `D` | `description` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
