@@ -16,7 +16,7 @@
 
 > **Actively developed.** I use it every day for my own reviews and keep improving it along the way, so expect new things often, and a small change here and there.
 
-![In Rex: a merge request is chapterized, Claude answers a question about a suspicious line in the chat, go to definition works meanwhile, the line gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/7a0ead95-e731-4755-b53c-1c34b53f03b6)
+![In Rex: a merge request is chapterized, Claude answers a question about a suspicious line in the chat, go to definition works meanwhile, the answer goes to the Claude Code session that wrote the code, which fixes it while the rest is reviewed, then only the new change is reviewed, and it is merged](https://github.com/chikko80/better-review.nvim/releases/download/v1.3.0/workflow.gif)
 
 - **[Chapterize](#chapterize)**: 40 changed files become a few chapters with a summary, and hints where a bug may be
 - **[Less to read](#read-less-understand-more)**: one key hides tests, docs, imports and comments, another one marks the same change in many files
@@ -68,7 +68,7 @@ Claude only sorts and hints. It never marks anything as reviewed, never posts an
 
 ## Ask while you read
 
-![A question about selected lines, a second one that waits in line, both answers come in next to the code, Enter goes to the line that an answer names, and a question about the whole merge request](https://github.com/user-attachments/assets/d2fba82a-22e6-4b44-8d60-3f8f9d96352d)
+![A question about selected lines, a second one that waits in line, both answers come in next to the code, Enter goes to the line that an answer names, a question about the whole merge request, and its answer is given to an agent](https://github.com/chikko80/better-review.nvim/releases/download/v1.3.0/chat.gif)
 
 Something is unclear? Press `a` and ask. Claude knows the whole merge request.
 
