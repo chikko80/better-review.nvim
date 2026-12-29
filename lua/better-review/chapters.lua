@@ -19,7 +19,7 @@ Then name suspicious spots: places where the change may be wrong, lose data, bre
 - `file` and `code`: one line of the changes above, copied exactly but without the + or - before it. `line`: its line number.
 - `title`: 6 words at most. `why`: what can go wrong and when, in 1 to 3 short sentences.
 
-Use simple English, short words and short sentences.]]
+Use simple English, short words and short sentences. Use one word for one thing in all chapters, and keep names from the code exactly as they are.]]
 
 local function object(fields)
   return { type = "object", properties = fields, required = vim.tbl_keys(fields), additionalProperties = false }
