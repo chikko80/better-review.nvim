@@ -260,7 +260,7 @@ The last line of the list, `+ New Claude session in a new tab`, starts one: in t
 Ask while you read, and go on reading: the answers come in a chat on the right of the code.
 
 - `a` asks. Claude knows the whole merge request, or all local changes: with the first question it gets the title, the description and the changes of all files. So the first answer to a big one takes longer, and the next ones are quicker.
-- To ask about a certain place, select it first: `V`, then `a` on one or more lines, on the name of a file, or on a comment. Without a selection only your question is sent.
+- `a` on the name of a file, also in the file list, asks about that file. To ask about lines or a comment, select them first: `V`, then `a`. Anywhere else only your question is sent.
 - `Enter` sends the question, and the cursor is back in the code. You can ask more at once: they wait in line. The chat opens by itself, `\i` closes and opens it. It takes the place of the [code map](#code-map).
 - `Enter` in the chat goes to the place in the code that the line names, like `src/cart.lua:12`, or to what the question was about.
 - There is one chat per review, and Claude remembers what was said in it. It goes on while the chat or the review is closed, and you are told when an answer is there. It is still there tomorrow. `S` starts a new one.
@@ -299,7 +299,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one, also of an agent: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
-| `a` | `ask` | [ask Claude](#chat-with-claude). It knows the whole merge request. With lines, the name of a file or a comment selected (`V`): about that. So `ap` and the like do not work in visual mode, unless you change this key |
+| `a` | `ask` | [ask Claude](#chat-with-claude). It knows the whole merge request. On the name of a file, also in the file list: about that file. With lines or a comment selected (`V`): about those. So `ap` and the like do not work in visual mode, unless you change this key |
 | `dd` | `delete_comment` | delete your comment, also if it is posted; asks first, `Enter` is yes |
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |

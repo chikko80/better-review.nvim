@@ -1200,13 +1200,14 @@ function Review:finish()
   end)
 end
 
----Asks Claude, which knows the change. What is selected goes along: lines, the name of a file, a comment. It can only read. The answer comes in the chat.
+---Asks Claude, which knows the change. What is selected goes along: lines or a comment; the name of a file also without a selection. It can only read. The answer comes in the chat.
 function Review:ask()
   local view = self.view
   local about
-  if vim.fn.mode() ~= "n" then
+  local row, selected = view:row(), vim.fn.mode() ~= "n"
+  if selected or not row or row.kind == "header" then -- no row: in the file list, or a window without files
     about = view:commented()
-    if not about and vim.api.nvim_get_current_win() ~= view.win.chat then
+    if selected and not about and vim.api.nvim_get_current_win() ~= view.win.chat then
       return warn("Select lines of code, the name of a file or a comment")
     end
   end
@@ -1819,7 +1820,7 @@ keys = {
   end, "comment is resolved (folds it) / open again" },
   { { "n", "x" }, "ask", function(view)
     view.review:ask()
-  end, "ask Claude about the change; with lines, a file's name or a comment selected: about that" },
+  end, "ask Claude about the change; on a file's name: about the file; with lines or a comment selected: about those" },
   { "n", "start_review", function(view)
     view.review:toggle_reviewing()
   end, "start a review: comments wait until you send them; again: end it" },
