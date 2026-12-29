@@ -390,6 +390,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `claude_command` | `claude` | What starts a new session from the list of `S`, typed into your shell, so an alias works too. Then `claude_config` does not count for it. |
 | `claude_model` | not set | The model that answers questions with `a` and sorts the [chapters](#chapters), for example `"opus"`, `"sonnet"` or a full name. Not set: the default of Claude Code. |
 | `claude_effort` | not set | How long it thinks about them: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Not set: the default of Claude Code. |
+| `chapters_tree` | `false` | `true`: the files in a [chapter](#chapters) are shown as a tree of folders. In a chapter, the files of a folder then come after each other, also in the code. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
 | `rex_session` | not set | Name of the Rex session where `:Review all` opens a new tab. Not set: the one you are in. |
 
@@ -413,7 +414,7 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Chapters
 
-For a merge request with many files: `\p` lets Claude read it first. That takes a few minutes, and you can go on meanwhile. Then the files are in chapters, in the order to read them, in the list and in the code. Above the first file of a chapter is what it does. `r` on a chapter in the list marks all its files as reviewed, `Enter` closes or opens it. Chapters where a quick look is enough say `skim`, and are closed in the list at first; their code is there as always.
+For a merge request with many files: `\p` lets Claude read it first. That takes a few minutes, and you can go on meanwhile. Then the files are in chapters, in the order to read them, in the list and in the code. Above the first file of a chapter is what it does. `r` on a chapter in the list marks all its files as reviewed, `Enter` closes or opens it. With `chapters_tree = true` the files in a chapter are in their folders. Chapters where a quick look is enough say `skim`, and are closed in the list at first; their code is there as always.
 
 It also names up to 5 suspicious spots. Each has a line at the top of the list, and `Enter` goes there. In the code a few words are behind the line, like with the other warnings, and `Enter` says more. They can be wrong, and only you see them.
 

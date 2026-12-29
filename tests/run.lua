@@ -4559,6 +4559,31 @@ test("chapters: Claude sorts the files and names suspicious spots, and none gets
   local sorted = chapters.sort({ story = "", spots = {}, chapters = { { title = "1", files = { "d", "b" } }, { title = "2", files = { "b", "a" } } } }, files)
   eq({ paths(), #sorted.list, sorted.list[3].title }, { "dbac", 3, "Not sorted" })
   eq({ chapters.sort(nil, files), paths() }, { nil, "abcd" })
+  -- As a tree: each folder is there once in a chapter, and is only about the files of that chapter
+  files = {}
+  for _, path in ipairs({ "src/a/one", "src/b/two", "src/a/three", "src/four" }) do
+    table.insert(files, { path = path, hunks = {} })
+  end
+  vim.g.review_chapters_tree = true
+  chapters.sort({ story = "", spots = {}, chapters = { { title = "1", files = { "src/a/three", "src/b/two", "src/a/one" } } } }, files)
+  eq(paths(), "src/a/threesrc/a/onesrc/b/twosrc/four")
+  view.review.chapters.chapters = { { title = "First", why = "One.", skim = false, files = { "src/cart.lua", "src/added.lua" } } }
+  view.review.chapters.on = true
+  view.review:show_files(view.files, view.review.shown)
+  vim.api.nvim_set_current_win(vim.fn.bufwinid("review://files/"))
+  assert(list_text():find("1 First  0/2", 1, true) and list_text():find("2 Not sorted  0/7", 1, true), list_text())
+  eq(select(2, list_text():gsub("▼ src/", "")), 2)
+  vim.fn.cursor(1, 1)
+  vim.fn.search("^   ▼ src/")
+  keys("<CR>")
+  assert(vim.api.nvim_get_current_line():find("▶ src/", 1, true), vim.api.nvim_get_current_line())
+  eq({ select(2, list_text():gsub("▶ src/", "")), select(2, list_text():gsub("▼ src/", "")) }, { 1, 1 }) -- only the one in this chapter
+  eq({ #view:folder(), select(2, view:folder()) }, { 2, "in src/" })
+  keys("<CR>")
+  vim.g.review_chapters_tree = nil
+  view.review.chapters.on = false
+  view.review:show_files(view.files, view.review.shown)
+  vim.api.nvim_set_current_win(win)
   keys("gg")
 end)
 

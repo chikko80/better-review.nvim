@@ -28,7 +28,7 @@ local function set(name, value)
 end
 
 local SETTINGS = {
-  "keys", "claude_config", "claude_command", "claude_model", "claude_effort", "projects", "rex_session",
+  "keys", "claude_config", "claude_command", "claude_model", "claude_effort", "chapters_tree", "projects", "rex_session",
   -- How it starts, each has a key to switch it
   "one_file", "one_column", "map", "hide_reviewed", "hide_drafts", "hide_commits", "real_code", "hide_comments", "fold_tests", "skip_moved_files", "ignore_space", "grey_unfolded",
 }

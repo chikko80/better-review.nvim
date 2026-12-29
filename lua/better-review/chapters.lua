@@ -147,6 +147,13 @@ function M.sort(saved, files)
         sorted[file] = true
       end
     end
+    if vim.g.review_chapters_tree == true then -- the code is in the order of the list, and there each folder is one
+      one.files = vim.tbl_map(function(item)
+        return item.file
+      end, vim.tbl_filter(function(item)
+        return item.file ~= nil
+      end, require("better-review.view").tree_items(one.files, {})))
+    end
     table.insert(list, #one.files > 0 and one or nil)
   end
   local rest = { title = "Not sorted", why = "New since Claude read it, or it forgot them.", skim = false, files = {} }

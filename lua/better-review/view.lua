@@ -617,7 +617,9 @@ local function tree_items(files, closed)
   return items
 end
 
----The files by chapter, see chapters.lua. The files in it have only their name, with the folder where two are the same.
+M.tree_items = tree_items
+
+---The files by chapter, see chapters.lua. The files in it are a tree, or have only their name, with the folder where two are the same.
 local function chapter_items(view, width)
   local items, count = {}, {}
   local function say(text, depth, chapter)
@@ -653,10 +655,21 @@ local function chapter_items(view, width)
     table.insert(items, { depth = 0, name = ("%d %s"):format(i, chapter.title), chapter = chapter, closed = closed, state = state, done = state == "✓" })
     if not closed then
       say(chapter.why, 1, chapter)
-      for _, file in ipairs(chapter.files) do
+      local shown = vim.tbl_filter(function(file)
+        return vim.tbl_contains(view.visible, file)
+      end, chapter.files)
+      if vim.g.review_chapters_tree == true then
+        view.chapter_dirs[chapter.title] = view.chapter_dirs[chapter.title] or {}
+        for _, item in ipairs(tree_items(shown, view.chapter_dirs[chapter.title])) do
+          item.depth, item.within = item.depth + 1, chapter
+          table.insert(items, item)
+        end
+        shown = {}
+      end
+      for _, file in ipairs(shown) do
         local name = vim.fs.basename(file.path)
         name = count[name] > 1 and vim.fs.joinpath(vim.fs.basename(vim.fs.dirname(file.path)), name) or name
-        table.insert(items, vim.tbl_contains(view.visible, file) and { depth = 1, name = name, file = file } or nil)
+        table.insert(items, { depth = 1, name = name, file = file })
       end
     end
   end
@@ -1660,7 +1673,7 @@ function View:folder()
   local dir = item and item.dir or nil
   return dir and vim.tbl_filter(function(file)
     return vim.startswith(file.path, dir .. "/") and not self:is_left_out(file)
-  end, self.files) or {}, dir and ("in %s/"):format(dir)
+  end, item.within and item.within.files or self.files) or {}, dir and ("in %s/"):format(dir)
 end
 
 ---All files of the same type as the one whose name is under the cursor, in the code or in the file list, but not those that are left out
@@ -1921,7 +1934,8 @@ function View:toggle()
     return self:toggle_chapter(item.chapter)
   elseif item and item.dir then
     local cursor = api.nvim_win_get_cursor(0)
-    self.closed_dirs[item.dir] = not item.closed or nil
+    local closed = item.within and self.chapter_dirs[item.within.title] or self.closed_dirs
+    closed[item.dir] = not item.closed or nil
     self:render_files()
     api.nvim_win_set_cursor(0, cursor)
   elseif item and item.file then
@@ -2706,7 +2720,7 @@ end
 function M.open(title, keys, box_keys, whole)
   colors.setup()
   local self = setmetatable({
-    title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, chapter_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false, real_code = not whole and vim.g.review_real_code == true,
