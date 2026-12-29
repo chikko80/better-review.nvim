@@ -8,7 +8,7 @@
 
 </div>
 
-**Review big GitLab merge requests and GitHub pull requests in Neovim, without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand your comments back to the agent that wrote it.
+**Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand your comments back to the agent that wrote it.
 
 ![In Rex: a merge request is chapterized, a suspicious spot is checked with go to definition and gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/403c0443-7d54-40f0-af92-36df9dcc874f)
 
