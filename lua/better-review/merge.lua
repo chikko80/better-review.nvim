@@ -24,6 +24,8 @@ local PIPELINE = {
   running = { RUNNING, "ReviewYellow" },
   pending = { RUNNING, "ReviewYellow" },
   created = { RUNNING, "ReviewYellow" },
+  preparing = { RUNNING, "ReviewYellow" },
+  waiting_for_resource = { RUNNING, "ReviewYellow" },
   checks_failed = { "✗ checks failed", "ReviewRed" }, -- of GitHub, like the next one
   checks_running = { "● checks running", "ReviewYellow" },
 }
@@ -113,7 +115,12 @@ function M.missing(repo, state, open)
     pipeline = forge.auto_merge ~= nil and (says(MANUAL) and "manual" or says(RUNNING)) or nil,
   }
   local count = vim.tbl_count(missing)
-  return state.state == "opened" and count > 0 and #lines == count and missing or nil
+  if state.state ~= "opened" or count == 0 or #lines ~= count then
+    return nil
+  elseif (missing.draft or missing.approval) and state.pipeline == "manual" and forge.manual_jobs then
+    missing.pipeline = "manual" -- GitLab only says that once the others are done
+  end
+  return missing
 end
 
 ---@return boolean whether it is set to auto-merge, and that can be canceled here
@@ -132,8 +139,12 @@ function M.entry(repo, state, open)
   if not missing then
     return ("Merge (not ready: %s)"):format(select(2, M.is_ready(state, open))), false
   elseif missing.pipeline then
-    return (missing.draft and missing.approval and "Mark as ready, approve, and merge" or missing.draft and "Mark as ready, and merge"
-      or missing.approval and "Approve, and merge" or "Merge") .. " when the pipeline passes", true
+    local steps = {}
+    table.insert(steps, missing.draft and "mark as ready" or nil)
+    table.insert(steps, missing.approval and "approve" or nil)
+    table.insert(steps, missing.pipeline == "manual" and "start the pipeline" or nil)
+    local text = #steps > 0 and table.concat(steps, ", ") .. ", and merge when " or "merge when "
+    return text:gsub("^%l", string.upper) .. (missing.pipeline == "manual" and "it passes" or "the pipeline passes"), true
   end
   return missing.draft and missing.approval and "Mark as ready, approve and merge" or missing.draft and "Mark as ready and merge"
     or missing.approval and "Approve and merge" or "Merge", true
@@ -183,15 +194,20 @@ function M.approve(repo, iid, head, done)
 end
 
 ---What ask() says
+---@param jobs string[]? those to start
 ---@return string question
 ---@return string doing
-local function words(missing, name, target, method)
+local function words(missing, name, target, method, jobs)
   if missing.pipeline then
-    local steps = (missing.draft and missing.approval and "This is a draft and an approval is missing. Mark it as ready, approve it yourself, and let GitLab merge it"
-      or missing.draft and "This is a draft. Mark it as ready, and let GitLab merge it"
-      or missing.approval and "An approval is missing. Approve this yourself, and let GitLab merge it" or "Let GitLab merge this")
-    local note = missing.pipeline == "manual" and "Somebody has to start its manual job first." or "If it has passed by now, it is merged right away."
-    return ("%s into %s when the pipeline passes? %s"):format(steps, target, note), ("Setting auto-merge for %s…"):format(name)
+    local steps = {}
+    table.insert(steps, missing.draft and "mark it as ready" or nil)
+    table.insert(steps, missing.approval and (missing.draft and "approve it yourself" or "approve this yourself") or nil)
+    table.insert(steps, jobs and "start " .. table.concat(jobs, " and ") or nil)
+    local why = missing.draft and missing.approval and "This is a draft and an approval is missing. " or missing.draft and "This is a draft. "
+      or missing.approval and "An approval is missing. " or ""
+    local text = (#steps > 0 and table.concat(steps, ", ") .. ", and let" or "let"):gsub("^%l", string.upper)
+    return ("%s%s GitLab merge %s into %s when the pipeline passes?%s"):format(why, text, why ~= "" and "it" or "this", target,
+      jobs and "" or " If it has passed by now, it is merged right away."), ("Setting auto-merge for %s…"):format(name)
   end
   return ("%s %s%s? This cannot be undone."):format(
     missing.draft and missing.approval and "This is a draft and an approval is missing. Mark it as ready, approve it yourself and merge it into"
@@ -202,18 +218,37 @@ local function words(missing, name, target, method)
       or missing.approval and "Approving and merging %s…" or "Merging %s…"):format(name)
 end
 
+---Starts manual jobs, one after the other
+---@param cb fun(err: string?)
+local function play(repo, jobs, cb)
+  if #jobs == 0 then
+    return cb()
+  end
+  forge_of(repo).play(repo, jobs[1], function(err)
+    if err then
+      return cb(("%s was not started: %s"):format(jobs[1].name, err))
+    end
+    play(repo, vim.list_slice(jobs, 2), cb)
+  end)
+end
+
+local function names_of(jobs)
+  return vim.tbl_map(function(job) return job.name end, jobs)
+end
+
 ---Asks, marks it as ready and approves it if that is missing, and merges it, or lets GitLab do that when the pipeline passes
----@param missing { draft: true?, approval: true?, pipeline: true? } the user is asked to do this too
-local function ask(repo, mr, reviewed, load, done, missing)
+---@param missing { draft: true?, approval: true?, pipeline: true|"manual"? } the user is asked to do this too
+---@param names string[]? the manual jobs to start, if the pipeline waits for them
+local function ask(repo, mr, reviewed, load, done, missing, names)
   local forge = forge_of(repo)
   local name = forge.sign .. mr.iid
-  local question, doing = words(missing, name, mr.target, mr.method)
+  local question, doing = words(missing, name, mr.target, mr.method, names)
   question = ("%s%s\n%s %s"):format(question, reviewed and "" or " You have not reviewed all of it.", name, mr.title)
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
     return
   end
   local finish = status.start(doing, forge.name)
-  local allowed, did = vim.deepcopy(missing), {}
+  local allowed, did, started = vim.deepcopy(missing), {}, false
   local function fail(message, level)
     if #did > 0 then
       message = ("%s. %s"):format(table.concat(did, " and "), message)
@@ -235,17 +270,36 @@ local function ask(repo, mr, reviewed, load, done, missing)
       if err then
         return fail(("%s did not set auto-merge for %s: %s"):format(forge.name, name, err))
       end
-      finish(merged and ("Merged %s into %s"):format(name, mr.target) or ("%s merges %s when the pipeline passes"):format(forge.name, name))
+      local text = merged and ("Merged %s into %s"):format(name, mr.target) or ("%s merges %s when the pipeline passes"):format(forge.name, name)
+      finish(started and ("Started %s. %s"):format(table.concat(names, " and "), text) or text)
       done()
     end)
   end
   ---GitLab needs a moment until it counts what was done
   local function is_old(state)
     return M.is_checking(state) or missing.draft and not allowed.draft and (state.draft or state.status == "draft_status")
-      or missing.approval and not allowed.approval and state.status == "not_approved"
+      or missing.approval and not allowed.approval and state.status == "not_approved" or started and state.pipeline == "manual"
   end
   ---Does the next thing that is missing, each only once, or merges it
-  local function go_on(tries)
+  local go_on
+  ---Before auto-merge is set: if the project does not ask for a pipeline, GitLab refuses that as long as nothing runs
+  local function start_jobs()
+    forge.manual_jobs(repo, mr.iid, function(err, jobs)
+      local other = vim.iter(jobs or {}):find(function(job) return not vim.tbl_contains(names, job.name) end)
+      if err or other then
+        return fail(("Not merged, %s: %s"):format(name, err or other.name .. " waits too, and you were not asked about that"))
+      end
+      play(repo, jobs, function(play_err)
+        if play_err then
+          return fail(("Not merged, %s: %s"):format(name, play_err))
+        end
+        started = true
+        table.insert(did, (#did > 0 and "started " or "Started ") .. table.concat(names, " and "))
+        go_on(10)
+      end)
+    end)
+  end
+  function go_on(tries)
     load(function(load_err, mrs)
       local now = not load_err and find(mrs, mr.iid) or nil
       if tries > 1 and (load_err or now and is_old(now.merge)) then
@@ -256,6 +310,9 @@ local function ask(repo, mr, reviewed, load, done, missing)
         return
       end
       local left = M.missing(repo, now.merge, now.open)
+      if missing.pipeline and not left.pipeline and now.merge.pipeline ~= "success" then -- the project would merge it without one
+        left.pipeline = now.merge.pipeline == "manual" and "manual" or true
+      end
       if left.draft then
         allowed.draft = nil
         forge.set_draft(repo, mr.iid, false, function(err)
@@ -274,6 +331,8 @@ local function ask(repo, mr, reviewed, load, done, missing)
           table.insert(did, #did > 0 and "approved it" or "Approved " .. name)
           go_on(10)
         end)
+      elseif left.pipeline == "manual" and names and not started then
+        start_jobs()
       elseif left.pipeline then
         merge_later()
       else
@@ -326,11 +385,70 @@ function M.run(repo, mr, reviewed, load, done, is_open)
       return finish(("Not merged, %s: %s"):format(name, why_not), vim.log.levels.WARN)
     end
     missing.approval = missing.approval or needed or nil -- of a draft GitLab does not say it in the list
-    finish((missing.approval and "You can approve %s" or "%s needs no approval"):format(name))
-    if not is_open or is_open() then
-      ask(repo, mr, reviewed, load, done, missing)
+    local function go_on(names)
+      finish((missing.approval and "You can approve %s" or "%s needs no approval"):format(name))
+      if not is_open or is_open() then
+        ask(repo, mr, reviewed, load, done, missing, names)
+      end
     end
+    if missing.pipeline ~= "manual" then
+      return go_on()
+    end
+    forge.manual_jobs(repo, mr.iid, function(err, jobs)
+      local locked = vim.iter(jobs or {}):find(function(job) return not job.may_play end)
+      if err or locked then
+        return finish(("Not merged, %s: %s"):format(name, err or "you are not allowed to start " .. locked.name), vim.log.levels.WARN)
+      elseif #jobs == 0 then -- somebody has just started it
+        missing.pipeline = true
+      end
+      go_on(#jobs > 0 and names_of(jobs) or nil)
+    end)
   end)
+end
+
+---The manual jobs that its pipeline waits for, for the menus
+---@param state table see M.lines
+---@param cb fun(jobs: { id: string, name: string, may_play: boolean }[]) at once if there is nothing to ask
+function M.waiting_jobs(repo, iid, state, cb)
+  local forge = forge_of(repo)
+  if state.state ~= "opened" or state.pipeline ~= "manual" or not forge.manual_jobs then
+    return cb({})
+  end
+  local name = forge.sign .. iid
+  local finish = status.start(("Looking which job %s waits for…"):format(name), forge.name)
+  forge.manual_jobs(repo, iid, function(err, jobs)
+    if err then
+      finish(("%s did not say which job %s waits for: %s"):format(forge.name, name, err), vim.log.levels.WARN)
+    else
+      finish(#jobs > 0 and ("%s waits for %s"):format(name, table.concat(names_of(jobs), " and ")) or name .. " waits for no job any more")
+    end
+    cb(jobs or {})
+  end)
+end
+
+---The line in the menus that starts them
+---@param jobs table[] see M.waiting_jobs
+---@param done fun() they run
+---@return table? line text, what it does, and whether it is grey
+function M.start_entry(repo, iid, jobs, done)
+  if #jobs == 0 then
+    return
+  end
+  local forge, names = forge_of(repo), table.concat(names_of(jobs), " and ")
+  local locked = vim.iter(jobs):any(function(job) return not job.may_play end)
+  return { ("Start the pipeline (%s%s)"):format(names, locked and ": you are not allowed to" or ""), function()
+    if locked then
+      return vim.notify("You are not allowed to start " .. names, vim.log.levels.WARN)
+    end
+    local finish = status.start(("Starting %s…"):format(names), forge.name)
+    play(repo, jobs, function(err)
+      if err then
+        return finish(err, vim.log.levels.ERROR)
+      end
+      finish(("Started %s of %s%d"):format(names, forge.sign, iid))
+      vim.defer_fn(done, 2000) -- GitLab says "manual" for a moment longer
+    end)
+  end, locked }
 end
 
 ---The same from inside of a review, where less is known about it

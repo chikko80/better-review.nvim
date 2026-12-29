@@ -873,7 +873,8 @@ local function menu_of_many(rows)
 end
 
 ---What can be done with the merge request under the cursor
-local function menu(row)
+---@param jobs table[] see merge.waiting_jobs
+local function menu_with(row, jobs)
   local mr = row.mr
   local merge_text, mergeable = require("better-review.merge").entry(row.project.repo, mr.merge, mr.open)
   local why_not = unseen(row)
@@ -883,6 +884,10 @@ local function menu(row)
     { merge_text, merge, not mergeable },
     { mr.merge.draft and "Mark as ready" or "Make it a draft", toggle_draft },
   }
+  local start = require("better-review.merge").start_entry(row.project.repo, mr.iid, jobs, function() M.load({ row.project }) end)
+  if start then
+    table.insert(choices, 4, start)
+  end
   if agents.can_tell() then
     local none = no_conflicts(mr)
     table.insert(choices, { "Tell an agent to rebase" .. (none and (" (%s)"):format(none) or ""), rebase, none ~= nil })
@@ -897,6 +902,15 @@ local function menu(row)
     table.insert(choices, { "Go to the Claude session", go_to_session })
   end
   choose(choices, ("%s%d %s"):format(forge_of(row.project.repo).sign, mr.iid, mr.title), row)
+end
+
+local function menu(row)
+  local buf = vim.api.nvim_get_current_buf()
+  require("better-review.merge").waiting_jobs(row.project.repo, row.mr.iid, row.mr.merge, function(jobs)
+    if vim.api.nvim_get_current_buf() == buf then -- else the user went on
+      menu_with(row, jobs)
+    end
+  end)
 end
 
 ---The menu of the selected ones

@@ -333,7 +333,7 @@ test("picks from the open merge requests", function()
     keys("<C-S-d>")
   end
   local function mutations()
-    return #vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+    return #vim.tbl_filter(function(l) return l:find("mergeRequestSetDraft", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   end
   eq(mutations(), 0)
   toggle({ data = { mergeRequestSetDraft = vim.NIL }, errors = { { message = "not allowed" } } })
@@ -560,13 +560,8 @@ test("picks from the open merge requests", function()
   eq(merges(), 4)
   merge(running, running, "GitLab merges !5 when the pipeline passes")
   eq({ merges(), sent() }, { 5, later })
-  merge(running, mr(), "Merged !5 into main") -- it has just passed
+  merge(running, mr({ headPipeline = { status = "SUCCESS" } }), "Merged !5 into main") -- it has just passed
   eq({ merges(), sent() }, { 6, { sha = "abc" } })
-  yes = 2
-  local manual = mr({ detailedMergeStatus = "CI_STILL_RUNNING", headPipeline = { status = "MANUAL" } })
-  merge(manual, manual, "!5 needs no approval")
-  assert(asked:find("Somebody has to start its manual job first", 1, true), asked)
-  yes = 1
   merge(mr(), running, "not ready: ● pipeline running") -- the user was not asked to wait
   eq(merges(), 6)
   back()
@@ -601,13 +596,101 @@ test("picks from the open merge requests", function()
   yes = 1
   merge(auto, auto, "Auto-merge of !5 not canceled: it is not set any more")
   write(temp .. "/bin/glab", glab, true)
+
+  -- The pipeline waits for a manual job: that is started first
+  local function plays()
+    return #vim.tbl_filter(function(l) return l:find("jobPlay", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  local function jobs(nodes)
+    local old = answer
+    answer = function(mrs)
+      write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = mrs } }, mergeRequestSetDraft = { errors = {} }, jobPlay = { errors = {} },
+        project = { mergeRequest = { approvalsLeft = 0, userPermissions = { canApprove = true, canMerge = true }, headPipeline = { jobs = { nodes = nodes } } } } } }))
+    end
+    return function() answer = old end
+  end
+  local draft_json = io.open(temp .. "/draft.json"):read("*a")
+  write(temp .. "/draft.json", vim.json.encode({ data = { mergeRequestSetDraft = { errors = {} }, jobPlay = { errors = {} } } }))
+  local cargo = { id = "gid://gitlab/Ci::Build/1", name = "test:cargo", allowFailure = false, canPlayJob = true }
+  local deploy = { id = "gid://gitlab/Ci::Build/2", name = "deploy", allowFailure = true, canPlayJob = true }
+  local manual = mr({ detailedMergeStatus = "CI_STILL_RUNNING", headPipeline = { status = "MANUAL" } })
+  before, marked = merges(), mutations()
+  back = jobs({ cargo, deploy })
+  yes = 2
+  merge(manual, manual, "!5 needs no approval")
+  assert(asked:find("Start test:cargo, and let GitLab merge this into main when the pipeline passes?", 1, true) and not asked:find("deploy", 1, true), asked)
+  vim.wait(100)
+  eq(plays(), 0)
+  offered = nil
+  vim.ui.select = function(items, opts) offered = vim.tbl_map(opts.format_item, items) end
+  keys("S")
+  wait("menu", function() return offered end)
+  vim.ui.select = ui_select
+  eq({ offered[3], offered[4] }, { "Start the pipeline, and merge when it passes", "Start the pipeline (test:cargo)" })
+  yes = 1
+  merge(manual, manual, "Setting auto-merge for !5…")
+  wait("started", function() return plays() == 1 end)
+  vim.wait(100)
+  eq(merges(), before) -- it does not run yet
+  answer({ running })
+  wait("set", function() return said("Started test:cargo. GitLab merges !5 when the pipeline passes") end)
+  eq({ merges(), sent(), plays() }, { before + 1, later, 1 })
+  local call = vim.iter(vim.fn.readfile(temp .. "/glab.log")):find(function(l) return l:find("jobPlay", 1, true) end)
+  assert(vim.endswith(call, "-f id=gid://gitlab/Ci::Build/1"), call)
+  back()
+  back = jobs({ vim.tbl_extend("force", cargo, { canPlayJob = false }) })
+  asked = nil
+  merge(manual, manual, "you are not allowed to start test:cargo")
+  eq({ asked, plays() }, { nil, 1 })
+  back()
+
+  -- A draft in a project that would merge it without a pipeline
+  back = jobs({ cargo })
+  local waiting = mr({ detailedMergeStatus = "DRAFT_STATUS", draft = true, headPipeline = { status = "MANUAL" } })
+  merge(waiting, waiting, "Setting auto-merge for !5…")
+  assert(asked:find("This is a draft. Mark it as ready, start test:cargo, and let GitLab merge it into main when", 1, true), asked)
+  wait("marked", function() return mutations() == marked + 1 end)
+  answer({ mr({ headPipeline = { status = "MANUAL" } }) })
+  wait("started", function() return plays() == 2 end)
+  eq(merges(), before + 1)
+  answer({ running })
+  wait("set", function() return said("GitLab merges !5 when the pipeline passes") end)
+  eq({ merges(), sent() }, { before + 2, later })
+  -- Meanwhile another job is there, that nobody was asked about
+  local confirm_now = vim.fn.confirm
+  vim.fn.confirm = function()
+    back()
+    back = jobs({ vim.tbl_extend("force", cargo, { name = "test:slow" }) })
+    answer({ manual })
+    return 1
+  end
+  merge(manual, manual, "Not merged, !5: test:slow waits too, and you were not asked about that")
+  vim.fn.confirm = confirm_now
+  eq({ merges(), plays() }, { before + 2, 2 })
+  back()
+  back = jobs({ cargo })
+  -- Only starting it
+  answer({ waiting })
+  vim.cmd("Review")
+  listed({ "    !5  ✓ reviewed  ◌ draft  Better cart  (?)" })
+  local select = vim.ui.select
+  vim.ui.select = function(items, _, cb)
+    cb(vim.iter(items):find(function(item) return item[1] == "Start the pipeline (test:cargo)" end))
+  end
+  messages = {}
+  keys("S")
+  wait("started", function() return said("Started test:cargo of !5") end)
+  eq(plays(), 3)
+  vim.ui.select = select
+  back()
+  write(temp .. "/draft.json", draft_json)
   store.write(id .. "5", "reviewed", vim.empty_dict())
   vim.fn.delete(temp .. "/posts.log")
   answer({ -- as before, for the next picks
     { iid = "7", title = "Other", author = { name = "Ann" } }, { iid = "5", title = "Better cart", author = { name = "Bo" } },
   })
   vim.fn.confirm = confirm
-  local calls = vim.tbl_filter(function(l) return l:find("mutation", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  local calls = vim.tbl_filter(function(l) return l:find("mergeRequestSetDraft", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   assert(vim.endswith(calls[#calls], "-f path=acme/web/shop -f iid=5 -F draft=false"), calls[#calls])
 
   write(temp .. "/list.json", "nonsense")
@@ -6770,7 +6853,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
       or call:match("/merge_requests/3[0-3]$") or call:match("/merge_requests/3[0-3]/discussions%?per_page=100&page=1$") -- those in a stack
       or call == project .. "/6" or call == project .. "/6/discussions?per_page=100&page=1" -- the one after a rebase
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")
-      or vim.startswith(call, "api graphql -f query=mutation(") and call:find("mergeRequestSetDraft", 1, true), call)
+      or vim.startswith(call, "api graphql -f query=mutation(") and (call:find("mergeRequestSetDraft", 1, true) or call:find("jobPlay", 1, true)), call)
   end
 end)
 

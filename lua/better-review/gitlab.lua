@@ -213,7 +213,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge, M.auto_merge, M.cancel_auto_merge and M.approve
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge, M.auto_merge, M.cancel_auto_merge, M.play and M.approve
 ---are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?, id: string?) id of its thread
@@ -315,6 +315,39 @@ function M.may_approve(repo, iid, cb)
     local left, rights = mr.approvalsLeft or 0, mr.userPermissions or {}
     cb(not rights.canMerge and "you are not allowed to merge it" or left > 1 and ("%d approvals are missing"):format(left)
       or left == 1 and not rights.canApprove and "an approval is missing, and you cannot give it" or nil, left == 1)
+  end)
+end
+
+local MANUAL_JOBS = "query($path: ID!, $iid: String!) { project(fullPath: $path) { mergeRequest(iid: $iid) { "
+  .. "headPipeline { jobs(statuses: MANUAL, first: 100) { nodes { id name allowFailure canPlayJob } } } } } }"
+
+---The jobs that have to be started by hand before the pipeline goes on. Not those that it can do without, like a deployment.
+---@param cb fun(err: string?, jobs: { id: string, name: string, may_play: boolean }[]?)
+function M.manual_jobs(repo, iid, cb)
+  run({ "glab", "api", "graphql", "-f", "query=" .. MANUAL_JOBS, "-f", "path=" .. repo.path, "-f", "iid=" .. iid }, { cwd = repo.root }, function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "", { luanil = { object = true } })
+    local mr = not err and ok and vim.tbl_get(answer, "data", "project", "mergeRequest")
+    if not mr then
+      return cb(err or "GitLab did not say which job it waits for")
+    end
+    local jobs = vim.tbl_filter(function(job) return job.allowFailure == false end, vim.tbl_get(mr, "headPipeline", "jobs", "nodes") or {})
+    cb(nil, vim.tbl_map(function(job) return { id = job.id, name = job.name, may_play = job.canPlayJob == true } end, jobs))
+  end)
+end
+
+local PLAY = "mutation($id: CiProcessableID!) { jobPlay(input: { id: $id }) { errors } }"
+
+---Starts a manual job
+---@param job table one of M.manual_jobs
+---@param cb fun(err: string?)
+function M.play(repo, job, cb)
+  run({ "glab", "api", "graphql", "-f", "query=" .. PLAY, "-f", "id=" .. job.id }, { cwd = repo.root }, function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "", { luanil = { object = true } })
+    local errors = not err and ok and vim.tbl_get(answer, "data", "jobPlay", "errors")
+    if not errors then
+      return cb(err or ok and vim.tbl_get(answer, "errors", 1, "message") or "no answer")
+    end
+    cb(errors[1])
   end)
 end
 

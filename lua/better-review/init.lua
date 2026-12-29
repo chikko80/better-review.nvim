@@ -1107,7 +1107,16 @@ function Review:send_comments(tell)
   next_one()
 end
 
-function Review:finish()
+---@param jobs table[]? see merge.waiting_jobs; nil: asks for them first
+function Review:finish(jobs)
+  if not jobs then
+    local win = vim.api.nvim_get_current_win()
+    return require("better-review.merge").waiting_jobs(self.repo, self.iid, not self.against and self.merge or {}, function(found)
+      if not self.view.closed and vim.api.nvim_get_current_win() == win then -- else the user went on
+        self:finish(found)
+      end
+    end)
+  end
   local all, open = #drafts.all(self.id), #drafts.open(self.id)
   local posted, can_tell = self:open_on_gitlab(), require("better-review.agents").can_tell()
   local choices = {}
@@ -1160,6 +1169,14 @@ function Review:finish()
         end)
       end)
     end
+  end
+  local start = require("better-review.merge").start_entry(self.repo, self.iid, jobs, function()
+    if not self.view.closed then
+      self:fetch()
+    end
+  end)
+  if start then
+    offer(start[1], start[2])
   end
   if self.shown and not self.whole and #(self.full or {}) > 0 and not self.reading and chapters.state(self.id) ~= "reading" then
     local old = self.chapters.chapters and self.chapters.head ~= (self.mr.tree or self.mr.head)
