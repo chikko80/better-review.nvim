@@ -6041,6 +6041,35 @@ test("u takes back the last marks, one step for each key press", function()
   done("undo_marks")
 end)
 
+test("S resets the review: all marks go, and u brings them back", function()
+  local view = local_review("reset", { ["a.lua"] = "one\n", ["b.lua"] = "one\n" }, { ["a.lua"] = "two\n", ["b.lua"] = "two\n" })
+  local store, id = require("better-review.store"), view.review.id
+  local select, confirm, answer, offered = vim.ui.select, vim.fn.confirm, 2, nil
+  vim.fn.confirm = function() return answer end
+  vim.ui.select = function(items, _, cb)
+    offered = vim.iter(items):find(function(item) return vim.startswith(item[1], "Reset") end)
+    cb(offered)
+  end
+  local function reviewed() return vim.tbl_map(function(file) return file.reviewed end, view.files) end
+  keys("S")
+  eq(offered, nil) -- nothing to reset
+  keys("ggrr")
+  store.write(id, "reviewed", { head = "abc" }) -- as after an approval
+  local marks = store.read(id)
+  eq(reviewed(), { true, true })
+  keys("S") -- No
+  eq({ offered ~= nil, reviewed() }, { true, { true, true } })
+  answer = 1
+  keys("S")
+  eq({ reviewed(), store.read(id), store.read(id, "reviewed"), view:file().path }, { { false, false }, {}, {}, "a.lua" })
+  assert(list_text():find("reviewed: 0 of 2", 1, true), list_text())
+  keys("u")
+  eq({ reviewed(), store.read(id), store.read(id, "reviewed").head }, { { true, true }, marks, "abc" })
+  assert(list_text():find("ALL 2 REVIEWED", 1, true), list_text())
+  vim.ui.select, vim.fn.confirm = select, confirm
+  done("reset_marks")
+end)
+
 test("warnings: what is found, and what is only moved or changed", function()
   for _, language in ipairs({ "rust", "python" }) do
     if not pcall(vim.treesitter.language.inspect, language) and not vim.treesitter.language.add(language) then

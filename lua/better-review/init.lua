@@ -289,6 +289,22 @@ function Review:undo_mark()
   vim.notify(("Took back the last marks, in %d file%s"):format(count, count == 1 and "" or "s"))
 end
 
+---Takes away all marks, also those for older commits. undo_mark() brings them back.
+function Review:reset()
+  local view = self.view
+  local step = view:remember(view.files)
+  step.marks, step.reviewed = store.read(self.id), store.read(self.id, "reviewed")
+  store.write(self.id, nil, vim.empty_dict())
+  store.write(self.id, "reviewed", vim.empty_dict())
+  table.insert(self.steps, step)
+  view.revealed = {}
+  self:show_files(view.files, self.shown)
+  if view.visible[1] then
+    view:go_to_file(view.visible[1])
+  end
+  vim.notify(("All marks are gone. %s brings them back"):format(keymap.show("undo_mark")))
+end
+
 function Review:fail(err)
   if #self.view.files == 0 then
     self.view:show({}, (self.against and "Cannot show the local changes: " or "Cannot show this " .. self.forge.what .. ": ") .. err)
@@ -1120,6 +1136,16 @@ function Review:finish()
         end)
       end)
     end
+  end
+  if self.shown and (next(store.read(self.id)) or store.read(self.id, "reviewed").head) then
+    offer("Reset the review: take away all my marks", function()
+      local count = #vim.tbl_filter(function(file)
+        return file.reviewed and not file.skipped
+      end, self.view.files)
+      if vim.fn.confirm(("Take away all your marks? %d file%s reviewed. Comments stay"):format(count, count == 1 and " is" or "s are"), "&Yes\n&No", 2) == 1 then
+        self:reset()
+      end
+    end)
   end
   if self.whole then
     offer("Start over: delete all comments, take out all files", function()
