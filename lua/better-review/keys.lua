@@ -11,8 +11,7 @@ local defaults = {
   next_in_stack = "]s", prev_in_stack = "[s",
   next_warning = "]w", prev_warning = "[w",
   open = "<CR>", fold = "za", reviewed = "r", reviewed_change = "m", reviewed_same = "M", undo_mark = "u",
-  comment = "c", comment_all = "C", answer = "a", delete_comment = "dd", resolve = "x", list_comments = "A",
-  ask = "a", -- with lines selected; `answer` asks about the file or everything where no comment is
+  comment = "c", comment_all = "C", ask = "a", delete_comment = "dd", resolve = "x", list_comments = "A",
   start_review = "R", send = "S",
   definition = "gd", back = "<C-o>",
   session = "gs", -- also in the list of merge requests

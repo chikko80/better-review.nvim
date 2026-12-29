@@ -13,7 +13,7 @@ M.names = {
   next_in_stack = "merge request in the stack", prev_in_stack = "merge request in the stack",
   next_warning = "warning", prev_warning = "warning",
   open = "open / unfold", fold = "close this file", reviewed = "mark file", reviewed_change = "mark change", reviewed_same = "mark all changes like this", undo_mark = "undo mark",
-  comment = "comment", comment_all = "comment on everything", answer = "answer / ask Claude", delete_comment = "delete comment", resolve = "resolve comment", list_comments = "all comments",
+  comment = "comment", comment_all = "comment on everything", delete_comment = "delete comment", resolve = "resolve comment", list_comments = "all comments",
   ask = "ask Claude",
   start_review = "start / end a review", send = "send, agent, approve",
   definition = "definition", back = "go back",
@@ -82,7 +82,7 @@ end
 ---@type { [1]: string, [2]: string[] }[] title, actions; the ones of a pair come next first
 local GROUPS = {
   { "Mark as reviewed", { "reviewed_change", "reviewed", "reviewed_same", "undo_mark" } },
-  { "Comments", { "comment", "comment_all", "answer", "ask", "delete_comment", "resolve", "list_comments", "start_review", "send" } },
+  { "Comments", { "comment", "comment_all", "ask", "delete_comment", "resolve", "list_comments", "start_review", "send" } },
   { "Next / previous", { "next_file", "prev_file", "next_change", "prev_change", "next_unreviewed", "prev_unreviewed", "next_comment", "prev_comment", "next_warning", "prev_warning", "next_commit", "prev_commit", "next_in_stack", "prev_in_stack" } },
   { "Go to", { "definition", "back", "session", "commits", "commit_leave", "description", "switch_window" } },
   { "Commits", { "commit_toggle", "commit_only", "commit_all" } },

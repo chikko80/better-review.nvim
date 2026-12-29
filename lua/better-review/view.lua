@@ -2881,7 +2881,7 @@ function View:close()
 end
 
 -- The others are about the code under the cursor, or mark it
-local CHAT_KEYS = { open = true, answer = true, send = true, switch_window = true, close = true, help = true, toggle_chat = true, toggle_map = true, toggle_commits = true, toggle_one_column = true }
+local CHAT_KEYS = { open = true, ask = true, send = true, switch_window = true, close = true, help = true, toggle_chat = true, toggle_map = true, toggle_commits = true, toggle_one_column = true }
 
 ---Opens a review with nothing in it yet, in the current window.
 ---@param title string

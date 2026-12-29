@@ -6,7 +6,7 @@ local store = require("better-review.store")
 local M = {}
 
 ---@class review.Question
----@field where string? path and lines, or that it is about everything; nil: goes on with what was said
+---@field where string? what was selected: path and lines, or a comment
 ---@field path string?
 ---@field side "old"|"new"|nil
 ---@field line integer?
@@ -19,7 +19,6 @@ local M = {}
 ---@field id string of the review
 ---@field session string? of Claude Code
 ---@field head string? what the session knows is from this commit
----@field known table<string, true> files whose changes it has, and "description"
 ---@field questions review.Question[]
 ---@field queue table[] those without an answer; the first one is being asked
 ---@field on_change fun(question: review.Question)? set while the review is open
@@ -39,15 +38,13 @@ function M.of(id)
         question.err = "it was stopped, ask again"
       end
     end
-    chats[id] = { id = id, session = saved.session, head = saved.head, known = saved.known or {}, questions = saved.questions or {}, queue = {} }
+    chats[id] = { id = id, session = saved.session, head = saved.head, questions = saved.questions or {}, queue = {} }
   end
   return chats[id]
 end
 
 local function save(chat)
-  store.write(chat.id, "chat", {
-    session = chat.session, head = chat.head, known = next(chat.known) and chat.known or vim.empty_dict(), questions = chat.questions,
-  })
+  store.write(chat.id, "chat", { session = chat.session, head = chat.head, questions = chat.questions })
 end
 
 ---Forgets all that was said
@@ -78,53 +75,42 @@ local function code(about)
   return table.concat(out, "\n")
 end
 
----What Claude has to know for a question about some lines
----@param known table<string, true>
-local function about_lines(where, about, known)
-  local file = about.file
-  local out = {
-    ("My question is about %s%s:"):format(where, about.side == "old" and not about.first and " of the old version, lines that may be removed now" or ""),
-    "```\n" .. code(about) .. "\n```",
-  }
-  if not file.whole and not known[file.path] then
-    known[file.path] = true
-    local diff = claude.changes(file)
-    table.insert(out, #diff < 50000 and "All changes of that file:\n\n```diff\n" .. diff .. "```" or "The changes of that file are too long to show here.")
+---What the user has selected: Claude knows the change already
+---@param about { file: table?, line: integer?, thread: table? } see View:commented
+local function place_of(where, about)
+  if about.thread then
+    local notes = vim.tbl_map(function(note)
+      return ("%s: %s"):format(note.author, note.body)
+    end, about.thread.notes)
+    return ("My question is about %s:\n\n%s"):format(where, table.concat(notes, "\n\n"))
+  elseif not about.line then
+    return ("My question is about the file %s."):format(where)
   end
-  return out
+  return ("My question is about %s%s:\n```\n%s\n```"):format(where,
+    about.side == "old" and not about.first and " of the old version, which may be removed now" or "", code(about))
 end
 
----The same for the whole change, or one file of it
----@param known table<string, true>
-local function about_files(where, about, known)
-  local files = about.files
-  if files[1] and files[1].whole then -- it can read them itself
-    return { "My question is about these files, read them first:\n\n" .. table.concat(vim.tbl_map(function(file)
-      return "- " .. file.path
-    end, files), "\n") }
+---@param job table see M.ask
+---@return string[]
+local function all_of(job)
+  if not job.whole then
+    return claude.about(job.files, job.description)
   end
-  local out = { ("My question is about %s."):format(about.file and "the file " .. where or where) }
-  local new = vim.tbl_filter(function(file)
-    return not known[file.path]
-  end, files)
-  vim.list_extend(out, claude.about(new, not known.description and about.description or nil))
-  known.description = true
-  for _, file in ipairs(new) do
-    known[file.path] = true
-  end
-  return out
+  return { "It is about these files, read them when you need them:\n\n" .. table.concat(vim.tbl_map(function(file)
+    return "- " .. file.path
+  end, job.files), "\n") }
 end
 
----@return string prompt
----@return table<string, true> known what the session knows after it
+---The whole change goes along once, then only the question and what is selected
+---@return string
 local function prompt_of(chat, job)
-  local question, about = job.question, job.about
-  local known, out = vim.deepcopy(chat.known), {}
+  local question, out = job.question, {}
   if not chat.session then
-    known = {}
     table.insert(out, (job.whole and "I am reading code, not a change of it." or ("I am reviewing a change: %s."):format(job.title))
-      .. " The code is in the current folder; look there for what you need. I will ask you one or more questions."
-      .. " Answer each one briefly, in markdown without tables. Name places in the code like `path/from/this/folder.lua:12`.")
+      .. " The code is in the current folder; look there for what you need. I will ask you one or more questions, and sometimes point at a place in the code."
+      .. " Answer each one briefly, in markdown without tables."
+      .. " Name places in the code like `path/from/this/folder.lua:12`.")
+    vim.list_extend(out, all_of(job))
     local before = {}
     for _, one in ipairs(chat.questions) do -- the session is gone, but not what was said
       if one.answer then
@@ -135,14 +121,14 @@ local function prompt_of(chat, job)
       table.insert(out, "This is what we said before:\n\n" .. table.concat(before, "\n\n"))
     end
   elseif chat.head ~= question.head then
-    known = {}
-    table.insert(out, "The code has changed since my last question. What you read before may be old, so look at it again.")
+    table.insert(out, "The code has changed since my last question. What you read before may be old. This is how it is now:")
+    vim.list_extend(out, all_of(job))
   end
-  if about then
-    vim.list_extend(out, about.files and about_files(question.where, about, known) or about_lines(question.where, about, known))
+  if job.about then
+    table.insert(out, place_of(question.where, job.about))
   end
   table.insert(out, "My question:\n\n" .. question.text)
-  return table.concat(out, "\n\n"), known
+  return table.concat(out, "\n\n")
 end
 
 local function ask_next(chat)
@@ -152,8 +138,7 @@ local function ask_next(chat)
   end
   chat.busy = true
   local question = job.question
-  local prompt, known = prompt_of(chat, job)
-  chat.process = claude.run(job.folder, prompt, nil, function(err, answer, session)
+  chat.process = claude.run(job.folder, prompt_of(chat, job), nil, function(err, answer, session)
     chat.busy, chat.process = false, nil
     if chat.gone then
       return
@@ -164,7 +149,7 @@ local function ask_next(chat)
     table.remove(chat.queue, 1)
     question.answer, question.err = answer, err
     if not err then
-      chat.session, chat.head, chat.known = session, question.head, known
+      chat.session, chat.head = session, question.head
     end
     save(chat)
     if chat.on_change then
@@ -178,8 +163,8 @@ end
 
 ---@param chat review.Chat
 ---@param question review.Question
----@param job { folder: string, title: string, whole: boolean?, about: table? } folder: Claude can read only what is in there;
----about: see View:commented; or { files, description } for the whole change, with `file` if it is only about that one
+---@param job { folder: string, title: string, description: string?, files: table[], whole: boolean?, about: table? } folder:
+---Claude can read only what is in there; about: what is selected, see View:commented
 function M.ask(chat, question, job)
   table.insert(chat.questions, question)
   table.insert(chat.queue, vim.tbl_extend("error", { question = question }, job))
@@ -220,9 +205,9 @@ function M.rows(chat, width, head, find)
     add(" " .. text .. ("─"):rep(math.max(0, width - 2 - vim.fn.strdisplaywidth(text))), "ReviewYellow")
     add("")
   end
-  local ask = require("better-review.keys").show("answer")
+  local ask = require("better-review.keys").show("ask")
   if #chat.questions == 0 then
-    for _, part in ipairs(require("better-review.threads").wrap(("No questions yet. %s asks Claude: about the lines you selected, on the name of a file about that file, in here about nothing special, and anywhere else about everything."):format(ask), math.max(10, width - 2))) do
+    for _, part in ipairs(require("better-review.threads").wrap(("No questions yet. %s asks Claude. It knows the whole change. To ask about some lines, a file or a comment, select them first (V)."):format(ask), math.max(10, width - 2))) do
       add(" " .. part, "ReviewMuted")
     end
     return rows

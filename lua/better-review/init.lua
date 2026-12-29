@@ -857,23 +857,17 @@ function Review:edit(note, text)
   })
 end
 
----Writes a comment, changes one of the user's, or answers one.
----@param answer boolean? answer, also if the comment is the user's own
-function Review:comment(answer)
-  if answer and vim.api.nvim_get_current_win() == self.view.win.chat then
-    return self:write_question("Ask Claude", {})
-  end
+---Writes a comment, changes one of the user's, or answers one of somebody else or an agent.
+function Review:comment()
   local about = self.view:commented()
-  if answer and not (about and about.thread) then
-    return self:ask(true, about and not about.line and about.file)
-  elseif not about then
+  if not about then
     return warn("Go to a line of code, the name of a file or a comment first")
   elseif about.thread and (about.thread.notes[1].sending or about.note and about.note.sending) then
     return warn(("This comment is still on its way to %s, try again in a second"):format(self.forge.name))
-  elseif not answer and about.note and about.note.edit then
+  elseif about.note and about.note.edit and require("better-review.agents").is_mine(about.note) then
     return self:edit(about.note)
   end
-  local draft, title = not answer and about.note and about.note.draft, nil
+  local draft, title = about.note and about.note.draft, nil
   if draft then
     title = "Change your comment"
   elseif about.thread then
@@ -1206,50 +1200,47 @@ function Review:finish()
   end)
 end
 
----Asks Claude about the selected lines, a file or the whole change. It can only read. The answer comes in the chat.
----@param all boolean? not about lines
----@param file table|false? only about this one
-function Review:ask(all, file)
+---Asks Claude, which knows the change. What is selected goes along: lines, the name of a file, a comment. It can only read. The answer comes in the chat.
+function Review:ask()
+  local view = self.view
   local about
-  if all then
-    about = self.full and { files = file and { file } or self.full, file = file, description = self.view.description }
-  else
-    about = self.view:commented()
+  if vim.fn.mode() ~= "n" then
+    about = view:commented()
+    if not about and vim.api.nvim_get_current_win() ~= view.win.chat then
+      return warn("Select lines of code, the name of a file or a comment")
+    end
   end
-  if not about and all then
-    return warn("Still loading, try again in a second")
-  elseif not all and not (about and about.line) then
-    return warn("Select lines of code first")
-  elseif all and self.whole and #self.full == 0 then
-    return warn("There are no files to ask about")
-  end
-  local where = file and file.path or all and self:everything()
-    or ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
-  self:write_question("Ask about " .. where, {
-    where = where, path = (file or about.file or {}).path, side = about.side, line = about.from or about.line,
-  }, about)
-end
-
----@param question table see chat.lua, without its text
----@param about table? nil: goes on with what was said
-function Review:write_question(title, question, about)
-  if not self.shown then
+  if not (self.shown and self.full) then
     return warn("Still loading, try again in a second")
   elseif not self.folder.path then
     return warn(self.folder.err or "The folder is still being prepared, try again in a second")
+  elseif self.whole and #self.full == 0 then
+    return warn("There are no files to ask about")
+  end
+  local question = {}
+  if about then
+    local on = about.thread or about
+    local path = about.thread and on.path or not about.thread and on.file.path or nil
+    local place = path and path .. (on.line and ":" .. require("better-review.threads").lines(on) or "")
+    question = {
+      where = about.thread and "the comment" .. (place and " on " .. place or "") or place,
+      path = path, side = on.side, line = on.from or on.line,
+    }
   end
   require("better-review.input").open({
-    title = title, enter = "ask",
+    title = "Ask Claude" .. (question.where and " · " .. question.where or ""), enter = "ask",
     save = function(text)
       if text == "" then
         return
       end
       question.text, question.head = text, self:chat_head()
       vim.schedule(function() -- the window of the question closes first
-        if not self.view.chat then
+        if not view.chat then
           self:toggle_chat()
         end
-        chat.ask(chat.of(self.id), question, { folder = self.folder.path, title = self.view.title, whole = self.whole, about = about })
+        chat.ask(chat.of(self.id), question, {
+          folder = self.folder.path, title = view.title, description = view.description, files = self.full, whole = self.whole, about = about,
+        })
         self:show_answer(question, true)
       end)
     end,
@@ -1276,7 +1267,7 @@ function Review:show_answer(question, is_new)
     view:show_question(question, is_new)
   end
   if not is_new and not (view.chat and view:on_screen()) then
-    vim.notify(("%s: %s. %s shows it"):format(question.err and "No answer" or "Answer ready", question.where or question.text:gsub("%s+", " "):sub(1, 40), keymap.show("toggle_chat")))
+    vim.notify(("%s: %s · %s shows it"):format(question.err and "No answer" or "Answer ready", question.where or question.text:gsub("%s+", " "):sub(1, 40), keymap.show("toggle_chat")))
   end
 end
 
@@ -1813,25 +1804,22 @@ keys = {
   end, "take back the last marks" },
   { { "n", "x" }, "comment", function(view)
     view.review:comment()
-  end, "comment; on a comment: change yours; on a file's name: on the file" },
+  end, "comment; on a comment: change yours, or answer; on a file's name: on the file" },
   { "n", "comment_all", function(view)
     view.review:comment_all()
   end, "comment on the whole merge or pull request, or all local changes" },
   { "n", "list_comments", function(view)
     view.review:list_comments()
   end, "list of all comments, goes to the one you pick" },
-  { "n", "answer", function(view)
-    view.review:comment(true)
-  end, "answer a comment, also your own; on a file's name: ask Claude about the file; anywhere else: about all of it" },
   { "n", "delete_comment", function(view)
     view.review:delete_comment()
   end, "delete your comment" },
   { "n", "resolve", function(view)
     view.review:toggle_resolved()
   end, "comment is resolved (folds it) / open again" },
-  { "x", "ask", function(view)
+  { { "n", "x" }, "ask", function(view)
     view.review:ask()
-  end, "ask Claude about the selected lines" },
+  end, "ask Claude about the change; with lines, a file's name or a comment selected: about that" },
   { "n", "start_review", function(view)
     view.review:toggle_reviewing()
   end, "start a review: comments wait until you send them; again: end it" },

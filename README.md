@@ -66,7 +66,7 @@ Claude only sorts and hints. It never marks anything as reviewed, never posts an
 ## Work with your agents
 
 - **[Hand over your comments](#agents)** (`S`): pick a running Claude Code session. The one that made the merge request is on top. It fixes the code, pushes, and answers below your comments. Resolving them is up to you.
-- **[Ask about the code](#chat-with-claude)** (`a`): about the selected lines, a file, or the whole merge request. The answers come in a chat next to the code, while you read on.
+- **[Ask about the code](#chat-with-claude)** (`a`): Claude knows the whole merge request, and you can point at lines. The answers come in a chat next to the code, while you read on.
 - **Go to the session** that made the merge request (`gs`).
 
 You don't need a merge request for that. `:Review local` shows [what your agent has just changed](#local-changes), and `:Review file` takes comments on [any file as it is](#whole-files). Nothing is posted:
@@ -81,7 +81,7 @@ You don't need a merge request for that. `:Review local` shows [what your agent 
 
 ![In a review: a question about selected lines, an answer to a comment, two new comments that wait until they are sent together, and the approval](https://github.com/user-attachments/assets/542baf69-df88-4fb6-aedf-a90d10383a56)
 
-Comment on one line (`c`) or several (`V`, then `c`), and answer others (`a`). Each one is posted right away, or you start a review (`R`) and send them together (`S`). The same menu approves and [merges](#can-it-be-merged), or says what is still in the way.
+Comment on one line (`c`) or several (`V`, then `c`), and answer others (`c` on their comment). Each one is posted right away, or you start a review (`R`) and send them together (`S`). The same menu approves and [merges](#can-it-be-merged), or says what is still in the way.
 
 ## Install
 
@@ -221,7 +221,7 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 - `\a` adds more files and goes there: with the picker of [snacks.nvim](https://github.com/folke/snacks.nvim) several at once (`Tab`), else one. `:Review file` in another file adds that one. `\d` takes the file under the cursor out, and asks first if it has comments.
 - There is one list of files per checkout. It stays, with its comments, until you take the files out, or start over with `S`. `:Review file` where no file is open shows it again.
 - `S` gives the comments to an [agent](#agents). It is told that they are about the code as it is and not about a change. Its answers come up below them.
-- `a` asks Claude, `gd` goes to a definition, `r` folds a file you are done with. The keys that are about changes, commits or a merge request only say that there are none.
+- `a` asks [Claude](#chat-with-claude), `gd` goes to a definition, `r` folds a file you are done with. The keys that are about changes, commits or a merge request only say that there are none.
 - Files count as they are on disk: save them first. If one changes there, it is shown again when you come back to the terminal tab, or with `:Review file`. The comments stay on their lines.
 - The files have to be in a git checkout.
 
@@ -252,14 +252,15 @@ The last line of the list, `+ New Claude session in a new tab`, starts one: in t
 
 - Only an idle session gets the message: anywhere else the text could answer a question of Claude's. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
 - If it does not work, your comments are still there.
-- Comments that are only here work like posted ones: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
+- Comments that are only here work like posted ones: `c` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
 
 ## Chat with Claude
 
 Ask while you read, and go on reading: the answers come in a chat on the right of the code.
 
-- `V`, then `a` asks about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` in the chat asks something without a place in the code. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files.
+- `a` asks. Claude knows the whole merge request, or all local changes: with the first question it gets the title, the description and the changes of all files. So the first answer to a big one takes longer, and the next ones are quicker.
+- To ask about a certain place, select it first: `V`, then `a` on one or more lines, on the name of a file, or on a comment. Without a selection only your question is sent.
 - `Enter` sends the question, and the cursor is back in the code. You can ask more at once: they wait in line. The chat opens by itself, `\i` closes and opens it. It takes the place of the [code map](#code-map).
 - `Enter` in the chat goes to the place in the code that the line names, like `src/cart.lua:12`, or to what the question was about.
 - There is one chat per review, and Claude remembers what was said in it. It goes on while the chat or the review is closed, and you are told when an answer is there. It is still there tomorrow. `S` starts a new one.
@@ -296,10 +297,9 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `m` | `reviewed_change` | the change under the cursor is reviewed: folds it to one line, and goes to the next one that is not; again: not reviewed. `Enter` on that line only shows it. Where no change is, `m` goes to the next one that is not reviewed. With the last change the whole file is reviewed, and until then the file list says how far you are, like `3/7`. A change with an open comment is not folded. When new commits change a reviewed file, only what is new in it is open. In the [code map](#code-map): the function under the cursor. This takes the place of vim's `m` for bookmarks |
 | `M` | `reviewed_same` | the same for this change and all that say the same, in all files, see [Less to read](#less-to-read). On the name of a file, also in the file list: all files of its type, like all `.md` files; if all of them are reviewed, it takes the marks away |
 | `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. |
-| `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
+| `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one, also of an agent: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
-| `a` | `answer` | answer a comment, also your own. On the name of a file, also in the file list: ask Claude about the file. In the [chat](#chat-with-claude): go on with it. Anywhere else: ask about the whole merge request |
-| `a` with lines selected | `ask` | ask Claude about them. So `ap` and the like do not work in visual mode, unless you change this key |
+| `a` | `ask` | [ask Claude](#chat-with-claude). It knows the whole merge request. With lines, the name of a file or a comment selected (`V`): about that. So `ap` and the like do not work in visual mode, unless you change this key |
 | `dd` | `delete_comment` | delete your comment, also if it is posted; asks first, `Enter` is yes |
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |

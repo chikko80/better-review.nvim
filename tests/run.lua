@@ -2509,7 +2509,7 @@ test("own comments on GitLab are changed there", function()
   end)
   assert(said("GitLab did not take the change"))
   keys("<Esc>")
-  for _, where in ipairs({ "gg/theirs<CR>c", "gg/mine<CR>a" }) do
+  for _, where in ipairs({ "gg/theirs<CR>c" }) do
     keys(where)
     eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), { "" })
     keys("<Esc>")
@@ -4638,7 +4638,9 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   eq(vim.api.nvim_get_current_win(), win) -- on with the review
   assert(shown():find("You · src/cart.lua:5", 1, true), shown())
   wait("answer", function() return shown():find("It is a line", 1, true) end)
-  assert(prompt():find("src/cart.lua:5", 1, true) and prompt():find("```\nline 50 changed\n", 1, true) and prompt():find("what is it?", 1, true) and prompt():find("All changes of that file", 1, true), prompt())
+  for _, part in ipairs({ "My question is about src/cart.lua:5", "```\nline 50 changed\n", "what is it?", "Changes of src/cart.lua", "Changes of src/added.lua", "+line 50 changed\n" }) do
+    assert(prompt():find(part, 1, true), part .. "\n" .. prompt())
+  end
   assert(args():find("--tools Read,Grep,Glob ", 1, true) and args():find("--safe-mode", 1, true) and args():find("--restricted", 1, true) and not args():find("--resume", 1, true), args())
 
   -- Opening it does not leave the code scrolled sideways
@@ -4656,7 +4658,7 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   ask("gg/^line 50 changed<CR>Va", "and this?")
   wait("answer", function() return shown():find("Second", 1, true) end)
   assert(args():find("--resume s1", 1, true) and args():find("--restricted", 1, true), args())
-  assert(not prompt():find("All changes of that file", 1, true) and not prompt():find("I am reviewing", 1, true), prompt())
+  assert(prompt():find("^My question is about src/cart.lua:5") and not prompt():find("Changes of ", 1, true) and not prompt():find("I am reviewing", 1, true), prompt())
 
   -- Enter goes to the place in the answer, or to what the question is about
   local function enter(text, col)
@@ -4687,12 +4689,12 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   claude("sleep 0.3; echo '" .. vim.json.encode({ result = "Slow", session_id = "s1" }) .. "'\n")
   ask("gg/^line 50 changed<CR>a", "is it safe?")
   ask("gg/^line 50 changed<CR>a", "really?")
-  assert(shown():find("Claude is reading", 1, true) and shown():find("waits for the one before", 1, true) and shown():find("You · the whole merge request", 1, true), shown())
+  assert(shown():find("Claude is reading", 1, true) and shown():find("waits for the one before", 1, true) and select(2, shown():gsub("You\n", "")) == 3, shown())
   messages = {}
   keys("\\i")
   eq({ view.win.chat, view.chat }, { nil, false })
   wait("both", function() return #vim.tbl_filter(function(one) return one.answer == "Slow" end, chat.of(id).questions) == 2 end)
-  assert(said("Answer ready: the whole merge request. \\i shows it"), vim.inspect(messages))
+  assert(said("Answer ready: is it safe? · \\i shows it"), vim.inspect(messages))
   keys("\\i")
   assert(view.win.chat and shown():find("Slow", 1, true), shown())
 
@@ -4714,7 +4716,7 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   answers("Fourth")
   ask("gg/^line 50 changed<CR>Va", "still?")
   wait("answer", function() return shown():find("Fourth", 1, true) end)
-  assert(prompt():find("The code has changed since my last question", 1, true) and prompt():find("All changes of that file", 1, true), prompt())
+  assert(prompt():find("The code has changed since my last question", 1, true) and prompt():find("Changes of src/cart.lua", 1, true), prompt())
   view.review.mr.head = mr_head
 
   -- The session is gone: a new one hears what was said
@@ -4745,20 +4747,29 @@ echo ']] .. vim.json.encode({ result = "Fifth", session_id = "s2" }) .. "'\n")
   assert(shown():find("No questions yet", 1, true), shown())
   eq({ #chat.of(id).questions, store.read(id, "chat") }, { 0, {} })
 
-  -- On the name of a file only about that one
+  -- On the name of a file, and on a comment
   answers("All fine")
   vim.fn.cursor(vim.fn.line("$"), 1)
   vim.fn.search("src/cart.lua.*\\[M\\]", "bw")
-  ask("a", "and this one?")
+  ask("Va", "and this one?")
   wait("answer", function() return shown():find("All fine", 1, true) end)
-  assert(prompt():find("about the file src/cart.lua.", 1, true) and select(2, prompt():gsub("Changes of ", "")) == 1, prompt())
+  assert(prompt():find("My question is about the file src/cart.lua.", 1, true), prompt())
+  view.commented = function()
+    vim.cmd("normal! \27")
+    return { thread = { path = "src/cart.lua", side = "new", line = 52, notes = { { author = "Ann", body = "is this fast?" }, { author = "Bob", body = "no" } } } }
+  end
+  answers("It is slow")
+  ask("Va", "who is right?")
+  view.commented = nil
+  wait("answer", function() return shown():find("It is slow", 1, true) end)
+  eq(prompt(), "My question is about the comment on src/cart.lua:52:\n\nAnn: is this fast?\n\nBob: no\n\nMy question:\n\nwho is right?")
   chat.clear(id)
   view.review:watch_chat()
   -- What is too long is only named
   local long = { path = "long.lua", old_path = "long.lua", old_lines = {}, new_lines = { ("x"):rep(200001) } }
   local small = { path = "b.lua", old_path = "a.lua", old_lines = { "1" }, new_lines = { "2" } }
   local other = chat.of("other")
-  chat.ask(other, { where = "all", text = "why?" }, { folder = temp, title = "T", about = { files = { long, small, { path = "p.png", binary = true } }, description = "About carts" } })
+  chat.ask(other, { text = "why?" }, { folder = temp, title = "T", files = { long, small, { path = "p.png", binary = true } }, description = "About carts" })
   wait("answer", function() return other.questions[1].answer end)
   assert(prompt():find("Its description:\n\nAbout carts", 1, true) and prompt():find("Changes of b.lua (before: a.lua)", 1, true), #prompt())
   assert(prompt():find("not shown here:\n\n- long.lua\n- p.png\n", 1, true) and #prompt() < 2000, #prompt())
@@ -5102,7 +5113,7 @@ test("keys: the defaults, own ones, turned off, and one that was a default of so
   reopen({ resolve = { "X", "<leader>x" }, list_comments = false, reviewed = "a", toggle_spaces = "\\s", nonsense = "k" })
   assert(said("there is no nonsense"))
   eq({ does("X"), does("\\x"), does("x"), does("A") }, { "comment is resolved (folds it) / open again", "comment is resolved (folds it) / open again" })
-  eq({ does("a"), does("a", "x") }, { "file or folder is reviewed / not reviewed", "ask Claude about the selected lines" })
+  eq({ does("a"), does("a", "x") }, { "file or folder is reviewed / not reviewed", "ask Claude about the change; with lines, a file's name or a comment selected: about that" })
   eq({ does("\\s"), does("\\w") }, { "ignore changes of spaces only / show them" })
   local keymap = require("better-review.keys")
   eq({ keymap.show("resolve"), keymap.show("list_comments"), keymap.show("list_merge"), keymap.show("toggle_spaces") }, { "X", "(no key)", "Ctrl-Shift-m", "\\s" })
@@ -5353,7 +5364,7 @@ on_github("a review from start to end", function()
   assert(list_text():find("#5 Better cart", 1, true) and list_text():find("merge: ◆ 1 thread", 1, true), list_text()) -- the other one is optional
   assert(vim.g.ReviewOpen:find("https://github.com/acme/shop/pull/5", 1, true))
   assert(io.open(temp .. "/wt.log"):read("*a"):find("switch pr:5", 1, true))
-  keys("gg/why<CR>a")
+  keys("gg/why<CR>c")
   vim.api.nvim_buf_set_lines(0, 0, -1, false, { "because" })
   keys("<CR>")
   wait("posted", function() return said("Comment posted") end)
@@ -6406,7 +6417,7 @@ test(":Review file: whole files, with comments that stay until they are taken ou
   -- A question says that too
   write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo '{\"result\":\"All fine\",\"session_id\":\"s\"}'\n"):format(temp), true)
   local chat = require("better-review.chat")
-  for keys_, parts in pairs({ ["gg/^line 7$<CR>Vja"] = { "about a/one.lua:7-8", "```\nline 7\nline 8\n```" }, ["gg/^line 7$<CR>a"] = { "- a/one.lua\n- a/two_test.lua" } }) do
+  for keys_, parts in pairs({ ["gg/^line 7$<CR>Vja"] = { "My question is about a/one.lua:7-8", "```\nline 7\nline 8\n```" }, ["gg/^line 7$<CR>a"] = { "- a/one.lua\n- a/two_test.lua" } }) do
     keys(keys_)
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "why?" })
     keys("<CR>")
