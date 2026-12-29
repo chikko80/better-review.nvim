@@ -10,15 +10,18 @@
 
 **Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand your comments back to the agent that wrote it.
 
+**Built for fast code review with agents: Claude explains, you decide, your agent fixes.**
+
 **Works in any terminal, best in [Rex](https://www.superlogical.com/rex).**
 
 > **Actively developed.** I use it every day for my own reviews and keep improving it along the way, so expect new things often, and a small change here and there.
 
-![In Rex: a merge request is chapterized, a suspicious spot is checked with go to definition and gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/403c0443-7d54-40f0-af92-36df9dcc874f)
+![In Rex: a merge request is chapterized, Claude answers a question about a suspicious line in the chat, go to definition works meanwhile, the line gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/7a0ead95-e731-4755-b53c-1c34b53f03b6)
 
 - **[Chapterize](#chapterize)**: 40 changed files become a few chapters with a summary, and hints where a bug may be
 - **[Less to read](#read-less-understand-more)**: one key hides tests, docs, imports and comments, another one marks the same change in many files
 - **[Made for reading code](#made-for-reading-code)**: go to definition works right in the diff, in one long scroll, side by side or in one column
+- **[Ask while you read](#ask-while-you-read)**: Claude knows the whole merge request and answers in a chat next to the code
 - **[Works with your agents](#work-with-your-agents)**: a running Claude Code session gets your comments, fixes the code and answers below them
 - **[From the list to the merge](#from-the-list-to-the-merge)**: see what is ready in all your projects, comment, approve and merge, without a browser
 
@@ -43,7 +46,7 @@ Claude only sorts and hints. It never marks anything as reviewed, never posts an
 
 ## Read less, understand more
 
-![19 changed files: only real code, one column, the code map, the same change in five files marked at once, the next warning, and the menu of all keys](https://github.com/user-attachments/assets/0e547818-87c9-4f8d-8685-33e4b60fc2d2)
+![19 changed files: only real code, one column, the code map, the same change in five files marked at once, the next warning, and the menu of all keys](https://github.com/user-attachments/assets/6cb4b450-ca63-422f-ae76-77166ee0c283)
 
 - **[Only real code](#less-to-read)** (`\x`): hides tests, docs, imports and comments, and shows them again.
 - **[The same change in many files](#less-to-read)** (`M`): read it once, and mark all of them.
@@ -63,23 +66,35 @@ Claude only sorts and hints. It never marks anything as reviewed, never posts an
 - The description in a floating window (`D`), and a menu of all keys (`g?`).
 - It goes back to the line where you stopped, also after `:restart`.
 
+## Ask while you read
+
+![A question about selected lines, a second one that waits in line, both answers come in next to the code, Enter goes to the line that an answer names, and a question about the whole merge request](https://github.com/user-attachments/assets/d2fba82a-22e6-4b44-8d60-3f8f9d96352d)
+
+Something is unclear? Press `a` and ask. Claude knows the whole merge request.
+
+- **You read on**: the answer comes in a chat next to the code. You see what Claude does, like which file it reads, and can ask the next question already.
+- **Point at it**: select lines or a comment (`V`, then `a`), or press `a` on the name of a file.
+- **`Enter` on an answer** goes to the code it talks about.
+- **Vim's keys** work where you type, and the chat is still there tomorrow.
+
+Only you see the chat, and Claude can only read files. [More about the chat](#chat-with-claude)
+
 ## Work with your agents
 
 - **[Hand over your comments](#agents)** (`S`): pick a running Claude Code session. The one that made the merge request is on top. It fixes the code, pushes, and answers below your comments. Resolving them is up to you.
-- **[Ask about the code](#chat-with-claude)** (`a`): Claude knows the whole merge request, and you can point at lines. The answers come in a chat next to the code, while you read on.
 - **Go to the session** that made the merge request (`gs`).
 
 You don't need a merge request for that. `:Review local` shows [what your agent has just changed](#local-changes), and `:Review file` takes comments on [any file as it is](#whole-files). Nothing is posted:
 
-![Local changes get a comment, a Claude Code session fixes the code, and back in the review are its answer and only what is new](https://github.com/user-attachments/assets/a40cf5df-9593-40df-b791-6887394b4861)
+![Local changes get a comment, a Claude Code session fixes the code, and back in the review are its answer and only what is new](https://github.com/user-attachments/assets/af8cb314-809b-4fd4-af0b-44cbdc1bd396)
 
 ## From the list to the merge
 
-![The open merge requests below the Claude Code session that made them: filtered, three are chapterized at once, the merged ones, and an agent is told to rebase one with conflicts](https://github.com/user-attachments/assets/b478e718-69b2-44c4-a318-5551b38e5fb2)
+![The open merge requests below the Claude Code session that made them: filtered, three are chapterized at once, the merged ones, and an agent is told to rebase one with conflicts](https://github.com/user-attachments/assets/fefc3e9e-36d3-4b37-9c8c-93a9f2d5eba8)
 
 `:Review` lists the open merge requests: what is ready, what you have reviewed, and which session made it. `:Review all` does that for [all your projects](#all-projects), in Rex also as a popup. [Stacks](#stacks) stay together. `S` opens a menu: approve, merge, chapterize, tell an agent to rebase.
 
-![In a review: a question about selected lines, an answer to a comment, two new comments that wait until they are sent together, and the approval](https://github.com/user-attachments/assets/542baf69-df88-4fb6-aedf-a90d10383a56)
+![In a review: an answer to a comment, two new comments that wait until they are sent together, and the approval](https://github.com/user-attachments/assets/f63e0ba3-bdfa-4ab8-b50a-3a052f1d4362)
 
 Comment on one line (`c`) or several (`V`, then `c`), and answer others (`c` on their comment). Each one is posted right away, or you start a review (`R`) and send them together (`S`). The same menu approves and [merges](#can-it-be-merged), or says what is still in the way.
 
@@ -96,7 +111,7 @@ You need:
 Optional:
 
 - [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
-- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, a file or the whole merge request, [chapterizes](#chapters) the files, and the overview says which session made a merge request
+- [Claude Code](https://claude.com/claude-code): answers your questions in a [chat](#chat-with-claude), [chapterizes](#chapters) the files, and the overview says which session made a merge request
 - the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab; and [`:Review all`](#all-projects) knows which projects are open
 
 `:checkhealth better-review` says what is missing.
