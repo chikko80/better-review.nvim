@@ -489,7 +489,7 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 ### Can it be merged?
 
-Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens and when you come back to it; the open threads also change along with `x`.
+Above the file list, a bar says `✓ READY TO MERGE`, `✓ MERGED` or `✗ CLOSED`. Else `merge:` says what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens and when you come back to it; the open threads also change along with `x`.
 
 The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. `✓ approved` is there if somebody approved it, and `● 1 approval` if it needs more than that.
 

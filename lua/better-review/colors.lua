@@ -81,6 +81,7 @@ function M.setup()
     ReviewWarning = { fg = readable(mix(yellow, base, 0.75), base, text) },
     ReviewBadge = { fg = base, bg = yellow, bold = true },
     ReviewDone = { fg = base, bg = green, bold = true },
+    ReviewClosed = { fg = base, bg = red, bold = true },
     ReviewPart = { fg = base, bg = accent, bold = true },
     ReviewMuted = { fg = muted },
     ReviewUnfolded = { fg = mix(text, base, 0.6) },

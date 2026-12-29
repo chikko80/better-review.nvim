@@ -64,6 +64,25 @@ function M.lines(state, open, stacked)
   return #out > 0 and out or { BLOCKED[status] and { "" } or { "✓ ready", "ReviewGreen" } }
 end
 
+-- What is a bar above the file list, by the text of M.lines(). The rest stays quiet, or nothing would stand out.
+local BARS = {
+  ["◌ merged"] = { " ✓ MERGED ", "ReviewPart", bar = true },
+  ["◌ closed"] = { " ✗ CLOSED ", "ReviewClosed", bar = true },
+  ["✓ ready"] = { " ✓ READY TO MERGE ", "ReviewDone", bar = true },
+}
+
+---M.lines() for above the file list
+---@return { [1]: string, [2]: string, bar: boolean? }[]
+function M.info(state, open)
+  local lines = M.lines(state, open)
+  if BARS[lines[1][1]] then
+    return { BARS[lines[1][1]] }
+  end
+  return vim.tbl_map(function(line)
+    return { line[1], line[1] == "◌ draft" and "ReviewYellow" or line[2] }
+  end, lines)
+end
+
 ---@return boolean
 ---@return string why not
 function M.is_ready(state, open)

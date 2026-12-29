@@ -90,8 +90,8 @@ function Review:show_info()
     table.insert(self.view.info, 3, { ("session: %s, %s"):format(self.session.name, require("better-review.agents").status(self.session)[1]), "ReviewMuted" })
   end
   if self.merge and self.shown_fetch then -- else the open threads are not known yet
-    for i, problem in ipairs(require("better-review.merge").lines(self.merge, self:count_open())) do
-      table.insert(self.view.info, #self.view.info, { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
+    for i, problem in ipairs(require("better-review.merge").info(self.merge, self:count_open())) do
+      table.insert(self.view.info, #self.view.info, problem.bar and problem or { (i == 1 and "merge: " or "       ") .. problem[1], problem[2] })
     end
   end
   if self.place then

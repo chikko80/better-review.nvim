@@ -828,7 +828,7 @@ function View:render_files()
     end
     for _, text in ipairs(texts) do
       table.insert(lines, " " .. text)
-      table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
+      table.insert(marks, { #lines - 1, info.bar and 1 or 0, #lines[#lines], info[2] })
     end
     if bar ~= "" then
       marks[#marks - #texts + 1][2] = 1 + #bar -- the grey starts behind it

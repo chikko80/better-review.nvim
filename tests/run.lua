@@ -2525,6 +2525,9 @@ test("what keeps a merge request from being merged", function()
   eq(lines({ status = "not_approved" }), { "● approval missing" })
   eq(lines({ status = "locked_paths" }), { "● locked paths" })
   eq(lines({ status = "not_open", state = "merged" }, 3), { "◌ merged" })
+  local info = require("better-review.merge").info
+  eq(info({ status = "not_open", state = "closed" }, 0), { { " ✗ CLOSED ", "ReviewClosed", bar = true } })
+  eq(info({ status = "draft_status", state = "opened", draft = true }, 1), { { "◌ draft", "ReviewYellow" }, { "◆ 1 thread", "ReviewYellow" } })
 end)
 
 test("S merges from inside of a review, with the same checks as the list", function()
@@ -2564,7 +2567,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
 
   answer({ detailedMergeStatus = "DISCUSSIONS_NOT_RESOLVED" }) -- what it was before the last thread was resolved
   vim.cmd("Review 5")
-  wait("ready", function() return list_text():find("merge: ✓ ready", 1, true) end)
+  wait("ready", function() return list_text():find("✓ READY TO MERGE", 1, true) end)
   answer({})
   choose()
   eq(choices, { "Approve", "Merge" })
@@ -2584,7 +2587,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   wait("looked", function() return said("GitLab did not say who can approve it") end)
   answer({}, "merged")
   vim.cmd("Review 5")
-  wait("it says so", function() return list_text():find("merge: ◌ merged", 1, true) end)
+  wait("it says so", function() return list_text():find("✓ MERGED", 1, true) end)
   choose()
   eq(choices, { "Approve" }) -- nothing left to merge
   vim.ui.select, vim.fn.confirm = ui_select, confirm
@@ -2611,7 +2614,7 @@ test("x resolves a comment on GitLab and folds it, again opens it", function()
   discussion(true, true)
   keys("gg/why<CR>x")
   eq(line(), "✓ Ann: why?") -- at once, and the cursor stays on it
-  assert(list_text():find("merge: ✓ ready", 1, true), list_text())
+  assert(list_text():find("✓ READY TO MERGE", 1, true), list_text())
   keys("x")
   assert(said("Still telling GitLab"))
   wait("told", function() return #posts() == before + 1 end)
