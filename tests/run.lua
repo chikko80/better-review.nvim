@@ -5879,6 +5879,28 @@ test("changes of comments are hidden, but not those that do something", function
   local on = { "a.lua [M]", "⋯ 1 comment line hidden", "⋯ 3 comment lines hidden", "local l31 = 0 -- new", "---@diagnostic enable", "▶ b.lua [M] ✓ only comments · 2 changed lines", "c.lua [M]", "-- two two" }
   eq(shown_rows(view), on)
   eq({ #view:to_review(a), view.files[2].reviewed, view.files[3].reviewed }, { 2, true, false })
+  -- The bar of a change has no holes, in both halves, also not at a comment inside of it
+  local function holes()
+    local first, last = vim.fn.search("\\d comment lines hidden", "nw"), vim.fn.search("local l31 = 0 -- new", "nw")
+    assert(first > 0 and last > first)
+    vim.cmd("redraw")
+    local out = {}
+    for _, win in ipairs({ view.win.old, view.win.new }) do
+      for lnum = first - 1, last + 1 do
+        local text = vim.api.nvim_eval_statusline(vim.wo[win].statuscolumn, { winid = win, use_statuscol_lnum = lnum }).str
+        if (text:find("▌", 1, true) ~= nil) ~= (lnum >= first and lnum <= last) then
+          table.insert(out, { win == view.win.old and "old" or "new", lnum, text })
+        end
+      end
+    end
+    return out, last - first
+  end
+  eq({ holes() }, { {}, 1 })
+  view:set_threads(thread_at("a.lua", 33, false))
+  local found, long = holes()
+  eq(found, {})
+  assert(long > 2, long)
+  view:set_threads({})
   keys("gg)")
   eq(line(), "local l31 = 0 -- new")
   keys("m")

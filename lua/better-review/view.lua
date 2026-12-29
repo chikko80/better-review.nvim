@@ -254,7 +254,8 @@ api.nvim_set_decoration_provider(ns, {
   end,
 })
 
----'statuscolumn': line numbers of the file (in one column: the old and the new one), and a bar on changed lines
+---'statuscolumn': line numbers of the file (in one column: the old and the new one), and a bar along each change.
+---It has no holes, so one with hidden comments does not look like several. Grey where this half has no changed line.
 function M.numbers()
   local buf = api.nvim_win_get_buf(vim.g.statusline_winid)
   local view = by_buf[buf]
@@ -273,6 +274,8 @@ function M.numbers()
   local bar = " "
   if number and row.change then
     bar = side == "old" and "%#ReviewRed#▌" or "%#ReviewGreen#▌"
+  elseif row and row.key and (row.kind ~= "closed" or row.hidden) then
+    bar = "%#ReviewMuted#▌"
   end
   local span = view and view.spans[vim.v.lnum]
   span = span and span[view.one_column and "both" or side]
