@@ -819,15 +819,20 @@ function View:render_files()
     self.map_items = nil
   end
   for _, info in ipairs(self.info) do
-    local texts = { info[1] }
+    local texts, bar = { info[1] }, ""
     if info.counts and #self.files > 0 then
       local reviewed, total, left_out = self:count_reviewed(self.files, open)
-      texts[1] = ("reviewed: %d of %d%s%s"):format(reviewed, total, total > 0 and reviewed == total and " ✓" or "", hidden > left_out and (", %d hidden"):format(hidden - left_out) or "")
+      bar = total > 0 and reviewed == total and (" ✓ ALL %d REVIEWED "):format(total) or ""
+      texts[1] = (bar ~= "" and bar or ("reviewed: %d of %d"):format(reviewed, total)) .. (hidden > left_out and ("%s %d hidden"):format(bar ~= "" and "" or ",", hidden - left_out) or "")
       texts[2] = left_out > 0 and ("%d without real code (%s)"):format(left_out, require("better-review.keys").show("toggle_real_code")) or nil
     end
     for _, text in ipairs(texts) do
       table.insert(lines, " " .. text)
       table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
+    end
+    if bar ~= "" then
+      marks[#marks - #texts + 1][2] = 1 + #bar -- the grey starts behind it
+      table.insert(marks, { #lines - #texts, 1, 1 + #bar, "ReviewDone" })
     end
   end
   local with_risk = {}

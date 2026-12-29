@@ -5769,7 +5769,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   vim.g.review_fold_tests = true
   view.review:show_files(view.files, view.review.shown)
   keys("gg/▶ tests<CR><CR>") -- closed by its own setting, and opened
-  local function info() return list_text():match("reviewed:[^\n]*") end
+  local function info() return list_text():match("reviewed:[^\n]*") or list_text():match("✓ ALL[^\n]*") end
   local function hidden() return list_text():match("(%d+) without real code %(\\x%)") end
   local function texts() return vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false) end
   local function state() return { texts(), vim.deepcopy(view.opened), vim.deepcopy(view.folded), list_text(), view:badges() } end
@@ -5816,7 +5816,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   vim.api.nvim_set_current_win(view.win.files)
   vim.fn.search("src/", "w")
   keys("r") -- the folder: b.rs is in it, but nobody has seen that
-  eq({ info(), hidden() }, { "reviewed: 2 of 2 ✓", "3" })
+  eq({ info(), hidden() }, { "✓ ALL 2 REVIEWED ", "3" })
   vim.fn.search("a.rs", "w")
   keys("M") -- it takes the marks away, also only from those that are shown
   eq(info(), "reviewed: 0 of 2")
@@ -5826,7 +5826,7 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
 
   -- With reviewed files hidden too nothing is left, and it says why
   keys("zr")
-  eq({ info(), hidden() }, { "reviewed: 2 of 2 ✓, 2 hidden", "3" })
+  eq({ info(), hidden() }, { "✓ ALL 2 REVIEWED  2 hidden", "3" })
   assert(line():find("No real code left: only tests, docs, imports or comments (\\x shows them)", 1, true), line())
   keys("zr")
 
@@ -5834,7 +5834,9 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   assert(view:go_to_line("src/b.rs", 1, 0, "use b::B;") and line() == "use b::B;")
   eq(hidden(), "2")
   keys("m")
-  eq({ hidden(), info() }, { "2", "reviewed: 3 of 3 ✓, 1 hidden" })
+  eq({ hidden(), info() }, { "2", "✓ ALL 3 REVIEWED  1 hidden" })
+  local bar = vim.iter(vim.api.nvim_buf_get_extmarks(view.buf.files, -1, 0, -1, { details = true })):find(function(mark) return mark[4].hl_group == "ReviewDone" end)
+  eq(vim.api.nvim_buf_get_text(view.buf.files, bar[2], bar[3], bar[2], bar[4].end_col, {}), { " ✓ ALL 3 REVIEWED " })
 
   -- The other layouts, and a chapter with nothing to show
   for _, layout in ipairs({ view.toggle_one_column, view.toggle_one_file }) do
