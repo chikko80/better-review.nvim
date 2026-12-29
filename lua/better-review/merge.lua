@@ -2,7 +2,8 @@
 local forge_of = require("better-review.forge")
 local status = require("better-review.status")
 local M = {}
-local ALL = { draft = true, approval = true }
+local ALL = { draft = true, approval = true, pipeline = true }
+local RUNNING = "● pipeline running"
 
 -- GitLab names only the first problem it finds. Those not here have a line of their own below, or their name is shown.
 local STATUS = {
@@ -20,9 +21,9 @@ local BLOCKED = { merge_request_blocked = true, blocked_status = true }
 local PIPELINE = {
   failed = { "✗ pipeline failed", "ReviewRed" },
   canceled = { "✗ pipeline canceled", "ReviewRed" },
-  running = { "● pipeline running", "ReviewYellow" },
-  pending = { "● pipeline running", "ReviewYellow" },
-  created = { "● pipeline running", "ReviewYellow" },
+  running = { RUNNING, "ReviewYellow" },
+  pending = { RUNNING, "ReviewYellow" },
+  created = { RUNNING, "ReviewYellow" },
   checks_failed = { "✗ checks failed", "ReviewRed" }, -- of GitHub, like the next one
   checks_running = { "● checks running", "ReviewYellow" },
 }
@@ -32,7 +33,7 @@ function M.is_checking(state)
   return state.state == "opened" and CHECKING[state.status] == true
 end
 
----@param state { state: string, draft: boolean, conflicts: boolean, status: string?, pipeline: string?, by: string? }
+---@param state { state: string, draft: boolean, conflicts: boolean, status: string?, pipeline: string?, auto: boolean?, by: string? } auto: it is set to auto-merge
 ---@param open integer open threads
 ---@param stacked boolean? it waits for the one below it in the stack: that is normal, so it is not said
 ---@return { [1]: string, [2]: string }[] text and highlight group
@@ -43,6 +44,9 @@ function M.lines(state, open, stacked)
   local out = {}
   local function add(text, group)
     out[#out + 1] = { text, group or "ReviewYellow" }
+  end
+  if state.auto then
+    add("↻ auto-merge", "ReviewBlue")
   end
   if state.draft then
     add("◌ draft", "ReviewMuted")
@@ -93,24 +97,39 @@ function M.is_ready(state, open)
   end, lines), "  ")
 end
 
----What the user could do so that it can be merged: mark it as ready, approve it. Whether they may approve is asked before that, see M.run
----@return { draft: true?, approval: true? }? missing empty: it is ready; nil: something else is in the way
+---What the user could do so that it can be merged: mark it as ready, approve it, let GitLab wait for the pipeline. Whether they may approve is asked before that, see M.run
+---@return { draft: true?, approval: true?, pipeline: true? }? missing empty: it is ready; nil: something else is in the way
 function M.missing(repo, state, open)
   if M.is_ready(state, open) then
     return {}
   end
-  local missing = { draft = state.draft or nil, approval = state.status == "not_approved" and forge_of(repo).may_approve ~= nil or nil }
+  local lines, forge = M.lines(state, open), forge_of(repo)
+  local missing = {
+    draft = state.draft or nil, approval = state.status == "not_approved" and forge.may_approve ~= nil or nil,
+    pipeline = forge.auto_merge ~= nil and vim.iter(lines):any(function(line) return line[1] == RUNNING end) or nil,
+  }
   local count = vim.tbl_count(missing)
-  return state.state == "opened" and count > 0 and #M.lines(state, open) == count and missing or nil
+  return state.state == "opened" and count > 0 and #lines == count and missing or nil
+end
+
+---@return boolean whether it is set to auto-merge, and that can be canceled here
+local function is_auto(repo, state)
+  return state.state == "opened" and state.auto == true and forge_of(repo).cancel_auto_merge ~= nil
 end
 
 ---How the menus call it
 ---@return string text
 ---@return boolean possible
 function M.entry(repo, state, open)
+  if is_auto(repo, state) then
+    return "Cancel auto-merge", true
+  end
   local missing = M.missing(repo, state, open)
   if not missing then
     return ("Merge (not ready: %s)"):format(select(2, M.is_ready(state, open))), false
+  elseif missing.pipeline then
+    return (missing.draft and missing.approval and "Mark as ready, approve, and merge" or missing.draft and "Mark as ready, and merge"
+      or missing.approval and "Approve, and merge" or "Merge") .. " when the pipeline passes", true
   end
   return missing.draft and missing.approval and "Mark as ready, approve and merge" or missing.draft and "Mark as ready and merge"
     or missing.approval and "Approve and merge" or "Merge", true
@@ -119,7 +138,7 @@ end
 ---@param mr table? one of forge.open_mrs; nil: not in there
 ---@param head string the commit the user has seen
 ---@param say fun(message: string, level: integer) says why not
----@param allowed { draft: true?, approval: true? } this may be missing, the user does it
+---@param allowed { draft: true?, approval: true?, pipeline: true? } this may be missing, the user does it
 ---@return boolean
 local function can_merge(repo, name, mr, head, target, say, allowed)
   local why
@@ -129,7 +148,7 @@ local function can_merge(repo, name, mr, head, target, say, allowed)
     why = "has just changed: look at it again"
   else
     local missing = M.missing(repo, mr.merge, mr.open)
-    local ready = missing and (allowed.draft or not missing.draft) and (allowed.approval or not missing.approval)
+    local ready = missing and (allowed.draft or not missing.draft) and (allowed.approval or not missing.approval) and (allowed.pipeline or not missing.pipeline)
     why = not ready and "is not ready: " .. select(2, M.is_ready(mr.merge, mr.open)) or nil
   end
   if why then
@@ -159,21 +178,36 @@ function M.approve(repo, iid, head, done)
   end)
 end
 
----Asks, marks it as ready and approves it if that is missing, and merges it
----@param missing { draft: true?, approval: true? } the user is asked to do this too
-local function ask(repo, mr, reviewed, load, done, missing)
-  local forge = forge_of(repo)
-  local name = forge.sign .. mr.iid
-  local question = ("%s %s%s? This cannot be undone.%s\n%s %s"):format(
+---What ask() says
+---@return string question
+---@return string doing
+local function words(missing, name, target, method)
+  if missing.pipeline then
+    local steps = (missing.draft and missing.approval and "This is a draft and an approval is missing. Mark it as ready, approve it yourself, and let GitLab merge it"
+      or missing.draft and "This is a draft. Mark it as ready, and let GitLab merge it"
+      or missing.approval and "An approval is missing. Approve this yourself, and let GitLab merge it" or "Let GitLab merge this")
+    return ("%s into %s when the pipeline passes? If it has passed by now, it is merged right away."):format(steps, target), ("Setting auto-merge for %s…"):format(name)
+  end
+  return ("%s %s%s? This cannot be undone."):format(
     missing.draft and missing.approval and "This is a draft and an approval is missing. Mark it as ready, approve it yourself and merge it into"
       or missing.draft and "This is a draft. Mark it as ready and merge it into"
       or missing.approval and "An approval is missing. Approve this yourself and merge it into" or "Merge this into",
-    mr.target, mr.method and (" (%s)"):format(mr.method) or "", reviewed and "" or " You have not reviewed all of it.", name, mr.title)
+    target, method and (" (%s)"):format(method) or ""),
+    (missing.draft and missing.approval and "Marking %s as ready, approving and merging it…" or missing.draft and "Marking %s as ready and merging it…"
+      or missing.approval and "Approving and merging %s…" or "Merging %s…"):format(name)
+end
+
+---Asks, marks it as ready and approves it if that is missing, and merges it, or lets GitLab do that when the pipeline passes
+---@param missing { draft: true?, approval: true?, pipeline: true? } the user is asked to do this too
+local function ask(repo, mr, reviewed, load, done, missing)
+  local forge = forge_of(repo)
+  local name = forge.sign .. mr.iid
+  local question, doing = words(missing, name, mr.target, mr.method)
+  question = ("%s%s\n%s %s"):format(question, reviewed and "" or " You have not reviewed all of it.", name, mr.title)
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
     return
   end
-  local finish = status.start((missing.draft and missing.approval and "Marking %s as ready, approving and merging it…" or missing.draft and "Marking %s as ready and merging it…"
-    or missing.approval and "Approving and merging %s…" or "Merging %s…"):format(name), forge.name)
+  local finish = status.start(doing, forge.name)
   local allowed, did = vim.deepcopy(missing), {}
   local function fail(message, level)
     if #did > 0 then
@@ -190,6 +224,15 @@ local function ask(repo, mr, reviewed, load, done, missing)
       finish(("Merged %s into %s"):format(name, mr.target))
       done()
     end, method)
+  end
+  local function merge_later()
+    forge.auto_merge(repo, mr.iid, mr.head, function(err, merged)
+      if err then
+        return fail(("%s did not set auto-merge for %s: %s"):format(forge.name, name, err))
+      end
+      finish(merged and ("Merged %s into %s"):format(name, mr.target) or ("%s merges %s when the pipeline passes"):format(forge.name, name))
+      done()
+    end)
   end
   ---GitLab needs a moment until it counts what was done
   local function is_old(state)
@@ -226,6 +269,8 @@ local function ask(repo, mr, reviewed, load, done, missing)
           table.insert(did, #did > 0 and "approved it" or "Approved " .. name)
           go_on(10)
         end)
+      elseif left.pipeline then
+        merge_later()
       else
         merge(now.method)
       end
@@ -234,7 +279,25 @@ local function ask(repo, mr, reviewed, load, done, missing)
   go_on(1)
 end
 
----Merges one that is ready, or only is a draft or needs the user's approval, after asking
+---Asks, and takes it back that GitLab merges it when the pipeline passes
+local function cancel(repo, mr, done)
+  local forge = forge_of(repo)
+  local name = forge.sign .. mr.iid
+  if vim.fn.confirm(("%s is set to auto-merge. Cancel that?\n%s %s"):format(name, name, mr.title), "&Yes\n&No", 2) ~= 1 then
+    return
+  end
+  local finish = status.start(("Canceling auto-merge of %s…"):format(name), forge.name)
+  forge.cancel_auto_merge(repo, mr.iid, function(err)
+    if err then
+      finish(("Auto-merge of %s not canceled: %s"):format(name, err), vim.log.levels.ERROR)
+    else
+      finish(("%s is not merged by itself any more"):format(name))
+    end
+    done() -- also after an error: it may be merged already
+  end)
+end
+
+---Merges one that is ready, or only is a draft, needs the user's approval or waits for its pipeline, after asking. Cancels auto-merge if that is set
 ---@param mr table one of forge.open_mrs
 ---@param reviewed boolean the user has seen all of it
 ---@param load fun(cb: fun(err: string?, mrs: table[]?)) asks for the open ones again, `mr` may be old
@@ -243,7 +306,9 @@ end
 function M.run(repo, mr, reviewed, load, done, is_open)
   local forge = forge_of(repo)
   local name = forge.sign .. mr.iid
-  if not can_merge(repo, name, mr, mr.head, nil, vim.notify, ALL) then
+  if is_auto(repo, mr.merge) then
+    return cancel(repo, mr, done)
+  elseif not can_merge(repo, name, mr, mr.head, nil, vim.notify, ALL) then
     return
   end
   local missing = M.missing(repo, mr.merge, mr.open)
@@ -282,8 +347,11 @@ function M.run_from_review(repo, iid, head, reviewed, is_open, done)
       return finish(("Not merged, %s could not be checked: %s"):format(name, err), vim.log.levels.ERROR)
     end
     local mr = find(mrs, iid)
-    if can_merge(repo, name, mr, head, nil, finish, ALL) then
-      finish(name .. (M.is_ready(mr.merge, mr.open) and " can be merged" or mr.merge.draft and " is a draft" or " needs an approval"))
+    if mr and is_auto(repo, mr.merge) then
+      finish(name .. " is set to auto-merge")
+      return is_open() and cancel(repo, mr, done)
+    elseif can_merge(repo, name, mr, head, nil, finish, ALL) then
+      finish(name .. (M.is_ready(mr.merge, mr.open) and " can be merged" or mr.merge.draft and " is a draft" or mr.merge.status == "not_approved" and " needs an approval" or " waits for its pipeline"))
       if is_open() then
         M.run(repo, mr, reviewed, load, done, is_open)
       end

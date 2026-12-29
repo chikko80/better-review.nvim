@@ -368,7 +368,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Ctrl-d` | `list_hide_drafts` | hide the drafts, or show them again |
 | `Ctrl-t` | `list_closed` | the merged and closed merge requests, the last changed first, and back to the open ones. On GitLab they are what is not open of the 100 last changed in each project, on GitHub the last 100. The list is kept for 5 minutes, or until one of the open ones is merged or closed |
 | `Ctrl-Shift-d` | `list_draft` | ready, or a draft again |
-| `Ctrl-Shift-m` | `list_merge` | merge |
+| `Ctrl-Shift-m` | `list_merge` | merge; on GitLab also: when the pipeline passes, or cancel that |
 | `q` | `close` | back to the file before |
 
 ### Change the keys
@@ -530,7 +530,7 @@ After a merge, GitLab forgets which of the others can be merged, and only looks 
 
 `S` opens a menu for the merge request under the cursor: approve it, merge it, make it ready or a draft again, go to its Claude Code session. What is not possible yet says why, and is grey with the picker of snacks.nvim: approving needs that you have reviewed all of it. Two of them also have a key: `Ctrl-Shift-d` is draft or ready, `Ctrl-Shift-m` is merge. `Ctrl-d` hides all drafts, or shows them again (remembered, `hide_drafts`).
 
-Inside a review, merging is in the menu of `S`, which also says why it is not ready. Both ways only merge what is `✓ ready`, or what you can make ready. A draft with nothing else in the way: "Mark as ready and merge". On GitLab also one that waits for an approval that you may give: "Approve and merge", also if it is your own and the project allows that. After your yes it does all of it. If something else comes up on the way, it stops and says what it has done: a draft then stays marked as ready. They ask first, say if you have not reviewed all of it, and here `Enter` is no. Then it is checked once more that it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
+Inside a review, merging is in the menu of `S`, which also says why it is not ready. Both ways only merge what is `✓ ready`, or what you can make ready. A draft with nothing else in the way: "Mark as ready and merge". On GitLab also one that waits for an approval that you may give: "Approve and merge", also if it is your own and the project allows that. After your yes it does all of it. If something else comes up on the way, it stops and says what it has done: a draft then stays marked as ready. On GitLab, if the pipeline is still running: "Merge when the pipeline passes", also together with the two others. That is GitLab's auto-merge, so you can close nvim. The overview and the review then say `↻ auto-merge`, and the same key or menu cancels it. New commits cancel it too. They ask first, say if you have not reviewed all of it, and here `Enter` is no. Then it is checked once more that it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 
@@ -545,6 +545,7 @@ The same keys do the same things. Where GitHub has no such thing, the plugin doe
 | Resolve such a comment | resolved | hidden as "resolved". Nobody has to, so open ones do not count in `merge:` |
 | Delete the text somebody wrote when submitting a review | there is no such text | not possible, only changing or resolving it |
 | Approve your own | if the project allows it | not possible |
+| Merge when the pipeline passes | yes, see [above](#can-it-be-merged) | not yet, only when the checks are done |
 
 A project is on GitHub if its host is `github.com`, or starts with `github.` (GitHub Enterprise). If a checkout has a remote `upstream` on GitHub, its pull requests are used, because `origin` is your fork then. A review you started on the GitHub website and did not submit blocks new comments until you submit or discard it.
 

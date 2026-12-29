@@ -538,6 +538,64 @@ test("picks from the open merge requests", function()
   back()
   local bodies = vim.fn.readfile(temp .. "/posts.log")
   eq(vim.json.decode(bodies[#bodies]), { sha = "abc" })
+
+  -- The pipeline is running: GitLab merges it later
+  local function sent()
+    local all = vim.fn.readfile(temp .. "/posts.log")
+    return vim.json.decode(all[#all])
+  end
+  local later = { sha = "abc", auto_merge = true, merge_when_pipeline_succeeds = true }
+  local running = mr({ headPipeline = { status = "RUNNING" } }) -- the project does not ask for a pipeline
+  back = rights(0, true, true)
+  yes = 2
+  merge(running, running, "!5 needs no approval")
+  assert(asked:find("Let GitLab merge this into main when the pipeline passes?", 1, true), asked)
+  vim.wait(100)
+  eq(merges(), 4)
+  menu()
+  assert(vim.tbl_contains(offered, "Merge when the pipeline passes"), vim.inspect(offered))
+  yes = 1
+  merge(running, mr({ headPipeline = { status = "RUNNING" }, diffHeadSha = "newer" }), "has just changed")
+  merge(running, mr({ headPipeline = { status = "FAILED" } }), "not ready: ✗ pipeline failed")
+  eq(merges(), 4)
+  merge(running, running, "GitLab merges !5 when the pipeline passes")
+  eq({ merges(), sent() }, { 5, later })
+  merge(running, mr(), "Merged !5 into main") -- it has just passed
+  eq({ merges(), sent() }, { 6, { sha = "abc" } })
+  merge(mr(), running, "not ready: ● pipeline running") -- the user was not asked to wait
+  eq(merges(), 6)
+  back()
+  back = rights(1, true, true)
+  local both = mr({ detailedMergeStatus = "NOT_APPROVED", headPipeline = { status = "RUNNING" } })
+  merge(both, both, "Setting auto-merge for !5…")
+  assert(asked:find("Approve this yourself, and let GitLab merge it into main when", 1, true), asked)
+  wait("approved", function() return approvals() == before + 4 end)
+  eq(merges(), 6)
+  answer({ running })
+  wait("set", function() return said("GitLab merges !5 when the pipeline passes") end)
+  eq({ merges(), sent() }, { 7, later })
+  back()
+  local function cancels()
+    return #vim.tbl_filter(function(l) return l:find("/cancel_merge_when_pipeline_succeeds -X POST", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  local auto = mr({ detailedMergeStatus = "CI_STILL_RUNNING", headPipeline = { status = "RUNNING" }, autoMergeEnabled = true })
+  merge(auto, auto, "!5 is not merged by itself any more")
+  assert(asked:find("!5 is set to auto-merge. Cancel that?", 1, true), asked)
+  eq({ merges(), cancels() }, { 7, 1 })
+  yes = 2
+  answer({ auto })
+  vim.cmd("Review")
+  listed({ "    !5  ✓ reviewed  ↻ auto-merge  ● pipeline running  Better cart  (?)" })
+  menu()
+  assert(vim.tbl_contains(offered, "Cancel auto-merge"), vim.inspect(offered))
+  keys("<C-S-m>")
+  vim.wait(100)
+  eq(cancels(), 1)
+  local glab = io.open(temp .. "/bin/glab"):read("*a")
+  write(temp .. "/bin/glab", (glab:gsub("echo '{}'", "echo '{\"status\":\"error\"}'")), true)
+  yes = 1
+  merge(auto, auto, "Auto-merge of !5 not canceled: it is not set any more")
+  write(temp .. "/bin/glab", glab, true)
   store.write(id .. "5", "reviewed", vim.empty_dict())
   vim.fn.delete(temp .. "/posts.log")
   answer({ -- as before, for the next picks
@@ -2561,6 +2619,13 @@ test("what keeps a merge request from being merged", function()
   eq(lines({ status = "ci_must_pass" }), { "● pipeline must pass" })
   eq(lines({ status = "not_approved" }), { "● approval missing" })
   eq(lines({ status = "locked_paths" }), { "● locked paths" })
+  eq(lines({ status = "ci_still_running", pipeline = "running", auto = true }), { "↻ auto-merge", "● pipeline running" })
+  local missing, project = require("better-review.merge").missing, { host = "gitlab.example.com", path = "a/b" }
+  local running = { state = "opened", status = "ci_still_running", pipeline = "running" }
+  eq(missing(project, running, 0), { pipeline = true })
+  eq(missing(project, vim.tbl_extend("force", running, { draft = true, status = "draft_status" }), 0), { draft = true, pipeline = true })
+  eq(missing(project, running, 1), nil) -- an open thread
+  eq(missing({ host = "github.com", path = "a/b" }, { state = "opened", status = "ci_checks", pipeline = "checks_running" }, 0), nil)
   eq(lines({ status = "not_open", state = "merged" }, 3), { "◌ merged" })
   local info = require("better-review.merge").info
   eq(info({ status = "not_open", state = "closed" }, 0), { { " ✗ CLOSED ", "ReviewClosed", bar = true } })
@@ -2622,6 +2687,18 @@ test("S merges from inside of a review, with the same checks as the list", funct
   choose()
   eq(choices, { "Approve", "Approve and merge", "Chapterize" })
   wait("looked", function() return said("GitLab did not say who can approve it") end)
+  local waiting = { headPipeline = { status = "RUNNING" }, autoMergeEnabled = true }
+  answer(waiting)
+  local data = vim.json.decode(io.open(temp .. "/mr.json"):read("*a"))
+  data.merge_when_pipeline_succeeds, data.head_pipeline = true, { status = "running" }
+  write(temp .. "/mr.json", vim.json.encode(data))
+  vim.cmd("Review 5")
+  wait("auto-merge", function() return list_text():find("↻ auto-merge", 1, true) end)
+  asked = nil
+  choose()
+  eq(choices, { "Approve", "Cancel auto-merge", "Chapterize" })
+  wait("canceled", function() return said("!5 is not merged by itself any more") end)
+  assert(asked:find("Cancel that?", 1, true), asked)
   answer({}, "merged")
   vim.cmd("Review 5")
   wait("it says so", function() return list_text():find("✓ MERGED", 1, true) end)
@@ -6679,7 +6756,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve" or posted == project .. "/5/cancel_merge_when_pipeline_succeeds"
       or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
       or vim.startswith(call, "api projects/acme%2") and call:find("/merge_requests?state=opened&", 1, true) and vim.endswith(call, "&with_merge_status_recheck=true")
       or call:match("/merge_requests/3[0-3]$") or call:match("/merge_requests/3[0-3]/discussions%?per_page=100&page=1$") -- those in a stack

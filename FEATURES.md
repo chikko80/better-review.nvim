@@ -39,6 +39,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - 32: Send comments at once or together as a review, approve
 - 34: Switch a merge request between draft and ready, in the list (`Ctrl-Shift-d`)
 - Merge one that is ready, in the list (`Ctrl-Shift-m`) or in a review (`S`), not in tuicr's list
+- On GitLab: merge when the pipeline passes, or cancel that (same keys), not in tuicr's list
 - 3: Review local changes without a merge request (`:Review local`): all that is not in the default branch, committed or not
 - 35, 36: Give comments to a running agent, which fixes them and answers (`S`). Copying them as text is gone, this replaces it
 - In local changes: show only what changed since an agent was told, and look for changes when coming back to the tab (not in tuicr)

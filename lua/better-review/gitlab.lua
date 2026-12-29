@@ -39,7 +39,7 @@ function M.cache(repo, iid, mr)
 end
 
 local OPEN_MRS = "project(fullPath: $p%d) { mergeRequests(state: opened, sort: UPDATED_DESC, first: 100) { nodes { "
-  .. "iid title targetBranch sourceBranch sourceProjectId targetProjectId sourceBranchProtected draft conflicts detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
+  .. "iid title targetBranch sourceBranch sourceProjectId targetProjectId sourceBranchProtected draft conflicts autoMergeEnabled detailedMergeStatus diffHeadSha resolvableDiscussionsCount resolvedDiscussionsCount "
   .. "headPipeline { status } author { name } approved approvedBy { nodes { id } } } } }"
 -- Only what the list says about those that are not open: with the rest GitLab needs four times as long
 local CLOSED_MRS = "project(fullPath: $p%d) { mergeRequests(state: all, sort: UPDATED_DESC, first: 100) { nodes { iid title targetBranch state diffHeadSha author { name } } } }"
@@ -78,7 +78,7 @@ function M.open_mrs(repos, cb, closed)
             -- `approved` alone is also true if the project needs no approval and nobody gave one
             approvals = #(vim.tbl_get(mr, "approvedBy", "nodes") or {}), approved = mr.approved == true,
             merge = { -- see merge.lua
-              state = mr.state or "opened", draft = mr.draft == true, conflicts = mr.conflicts == true,
+              state = mr.state or "opened", draft = mr.draft == true, conflicts = mr.conflicts == true, auto = mr.autoMergeEnabled == true,
               status = mr.detailedMergeStatus and mr.detailedMergeStatus:lower(),
               pipeline = mr.headPipeline and mr.headPipeline.status and mr.headPipeline.status:lower(),
             },
@@ -213,7 +213,8 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge and M.approve are the only things that change something on GitLab.
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge, M.auto_merge, M.cancel_auto_merge and M.approve
+---are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?, id: string?) id of its thread
 function M.send(repo, iid, comment, cb)
@@ -270,6 +271,29 @@ function M.merge(repo, iid, head, cb)
   post(repo, endpoint_of(repo, iid, "/merge"), { sha = head }, cb, "PUT")
 end
 
+---Lets GitLab merge it when the pipeline passes. If it has passed already, it is merged now.
+---@param head string GitLab refuses if there are newer commits than this one
+---@param cb fun(err: string?, merged: boolean?)
+function M.auto_merge(repo, iid, head, cb)
+  -- Both names: before 17.11 GitLab only knows the second one, and without it would merge right away
+  post(repo, endpoint_of(repo, iid, "/merge"), { sha = head, auto_merge = true, merge_when_pipeline_succeeds = true }, function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "")
+    cb(err, ok and type(answer) == "table" and answer.state == "merged")
+  end, "PUT")
+end
+
+---@param cb fun(err: string?)
+function M.cancel_auto_merge(repo, iid, cb)
+  -- The old name: `cancel_auto_merge` only exists since GitLab 19.5
+  post(repo, endpoint_of(repo, iid, "/cancel_merge_when_pipeline_succeeds"), vim.empty_dict(), function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "")
+    if not err and ok and type(answer) == "table" and answer.status == "error" then
+      err = type(answer.message) == "string" and answer.message or "it is not set any more"
+    end
+    cb(err)
+  end)
+end
+
 ---@param head string GitLab refuses if there are newer commits than this one
 function M.approve(repo, iid, head, cb)
   post(repo, endpoint_of(repo, iid, "/approve"), { sha = head }, function(err)
@@ -318,7 +342,7 @@ function M.mr(repo, iid, cb)
     local mr = { title = data.title, description = data.description, base = refs.base_sha, start = refs.start_sha, head = refs.head_sha }
     M.cache(repo, iid, mr)
     mr.merge = { -- not saved: it changes all the time. See merge.lua
-      state = data.state or "opened", draft = data.draft == true, conflicts = data.has_conflicts == true,
+      state = data.state or "opened", draft = data.draft == true, conflicts = data.has_conflicts == true, auto = data.merge_when_pipeline_succeeds == true,
       status = data.detailed_merge_status, pipeline = data.head_pipeline and data.head_pipeline.status,
     }
     cb(nil, mr)
