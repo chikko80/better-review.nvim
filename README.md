@@ -531,3 +531,7 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 ```sh
 nvim --clean --headless -l tests/run.lua
 ```
+
+## Thanks
+
+To [tuicr](https://github.com/agavra/tuicr): the look of the review and many first ideas come from there. If you want a review tool that does not need Neovim, try it.
