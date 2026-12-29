@@ -73,11 +73,17 @@ function M.is_ready(state, open)
   end, lines), "  ")
 end
 
+---Whether only an approval is missing, and the user could give it. Whether they may is asked before that, see M.run
+function M.needs_approval(repo, state, open)
+  return forge_of(repo).may_approve ~= nil and state.state == "opened" and state.status == "not_approved" and #M.lines(state, open) == 1
+end
+
 ---@param mr table? one of forge.open_mrs; nil: not in there
 ---@param head string the commit the user has seen
 ---@param say fun(message: string, level: integer) says why not
+---@param approve_in table? repo: a missing approval is fine, the user gives it
 ---@return boolean
-local function can_merge(name, mr, head, target, say)
+local function can_merge(name, mr, head, target, say, approve_in)
   local why
   if not mr then
     why = "is not open any more"
@@ -85,6 +91,7 @@ local function can_merge(name, mr, head, target, say)
     why = "has just changed: look at it again"
   else
     local ready, lines = M.is_ready(mr.merge, mr.open)
+    ready = ready or approve_in ~= nil and M.needs_approval(approve_in, mr.merge, mr.open)
     why = not ready and "is not ready: " .. lines or nil
   end
   if why then
@@ -114,38 +121,86 @@ function M.approve(repo, iid, head, done)
   end)
 end
 
----Merges one that is ready, after asking
----@param mr table one of forge.open_mrs
----@param reviewed boolean the user has seen all of it
----@param load fun(cb: fun(err: string?, mrs: table[]?)) asks for the open ones again, `mr` may be old
----@param done fun() it is merged
-function M.run(repo, mr, reviewed, load, done)
+---Asks, approves it if that is missing, and merges it
+---@param approve boolean the user is asked to approve it too
+local function ask(repo, mr, reviewed, load, done, approve)
   local forge = forge_of(repo)
   local name = forge.sign .. mr.iid
-  if not can_merge(name, mr, mr.head, nil, vim.notify) then
-    return
-  end
-  local question = ("Merge this into %s%s? This cannot be undone.%s\n%s %s"):format(
+  local question = ("%s %s%s? This cannot be undone.%s\n%s %s"):format(
+    approve and "An approval is missing. Approve this yourself and merge it into" or "Merge this into",
     mr.target, mr.method and (" (%s)"):format(mr.method) or "", reviewed and "" or " You have not reviewed all of it.", name, mr.title)
   if vim.fn.confirm(question, "&Yes\n&No", 2) ~= 1 then -- a hasty Enter does nothing
     return
   end
-  local finish = status.start(("Merging %s…"):format(name), forge.name)
-  load(function(load_err, mrs)
-    if load_err then
-      return finish(("Not merged, %s could not be checked: %s"):format(name, load_err), vim.log.levels.ERROR)
-    end
-    local now = find(mrs, mr.iid)
-    if not can_merge(name, now, mr.head, mr.target, finish) then
-      return
-    end
+  local finish = status.start((approve and "Approving and merging %s…" or "Merging %s…"):format(name), forge.name)
+  local function merge(method)
     forge.merge(repo, mr.iid, mr.head, function(err)
       if err then
         return finish(("%s did not merge %s: %s"):format(forge.name, name, err), vim.log.levels.ERROR)
       end
       finish(("Merged %s into %s"):format(name, mr.target))
       done()
-    end, now.method)
+    end, method)
+  end
+  ---GitLab needs a moment until it counts the approval
+  local function merge_approved(tries)
+    load(function(err, mrs)
+      local now = not err and find(mrs, mr.iid) or nil
+      if tries > 1 and (err or now and (M.is_checking(now.merge) or now.merge.status == "not_approved")) then
+        return vim.defer_fn(function() merge_approved(tries - 1) end, 1000)
+      end
+      local function say(message, level)
+        finish(("Approved %s. %s"):format(name, message), level)
+      end
+      if err then
+        say(("Not merged, it could not be checked: %s"):format(err), vim.log.levels.ERROR)
+      elseif can_merge(name, now, mr.head, mr.target, say) then
+        merge(now.method)
+      end
+    end)
+  end
+  load(function(load_err, mrs)
+    if load_err then
+      return finish(("Not merged, %s could not be checked: %s"):format(name, load_err), vim.log.levels.ERROR)
+    end
+    local now = find(mrs, mr.iid)
+    if not can_merge(name, now, mr.head, mr.target, finish, approve and repo or nil) then
+      return
+    elseif M.is_ready(now.merge, now.open) then
+      return merge(now.method)
+    end
+    forge.approve(repo, mr.iid, mr.head, function(err)
+      if err then
+        return finish(("Not approved and not merged, %s: %s"):format(name, err), vim.log.levels.ERROR)
+      end
+      merge_approved(10)
+    end)
+  end)
+end
+
+---Merges one that is ready, or only needs the user's approval, after asking
+---@param mr table one of forge.open_mrs
+---@param reviewed boolean the user has seen all of it
+---@param load fun(cb: fun(err: string?, mrs: table[]?)) asks for the open ones again, `mr` may be old
+---@param done fun() it is merged
+---@param is_open (fun(): boolean)? whether the user is still there to be asked
+function M.run(repo, mr, reviewed, load, done, is_open)
+  local forge = forge_of(repo)
+  local name = forge.sign .. mr.iid
+  if not can_merge(name, mr, mr.head, nil, vim.notify, repo) then
+    return
+  elseif M.is_ready(mr.merge, mr.open) then
+    return ask(repo, mr, reviewed, load, done, false)
+  end
+  local finish = status.start(("Looking whether you can approve %s…"):format(name), forge.name)
+  forge.may_approve(repo, mr.iid, function(why_not)
+    if why_not then
+      return finish(("Not merged, %s: %s"):format(name, why_not), vim.log.levels.WARN)
+    end
+    finish(("You can approve %s"):format(name))
+    if not is_open or is_open() then
+      ask(repo, mr, reviewed, load, done, true)
+    end
   end)
 end
 
@@ -168,10 +223,10 @@ function M.run_from_review(repo, iid, head, reviewed, is_open, done)
       return finish(("Not merged, %s could not be checked: %s"):format(name, err), vim.log.levels.ERROR)
     end
     local mr = find(mrs, iid)
-    if can_merge(name, mr, head, nil, finish) then
-      finish(name .. " can be merged")
+    if can_merge(name, mr, head, nil, finish, repo) then
+      finish(name .. (M.is_ready(mr.merge, mr.open) and " can be merged" or " needs an approval"))
       if is_open() then
-        M.run(repo, mr, reviewed, load, done)
+        M.run(repo, mr, reviewed, load, done, is_open)
       end
     end
   end)

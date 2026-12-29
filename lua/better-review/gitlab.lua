@@ -277,6 +277,23 @@ function M.approve(repo, iid, head, cb)
   end)
 end
 
+local RIGHTS = "query($path: ID!, $iid: String!) { project(fullPath: $path) { mergeRequest(iid: $iid) { approvalsLeft userPermissions { canApprove canMerge } } } }"
+
+---Whether the user's approval is all it needs. Not part of the list: for four projects at once GitLab refuses that as too complex.
+---@param cb fun(why_not: string?)
+function M.may_approve(repo, iid, cb)
+  run({ "glab", "api", "graphql", "-f", "query=" .. RIGHTS, "-f", "path=" .. repo.path, "-f", "iid=" .. iid }, { cwd = repo.root }, function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "", { luanil = { object = true } })
+    local mr = not err and ok and vim.tbl_get(answer, "data", "project", "mergeRequest")
+    if not mr then
+      return cb(err or "GitLab did not say who can approve it")
+    end
+    local left, rights = mr.approvalsLeft or 0, mr.userPermissions or {}
+    cb(not rights.canMerge and "you are not allowed to merge it" or left > 1 and ("%d approvals are missing"):format(left)
+      or left == 1 and not rights.canApprove and "an approval is missing, and you cannot give it" or nil)
+  end)
+end
+
 ---Lets GitLab look again which open ones can be merged. It does that in the background, and only for those it does not know:
 ---all of them after a merge into their target. The list alone never makes it look.
 ---@param cb fun(err: string?) it has been asked, not: it is done

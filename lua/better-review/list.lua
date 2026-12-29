@@ -872,10 +872,11 @@ local function menu(row)
   local mr = row.mr
   local ready, why = require("better-review.merge").is_ready(mr.merge, mr.open)
   local why_not = unseen(row)
+  local approves = require("better-review.merge").needs_approval(row.project.repo, mr.merge, mr.open)
   local choices = { -- the third one: grey, it only says why not
     { "Open the review", open },
     { why_not and ("Approve (%s)"):format(why_not) or "Approve", approve, why_not ~= nil },
-    { ready and "Merge" or ("Merge (not ready: %s)"):format(why), merge, not ready },
+    { ready and "Merge" or approves and "Approve and merge" or ("Merge (not ready: %s)"):format(why), merge, not ready and not approves },
     { mr.merge.draft and "Mark as ready" or "Make it a draft", toggle_draft },
   }
   if agents.can_tell() then

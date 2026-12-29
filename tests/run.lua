@@ -447,6 +447,46 @@ test("picks from the open merge requests", function()
   yes = 1
   merge(mr(), mr(), "Merged !5 into main")
   eq(merges(), 1)
+
+  -- Only an approval is missing
+  local function rights(left, can_approve, can_merge)
+    local list = answer
+    answer = function(nodes)
+      write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = nodes } },
+        project = { mergeRequest = { approvalsLeft = left, userPermissions = { canApprove = can_approve, canMerge = can_merge } } } } }))
+    end
+    return function() answer = list end
+  end
+  local waits, before = mr({ detailedMergeStatus = "NOT_APPROVED" }), approvals()
+  for _, case in ipairs({ { 2, true, true, "2 approvals are missing" }, { 1, false, true, "you cannot give it" }, { 1, true, false, "not allowed to merge" } }) do
+    local back = rights(case[1], case[2], case[3])
+    merge(waits, waits, case[4])
+    eq(asked, nil)
+    back()
+  end
+  local back = rights(1, true, true)
+  merge(waits, mr({ detailedMergeStatus = "NOT_APPROVED", headPipeline = { status = "FAILED" } }), "not ready: ✗ pipeline failed")
+  assert(asked:find("Approve this yourself and merge it into main", 1, true), asked)
+  merge(mr(), waits, "not ready: ● approval missing") -- the user was not asked to approve it
+  yes = 2
+  merge(waits, waits, "You can approve !5")
+  vim.wait(100)
+  eq({ approvals(), merges() }, { before, 1 })
+  yes = 1
+  menu()
+  assert(vim.tbl_contains(offered, "Approve and merge"), vim.inspect(offered))
+  merge(waits, waits, "Approving and merging !5…")
+  wait("approved", function() return approvals() == before + 1 end)
+  eq(merges(), 1) -- GitLab does not count it yet
+  answer({ mr() })
+  wait("merged", function() return said("Merged !5 into main") end)
+  eq({ approvals(), merges() }, { before + 1, 2 })
+  merge(waits, waits, "Approving and merging !5…")
+  wait("approved", function() return approvals() == before + 2 end)
+  answer({ mr({ detailedMergeStatus = "NEED_REBASE" }) }) -- GitLab only says that after the approval
+  wait("not merged", function() return said("Approved !5. Not merged, !5 is not ready: ● needs a rebase") end)
+  eq(merges(), 2)
+  back()
   local bodies = vim.fn.readfile(temp .. "/posts.log")
   eq(vim.json.decode(bodies[#bodies]), { sha = "abc" })
   store.write(id .. "5", "reviewed", vim.empty_dict())
@@ -2467,7 +2507,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
     messages = {}
     vim.ui.select = function(items, _, cb)
       choices = vim.tbl_map(function(item) return item[1] end, items)
-      cb(vim.iter(items):find(function(item) return vim.startswith(item[1], "Merge") end))
+      cb(vim.iter(items):find(function(item) return item[1]:find("[Mm]erge") end))
     end
     keys("S")
   end
@@ -2499,6 +2539,12 @@ test("S merges from inside of a review, with the same checks as the list", funct
   choose()
   wait("merged", function() return said("Merged !5 into main") end)
   eq(merges(), before + 1)
+  answer({ detailedMergeStatus = "NOT_APPROVED" })
+  vim.cmd("Review 5")
+  wait("approval missing", function() return list_text():find("merge: ● approval missing", 1, true) end)
+  choose()
+  eq(choices, { "Approve", "Approve and merge" })
+  wait("looked", function() return said("GitLab did not say who can approve it") end)
   answer({}, "merged")
   vim.cmd("Review 5")
   wait("it says so", function() return list_text():find("merge: ◌ merged", 1, true) end)
