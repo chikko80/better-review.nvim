@@ -67,6 +67,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Mark all changes that [are the same](#less-to-read) in many files with one key (`M`), or all files of one type, like `.md`
 - Hide [changes of code comments](#less-to-read)
 - Close [tests](#less-to-read) to one line, to read the code first
+- Show [only real code](#less-to-read) (`\x`): one key hides tests, docs, imports and comments, and shows them again
 - Skip files that [were only moved](#less-to-read)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
@@ -306,6 +307,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\m` | `toggle_map` | the [code map](#code-map) in place of the file list; remembered |
 | `\p` | `toggle_chapters` | [chapters](#chapters): Claude sorts the files into the order to read them; again: folders |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
+| `\x` | `toggle_real_code` | only real code: hide tests, docs, imports and comments, or show them again, see [Less to read](#less-to-read); remembered |
 | `\/` | `toggle_comments` | hide changes of code comments, or show them, see [Less to read](#less-to-read); remembered |
 | `\t` | `toggle_tests` | close tests to one line, or show them, see [Less to read](#less-to-read); remembered |
 | `\f` | `toggle_moved_files` | files that were only moved count as reviewed, or not, see [Less to read](#less-to-read); remembered |
@@ -380,6 +382,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `map` | `false` | `true`: the [code map](#code-map) in place of the file list. `\m` switches it, and from then on its last choice counts. |
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
+| `real_code` | `false` | `true`: tests, docs, imports and comments are hidden, see [Less to read](#less-to-read). `\x` switches it, and from then on its last choice counts. |
 | `hide_comments` | `false` | `true`: changes of code comments are not shown, see [Less to read](#less-to-read). `\/` switches it, and from then on its last choice counts. |
 | `fold_tests` | `false` | `true`: tests are closed to one line, see [Less to read](#less-to-read). `\t` switches it, and from then on its last choice counts. |
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
@@ -445,6 +448,12 @@ If in doubt, the file is not marked either:
 
 The repeated changes always say so, the rest is off until you turn it on. The line of the box with the commits (without the box: the one above the code) has a word for each that is on, also for ignored spaces: ` spaces · comments · tests `.
 
+- **Only real code** (`real_code`, `\x`): one key for all that is not real code. `\x` again brings back exactly what was there before.
+  - A file is not shown if all its changes are tests, docs, imports, comments or empty lines. The file list says how many are hidden. One with an open thread stays, and one that a jump leads to (`gd`, a comment, a warning) comes back until it is reviewed, or until you press `\x` twice.
+  - In the other files, tests are one line, and so are comments and imports: `⋯ 3 import lines hidden`. `Enter` shows them. `]c` and `m` go past all of these.
+  - It only hides, and marks nothing as reviewed. What is hidden still counts: a file says `3/5` if you have read all its code, but not its imports and tests. `r` marks the whole file. `r` on a folder or a chapter and `M` leave out the hidden files. A change that is part code and part comment or import is one change, so `m` marks all of it.
+  - Docs are files like `.md`, `.rst` and `.adoc`, and names like `README` and `LICENSE`, also with `.txt`. Other `.txt` files are shown, as a program may read them.
+  - Imports are found with treesitter, for example in Rust, Python, TypeScript and JavaScript. What also exports (`pub use`, `export … from`) is real code, and so is a line that is only partly an import. Settings, lock files, generated files and SQL are shown as always. If in doubt, it is shown.
 - **Tests** (`fold_tests`, `\t`): test files start closed. In Rust, the changes in a `#[cfg(test)]` module are one line, also in a new file: `▶ tests · 5 changes · 120 changed lines`. `Enter` opens it. They are not reviewed by themselves: `m` on that line marks all of them, `r` the whole file. Test files are those in `test/` and `tests/`, and names like `cart_test.go`, `test_cart.py`, `cart.test.ts`, `cart_spec.rb` and `tests.rs`. Tests with an open comment stay open.
 - **Comments** (`hide_comments`, `\/`): lines that are only a code comment are left out of the changes, and one line says so: `⋯ 2 comment lines hidden`. `Enter` shows them. A change of nothing but comments does not have to be reviewed, and a file with only those is marked: `✓ only comments`. It is as careful as [above](#only-comments-changed): comments that do something stay, and in a file that treesitter does not understand nothing is hidden. A line of code with a comment behind it is always shown, and so is a line with an open comment of the review.
 - **The same change in many files** (`M`): behind a change that is there more than once it says `58× the same`. `M` marks it and all the others as reviewed, `M` again takes the marks away. It never happens by itself, because the same change can be right in one place and wrong in another. The same means the same removed and added lines, but for spaces. Generated files do not count.

@@ -30,7 +30,7 @@ end
 local SETTINGS = {
   "keys", "claude_config", "claude_command", "claude_model", "claude_effort", "projects", "rex_session",
   -- How it starts, each has a key to switch it
-  "one_file", "one_column", "map", "hide_reviewed", "hide_drafts", "hide_commits", "hide_comments", "fold_tests", "skip_moved_files", "ignore_space", "grey_unfolded",
+  "one_file", "one_column", "map", "hide_reviewed", "hide_drafts", "hide_commits", "real_code", "hide_comments", "fold_tests", "skip_moved_files", "ignore_space", "grey_unfolded",
 }
 
 ---Nobody has to call it. What was toggled last counts more, as with `vim.g.review_<name>`.
@@ -130,7 +130,9 @@ function Review:whole_mark(file, on)
   local changes = {}
   local lists = { self.view:changes(file) }
   if not on then
-    vim.list_extend(lists, { file.changes, diff.without_space(file).changes })
+    for _, changed in ipairs({ file, diff.without_space(file) }) do
+      vim.list_extend(lists, { changed.changes, tests.split(file, changed) }) -- tests may have been closed or open when they were marked
+    end
   end
   for _, list in ipairs(lists) do
     for _, change in ipairs(diff.name(file, list)) do
@@ -149,7 +151,7 @@ function Review:toggle_reviewed()
   end
   local files, which = self.view:folder()
   if #files == 0 then
-    return warn("There is no file here")
+    return warn(which and ("All files %s are hidden"):format(which) or "There is no file here")
   end
   self:toggle_files(files, nil, which) -- a closed folder does not show it
 end
@@ -251,7 +253,7 @@ function Review:mark(list)
   end, list))
   local before, reviewed = marks.set_all(self.id, list), store.read(self.id, "reviewed")
   for _, one in ipairs(list) do
-    self.view.revealed[one.file.path] = nil
+    self.view.revealed[one.file.path] = not one.file.reviewed and self.view.revealed[one.file.path] or nil -- else a test would go with its first mark
   end
   local noted = vim.iter(self.view.files):all(function(other)
     return other.reviewed
@@ -1501,7 +1503,7 @@ local open
 local ONLY_WHOLE = { add_file = true, remove_file = true }
 for _, action in ipairs({ "next_change", "prev_change", "next_warning", "prev_warning", "reviewed_change", "reviewed_same", "next_commit", "prev_commit",
   "commits", "toggle_commits", "next_in_stack", "prev_in_stack", "description", "session", "start_review", "toggle_one_column", "toggle_spaces",
-  "toggle_grey", "toggle_comments", "toggle_tests", "toggle_moved_files", "toggle_map", "toggle_chapters" }) do
+  "toggle_grey", "toggle_comments", "toggle_tests", "toggle_moved_files", "toggle_map", "toggle_chapters", "toggle_real_code" }) do
   ONLY_WHOLE[action] = false
 end
 
@@ -1707,6 +1709,11 @@ keys = {
     view:toggle_hide_reviewed()
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
+  { "n", "toggle_real_code", function(view)
+    view:toggle_real_code()
+    set("real_code", view.real_code)
+    vim.notify("Only real code: " .. (view.real_code and "on" or "off"))
+  end, "only real code: hide tests, docs, imports and comments / show them" },
   { "n", "toggle_comments", function(view)
     view.review:toggle_rule("hide_comments", "Hide changes of comments")
   end, "hide changes of code comments / show them" },

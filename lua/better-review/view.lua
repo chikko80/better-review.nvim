@@ -9,6 +9,7 @@ local menu = require("better-review.menu")
 local rows = require("better-review.rows")
 local risks = require("better-review.risks")
 local only_comments = require("better-review.only_comments")
+local real_code = require("better-review.real_code")
 local syntax = require("better-review.syntax")
 local tests = require("better-review.tests")
 local threads = require("better-review.threads")
@@ -20,6 +21,8 @@ local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
 local TITLE = "%!v:lua.require'better-review.view'.title()"
 local NUMBERS_WIDTH, BOTH_NUMBERS_WIDTH = 7, 13 -- of the number column, see M.numbers
+
+local REAL = "real " -- before the names in `opened` while only real code is shown
 
 local View = {}
 View.__index = View
@@ -378,7 +381,12 @@ end
 ---The changes that are shown, with their keys
 function View:changes(file)
   local changed = self:changed(file)
-  return diff.name(file, vim.g.review_fold_tests == true and tests.split(file, changed) or changed.changes)
+  return diff.name(file, (self.real_code or vim.g.review_fold_tests == true) and tests.split(file, changed) or changed.changes)
+end
+
+---Whether somebody has to read it. What is hidden as it is no real code counts: nobody has seen that.
+function View:is_to_read(file, change)
+  return vim.g.review_hide_comments ~= true or not (only_comments.lines(file, change) or {}).all
 end
 
 ---The changes that somebody has to read
@@ -386,11 +394,8 @@ end
 ---@return integer how many there are in all
 function View:to_review(file)
   local all = self:changes(file)
-  if vim.g.review_hide_comments ~= true then
-    return all, #all
-  end
   return vim.tbl_filter(function(change)
-    return not (only_comments.lines(file, change) or {}).all
+    return self:is_to_read(file, change)
   end, all), #all
 end
 
@@ -400,7 +405,7 @@ function View:find_same()
   local by_text = {}
   for _, file in ipairs(self.files) do
     for _, change in ipairs(diff.is_generated(file) and {} or self:to_review(file)) do
-      local hidden, text = vim.g.review_hide_comments == true and only_comments.lines(file, change), {}
+      local hidden, text = vim.g.review_hide_comments == true and (only_comments.lines(file, change) or {})[1], {}
       for _, side in ipairs({ "old", "new" }) do
         for line = change[side], change[side] + change[side .. "_n"] - 1 do
           if not (hidden and hidden[side][line]) then
@@ -447,13 +452,19 @@ function View:place_risks()
   end
 end
 
----@return { file: table, key: string }[]? nil if it is there only once
+---@return { file: table, key: string }[]? nil if it is there only once; files that are left out do not count
 function View:same_as(file, key)
   local list = self.same[file.path .. "\n" .. key]
+  if list and self.real_code then
+    list = vim.tbl_filter(function(one)
+      return not self:is_left_out(one.file)
+    end, list)
+  end
   return list and #list > 1 and list or nil
 end
 
-local RULES = { -- setting, and its word in the top line while it is on
+local RULES = { -- setting, and its word in the top line while it is on; the last ones are cut first
+  { "real_code", "real code" },
   { "ignore_space", "spaces" },
   { "hide_comments", "comments" },
   { "fold_tests", "tests" },
@@ -469,8 +480,8 @@ function View:badges(room)
   local words = {}
   for _, rule in ipairs(self.whole and {} or RULES) do -- they are about changes
     local on = vim.g["review_" .. rule[1]] == true
-    if rule[1] == "ignore_space" then
-      on = self.ignore_space
+    if rule[1] == "ignore_space" or rule[1] == "real_code" then
+      on = self[rule[1]]
     end
     table.insert(words, on and rule[2] or nil)
   end
@@ -635,7 +646,10 @@ local function chapter_items(view, width)
     local done = #vim.tbl_filter(function(file)
       return file.reviewed
     end, chapter.files)
-    local state = done == #chapter.files and "✓" or ("%d/%d%s"):format(done, #chapter.files, chapter.skim and " skim" or "")
+    local left_out = #vim.tbl_filter(function(file)
+      return view:is_left_out(file)
+    end, chapter.files)
+    local state = done == #chapter.files and "✓" or ("%d/%d%s%s"):format(done, #chapter.files, chapter.skim and " skim" or "", left_out > 0 and (", %d hidden"):format(left_out) or "")
     table.insert(items, { depth = 0, name = ("%d %s"):format(i, chapter.title), chapter = chapter, closed = closed, state = state, done = state == "✓" })
     if not closed then
       say(chapter.why, 1, chapter)
@@ -667,9 +681,15 @@ function View:open_threads()
   return open
 end
 
----Reviewed files are not shown if the user wants that, unless there is still an open thread or the user went to it
+---Reviewed files, and those without real code, are not shown if the user wants that, unless there is still an open thread or the user went to it
 function View:is_hidden(file, open)
-  return self.hide_reviewed and file.reviewed and not self.revealed[file.path] and not (open or self:open_threads())[file.path]
+  return (self.hide_reviewed and file.reviewed or self.real_code and not real_code.has_code(file, self:changed(file)))
+    and not self.revealed[file.path] and not (open or self:open_threads())[file.path]
+end
+
+---Whether it is hidden though the user has not reviewed it: no key may mark it then
+function View:is_left_out(file, open)
+  return self.real_code and not file.reviewed and self:is_hidden(file, open)
 end
 
 ---The file itself if it is shown, else the next one that is, or the last
@@ -710,6 +730,24 @@ function View:toggle_hide_reviewed()
   self:render(before)
 end
 
+---Hides all that is no real code, or shows it again. It has its own names in `opened`, so what the user had open before stays.
+function View:toggle_real_code()
+  self:save_position()
+  local before = self.rows[self.saved.lnum]
+  self.real_code, self.map_items = not self.real_code, nil
+  for _, file in ipairs(self.files) do
+    self.revealed[file.path] = file.reviewed and self.revealed[file.path] or nil
+    local opened = self.opened[file.path]
+    for what in pairs(type(opened) == "table" and opened or {}) do
+      opened[what] = not vim.startswith(what, REAL) and opened[what] or nil
+    end
+  end
+  self:find_same()
+  self:render_files()
+  self:render(before)
+  api.nvim__redraw({ winbar = true })
+end
+
 ---How many of its changes are reviewed: "3/7"; nil if none, or the whole file
 function View:progress(file)
   if file.reviewed or not next(file.marked or {}) then
@@ -731,6 +769,13 @@ function View:render_files()
     return not self:is_hidden(file, open)
   end, self.files)
   local hidden = #self.files - #self.visible
+  local before = #self.map_files
+  self.map_files = vim.tbl_filter(function(file)
+    return not self:is_left_out(file, open)
+  end, self.files)
+  if #self.map_files ~= before then
+    self.map_items = nil
+  end
   for _, info in ipairs(self.info) do
     table.insert(lines, " " .. info[1] .. (info.counts and hidden > 0 and (", %d hidden"):format(hidden) or ""))
     table.insert(marks, { #lines - 1, 0, #lines[#lines], info[2] })
@@ -816,7 +861,7 @@ function View:render_map(lines, marks)
     table.insert(lines, " " .. "Reading the code…")
     return table.insert(marks, { #lines - 1, 0, #lines[#lines], "ReviewMuted" })
   end
-  self.map_items = self.map_items or map.build(self.functions.functions, self.functions.others, self.files, function(file)
+  self.map_items = self.map_items or map.build(self.functions.functions, self.functions.others, self.map_files, function(file)
     return (self:changes(file))
   end)
   local win = self.win.files
@@ -1208,8 +1253,21 @@ function View:follow_cursor()
   end
 end
 
+---Reads the files one by one in the background, or the first toggle_real_code() would have to wait for all of them
+function View:read_ahead(files, i)
+  vim.defer_fn(function()
+    if files[i] and self.files == files and not self.closed then
+      real_code.has_code(files[i], self:changed(files[i]))
+      self:read_ahead(files, i + 1)
+    end
+  end, 10)
+end
+
 ---Shows other files, or a message while there are none; the cursor stays on the same line of code.
 function View:show(files, message)
+  if files ~= self.files and not self.whole then
+    self:read_ahead(files, 1)
+  end
   self.files, self.message, self.map_items = files, message, nil
   self:find_same()
   self:find_risks()
@@ -1242,6 +1300,24 @@ end
 
 function View:comment_width()
   return math.max(20, (self.win.files and api.nvim_win_get_width(self.win.new) or 80) - self:numbers_width() - 2)
+end
+
+---The lines of a change that are closed to one row for each kind: comments, and imports if only real code is asked for
+---@return { what: string, opens: string, old: table<integer, true>, new: table<integer, true> }[]? parts `all`: there is nothing else in the change
+function View:hidden_lines(file, change)
+  local parts = (self.real_code or vim.g.review_hide_comments == true) and only_comments.lines(file, change, self.real_code)
+  if not parts then
+    return
+  end
+  local out = {}
+  for _, part in ipairs(parts) do
+    local name = (self.real_code and REAL or "") .. part.what .. " " .. change.key
+    if not self:is_opened(file, name) then
+      table.insert(out, { what = part.what, opens = name, old = part.old, new = part.new })
+    end
+  end
+  out.all = parts.all and #out == #parts
+  return #out > 0 and out or nil
 end
 
 local closes = { fold_tests = "tests ", hide_comments = "comments " } -- setting -> how its names in `opened` start
@@ -1300,19 +1376,26 @@ function View:render(before)
       local list = self:same_as(file, change.key)
       return list and #list
     end,
-    comments = function(file, change)
-      return vim.g.review_hide_comments == true and not self:is_opened(file, "comments " .. change.key) and only_comments.lines(file, change) or nil
+    open = function(file, change)
+      return not (file.marked and file.marked[change.key]) and self:is_to_read(file, change)
+    end,
+    hidden = function(file, change)
+      return self:hidden_lines(file, change)
     end,
     tests = function(file, change)
-      local module = vim.g.review_fold_tests == true and tests.module(file, change)
-      local name = module and "tests " .. module
+      local module = (self.real_code or vim.g.review_fold_tests == true) and tests.module(file, change)
+      local name = module and (self.real_code and REAL or "") .. "tests " .. module
       return name and not self:is_opened(file, name) and name or nil
     end,
   })
   if self.message then
     self.all = { { kind = "note", text = "  " .. self.message:gsub("\n", " ") } }
   elseif #self.visible == 0 and #self.files > 0 then
-    table.insert(self.all, { kind = "note", text = ("  All files are reviewed and hidden (%s shows them)"):format(require("better-review.keys").show("toggle_reviewed_files")) })
+    local left_out = vim.iter(self.files):any(function(file)
+      return not (self.hide_reviewed and file.reviewed)
+    end)
+    local text = left_out and "  No real code left: only tests, docs, imports or comments (%s shows them)" or "  All files are reviewed and hidden (%s shows them)"
+    table.insert(self.all, { kind = "note", text = text:format(require("better-review.keys").show(left_out and "toggle_real_code" or "toggle_reviewed_files")) })
   end
   local count = {}
   for _, thread in ipairs(self.threads) do
@@ -1477,6 +1560,9 @@ local function is_to_review(list, i)
 end
 
 local function is_change(list, i)
+  if vim.startswith(list[i].opens or "", REAL) then -- closed tests, and the user wants only real code
+    return false
+  end
   local before = i - 1
   while list[before] and list[before].kind == "comment" do
     before = before - 1
@@ -1560,22 +1646,24 @@ function View:file()
   return row and row.file or item and item.file or nil
 end
 
----All files in the folder under the cursor in the file list, also in the folders in it, and those that are hidden
----or in the chapter
+---All files in the folder under the cursor in the file list, also in the folders in it, or in the chapter; those that are
+---reviewed and hidden too, but not those without real code while they are hidden
 ---@return table[] files none if there is no folder
 ---@return string? which "in src/"
 function View:folder()
   local item = not self.map and api.nvim_get_current_win() == self.win.files and self.items[api.nvim_win_get_cursor(0)[1]]
   if item and item.chapter then
-    return item.chapter.files, ('in "%s"'):format(item.chapter.title)
+    return vim.tbl_filter(function(file)
+      return not self:is_left_out(file)
+    end, item.chapter.files), ('in "%s"'):format(item.chapter.title)
   end
   local dir = item and item.dir or nil
   return dir and vim.tbl_filter(function(file)
-    return vim.startswith(file.path, dir .. "/")
+    return vim.startswith(file.path, dir .. "/") and not self:is_left_out(file)
   end, self.files) or {}, dir and ("in %s/"):format(dir)
 end
 
----All files of the same type as the one whose name is under the cursor, in the code or in the file list
+---All files of the same type as the one whose name is under the cursor, in the code or in the file list, but not those that are left out
 ---@return table[]? files nil if there is no name of a file
 ---@return string? type its ending like ".md", or the whole name if it has none
 function View:same_type()
@@ -1588,7 +1676,7 @@ function View:same_type()
     return name:match("%.[^.]+$") or name
   end
   return vim.tbl_filter(function(other)
-    return type_of(other) == type_of(file)
+    return type_of(other) == type_of(file) and not self:is_left_out(other)
   end, self.files), type_of(file)
 end
 
@@ -1657,7 +1745,7 @@ function View:marked(files, here)
   local first, following, passed
   for _, other in ipairs(self.files) do
     passed = passed or other == file
-    if not other.reviewed then
+    if not other.reviewed and not self:is_hidden(other, open) then
       first = first or other
       following = following or passed and other or nil
     end
@@ -2618,10 +2706,10 @@ end
 function M.open(title, keys, box_keys, whole)
   colors.setup()
   local self = setmetatable({
-    title = title, files = {}, visible = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, files = {}, visible = {}, map_files = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
-    ignore_space = vim.g.review_ignore_space ~= false,
+    ignore_space = vim.g.review_ignore_space ~= false, real_code = not whole and vim.g.review_real_code == true,
   }, View)
   for _, name in ipairs({ "files", "old", "new", "commits" }) do
     local buf = api.nvim_create_buf(name == "new", true)

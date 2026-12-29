@@ -52,6 +52,7 @@ It should answer one question: does reading a merge request in nvim feel good?
 - Warn about removed tests and checks, and about new `unwrap()`, `unsafe` and ignored warnings (`]w`), not in tuicr's list
 - Hide changes of code comments (the setting `hide_comments`), not in tuicr's list
 - Close tests to one line (the setting `fold_tests`), not in tuicr's list
+- Show only real code, without tests, docs, imports and comments (`\x`), not in tuicr's list
 - Skip files that were only moved (the setting `skip_moved_files`), not in tuicr's list
 - Resolve comments, and open them again (`x`), not in tuicr's list
 - Show the file under the cursor of the file list, not in tuicr's list

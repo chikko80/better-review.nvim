@@ -11,9 +11,10 @@ local M = {}
 ---@param ignore_space boolean? lines with other spaces only are not changed
 ---What is one row, unless there is an open thread in it. `changes`: those of a file, `marked`: whether one is reviewed and
 ---closed, `tests`: a name for the closed tests that one is in, if it is
----`comments`: the lines of a change that are only a comment, if those are hidden (see only_comments.lines)
+---`open`: whether one is still to be reviewed
+---`hidden`: the lines of a change that get one row for each kind, like comments (see View:hidden_lines)
 ---`same`: how many such changes there are in the review, if there are others
----@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?), comments: (fun(file: table, change: table): table?), same: (fun(file: table, change: table): integer?) }?
+---@param rules { changes: (fun(file: table): table[]), marked: (fun(file: table, change: table): boolean?), tests: (fun(file: table, change: table): string?), open: (fun(file: table, change: table): boolean), hidden: (fun(file: table, change: table): table[]?), same: (fun(file: table, change: table): integer?) }?
 function M.build(files, unfolded, folded, comments, one_column, ignore_space, rules)
   comments = comments or function()
     return {}
@@ -105,13 +106,15 @@ function M.build(files, unfolded, folded, comments, one_column, ignore_space, ru
     local old, new, next_change = 1, 1, 1
     local jumped -- over closed tests, maybe into or behind the next hunks
 
-    ---A row for the lines of a change that are only a comment, if those are hidden. One with an open thread is not.
+    ---A row for the lines of a change that are only a comment, or only an import. One with an open thread is not hidden.
+    ---@param part { what: string, opens: string, old: table<integer, true>, new: table<integer, true> }
+    ---@param all boolean? there is nothing else in the change
     ---@return table? lines that are not shown
-    local function push_comments(change, found)
+    local function push_hidden(change, part, all)
       local lines, at, threads, count = { old = {}, new = {} }, { old = change.old, old_n = 0, new = change.new, new_n = 0 }, {}, 0
       for _, side in ipairs({ "old", "new" }) do
         for line = change[side], change[side] + change[side .. "_n"] - 1 do
-          local inside = found[side][line] and threads_in({ old = line, old_n = side == "old" and 1 or 0, new = line, new_n = side == "new" and 1 or 0 })
+          local inside = part[side][line] and threads_in({ old = line, old_n = side == "old" and 1 or 0, new = line, new_n = side == "new" and 1 or 0 })
           if inside then
             lines[side][line], threads = true, vim.tbl_extend("force", threads, inside)
             if at[side .. "_n"] == 0 then
@@ -122,7 +125,7 @@ function M.build(files, unfolded, folded, comments, one_column, ignore_space, ru
         end
       end
       if count > 0 then
-        push_closed(threads, { what = "comments", at = at, hidden = lines, count = count, key = not found.all and change.key or nil, opens = "comments " .. change.key })
+        push_closed(threads, { what = part.what, at = at, hidden = lines, count = count, key = not all and change.key or nil, opens = part.opens })
         return lines
       end
     end
@@ -143,15 +146,13 @@ function M.build(files, unfolded, folded, comments, one_column, ignore_space, ru
       at.new_n = changes[last].new + changes[last].new_n - at.new
       local threads = threads_in(at)
       if threads then
-        local all, open, lines, only_comments = vim.list_slice(changes, next_change, last), nil, 0, true
+        local all, open, lines, only_hidden = vim.list_slice(changes, next_change, last), nil, 0, true
         for _, change in ipairs(all) do
           lines = lines + change.old_n + change.new_n
-          if not (rules.comments(file, change) or {}).all then
-            only_comments = false
-            open = open or not (file.marked and file.marked[change.key]) and change.key or nil
-          end
+          only_hidden = only_hidden and (rules.hidden(file, change) or {}).all
+          open = open or rules.open(file, change) and change.key or nil
         end
-        if only_comments then
+        if only_hidden then
           return -- those are hidden anyway
         end
         push_closed(threads, { what = "tests", at = at, changes = all, lines = lines, change = open ~= nil, key = open or first.key, opens = name })
@@ -180,18 +181,18 @@ function M.build(files, unfolded, folded, comments, one_column, ignore_space, ru
           -- goes on behind them
         elseif is_next then
           local top = #rows + 1
-          local found = rules and rules.comments(file, change)
+          local found = rules and rules.hidden(file, change)
           local threads = rules and not (found and found.all) and rules.marked(file, change) and threads_in(change)
           if threads then
             push_closed(threads, { what = "reviewed", at = change, key = change.key, opens = change.key })
           end
           local pairs_ = threads and {} or diff.pair(file, change)
-          local hidden = found and not threads and push_comments(change, found)
-          if hidden then
-            pairs_ = vim.iter(pairs_):map(function(pair)
+          for _, part in ipairs(not threads and found or {}) do
+            local hidden = push_hidden(change, part, found.all)
+            pairs_ = hidden and vim.iter(pairs_):map(function(pair)
               local left = { not hidden.old[pair[1]] and pair[1] or nil, not hidden.new[pair[2]] and pair[2] or nil }
               return next(left) and left or nil
-            end):totable()
+            end):totable() or pairs_
           end
           for _, side in ipairs(one_column and { "old", "new" } or {}) do
             for _, pair in ipairs(pairs_) do
@@ -205,7 +206,7 @@ function M.build(files, unfolded, folded, comments, one_column, ignore_space, ru
             push({ kind = "line", old = pair[1], new = pair[2], change = true, pair = pair, key = change.key })
           end
           if rows[top] then
-            rows[top].same = rules and rules.same(file, change)
+            rows[top].same = rules and not (found and found.all) and rules.same(file, change) or nil
           end
           old, new, next_change = old + change.old_n, new + change.new_n, next_change + 1
         else
@@ -259,8 +260,8 @@ function M.text(row, side)
     if row.what == "tests" then
       text = (row.change and "  ▶ tests" or "  ✓ tests reviewed") .. counted(#row.changes, "change") .. counted(row.lines, "changed line")
     end
-    if row.what == "comments" then
-      text = ("  ⋯ %d comment line%s hidden"):format(row.count, row.count == 1 and "" or "s")
+    if row.hidden then
+      text = ("  ⋯ %d %s line%s hidden"):format(row.count, row.what:sub(1, -2), row.count == 1 and "" or "s")
     end
     return text .. (row.comments and counted(row.comments, "comment") or "")
   elseif row.kind == "hunk" then
@@ -279,7 +280,7 @@ end
 function M.hides(row, side, line)
   if row.kind ~= "closed" or line == nil then
     return false
-  elseif row.what == "comments" then
+  elseif row.hidden then
     return row.hidden[side][line] == true
   end
   return row.at[side] <= line and line < row.at[side] + row.at[side .. "_n"]

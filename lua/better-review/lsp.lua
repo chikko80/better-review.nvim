@@ -27,6 +27,11 @@ local function before(a, b)
   return a.line < b.line or a.line == b.line and a.character < b.character
 end
 
+---@param kind string what treesitter calls a part of the code
+function M.is_import(kind)
+  return kind:find("^import") ~= nil or kind:find("use_declaration$") ~= nil -- Python, TypeScript, Java … or Rust, PHP
+end
+
 ---@return fun(path: string, line: integer, col: integer): boolean whether this place (line from 1, col from 0) is in an import,
 ---also one of several lines. It reads each file once. Always false if nvim has no parser for the language
 function M.import_finder()
@@ -41,7 +46,7 @@ function M.import_finder()
     end
     local node = roots[path] and roots[path]:named_descendant_for_range(line - 1, col, line - 1, col)
     while node do
-      if node:type():find("^import") or node:type():find("use_declaration$") then -- Python, TypeScript, Java … or Rust, PHP
+      if M.is_import(node:type()) then
         return true
       end
       node = node:parent()

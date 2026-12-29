@@ -22,7 +22,7 @@ M.names = {
   toggle_one_column = "side by side / one column", toggle_one_file = "one file only", toggle_reviewed_files = "reviewed files",
   toggle_spaces = "changes of spaces", toggle_grey = "unfolded code in grey", toggle_commits = "commits box",
   toggle_comments = "code comments", toggle_tests = "tests", toggle_moved_files = "files that only moved", toggle_map = "code map",
-  toggle_chapters = "chapters",
+  toggle_chapters = "chapters", toggle_real_code = "only real code",
   add_file = "add files", remove_file = "take this file out",
   commit_toggle = "add / remove commit", commit_only = "only this commit", commit_all = "all commits", commit_leave = "back to the code",
 }

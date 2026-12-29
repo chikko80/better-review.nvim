@@ -5457,6 +5457,209 @@ test("code map: m ticks off one function, deleted ones have a name, and how many
   vim.opt.rtp:remove(site)
 end)
 
+---@return boolean whether nvim has them now
+local function has_parsers(...)
+  for _, language in ipairs({ ... }) do
+    local parser = vim.fs.joinpath(user_data, "site", "parser", language .. ".so")
+    if not vim.uv.fs_stat(parser) then
+      io.write(("(no parser for %s, skipped) "):format(language))
+      return false
+    end
+    vim.treesitter.language.add(language, { path = parser })
+  end
+  return true
+end
+
+test("what is real code", function()
+  if not has_parsers("rust", "python") then
+    return
+  end
+  local real_code = require("better-review.real_code")
+  local function real(path, old, new, fields)
+    local file = vim.tbl_extend("force", { path = path, old_path = path, status = "M", old_lines = diff.lines(old), new_lines = diff.lines(new), hunks = {},
+      changes = vim.tbl_map(function(h)
+        return { old = h[2] == 0 and h[1] + 1 or h[1], old_n = h[2], new = h[4] == 0 and h[3] + 1 or h[3], new_n = h[4] }
+      end, vim.text.diff(old, new, { result_type = "indices" })) }, fields or {})
+    return real_code.has_code(file, file)
+  end
+  for _, path in ipairs({ "README", "docs/cart.md", "LICENSE.txt", "tests/cart.rs" }) do
+    eq({ path, real(path, "a\n", "b\n") }, { path, false })
+  end
+  for _, path in ipairs({ "requirements.txt", "CMakeLists.txt", "words.txt", "Cargo.lock", "Cargo.toml", "cart.sql", "a.unknown" }) do
+    eq({ path, real(path, "a = 1\n", "a = 2\n") }, { path, true })
+  end
+  eq(real("tests/cart.rs", "a\n", "b\n", { old_path = "src/cart.rs", status = "R" }), true) -- code that is gone from there
+  eq(real("src/cart.rs", "a", "a", { old_path = "src/old.rs", status = "R" }), true) -- nothing to go by
+  local rest = "fn a() {}\n\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\n"
+  local function rust(old, new) return real("src/cart.rs", old .. rest, new .. rest) end
+  eq(rust("use a;\n", "use a::{\n    // why\n    B,\n\n    C,\n};\n\n// two\nuse d;\n"), false)
+  eq(real("src/cart.rs", "use a;\n" .. rest, "use b;\n" .. rest:gsub("fn b", "fn c")), false) -- and a test
+  eq(rust("", "use a; // why\n"), true)
+  eq(rust("", "use a; fn c() {}\n"), true)
+  eq(rust("", "use a;\nfn c() {}\n"), true)
+  eq(rust("", "pub use a;\n"), true)
+  eq(rust("", "#[cfg(unix)]\nuse a;\n"), true)
+  eq(rust("", "// SAFETY: fine\n"), true)
+  eq(rust("", "use a::{;\n"), true) -- not understood
+  eq(rust('const A: &str = "a\nb";\n', 'const A: &str = "a\n\nb";\n'), true) -- an empty line in a string
+  eq(real("src/new.rs", "", "// new\nuse a;\n", { status = "A" }), false)
+  local function python(old, new) return real("cart.py", old .. "a = 1\n", new .. "a = 1\n") end
+  eq(python("import a\n", "from a import (\n    b,\n    c,\n)\nimport d.e as f\n"), false)
+  eq(python("import a\n", "import a; b = 1\n"), true)
+  eq(python("import a\n", "import a  # noqa\n"), true)
+end)
+
+test("only real code: hides the rest, marks nothing, and gives back what was there", function()
+  if not has_parsers("rust") then
+    return
+  end
+  local function code(first, last, in_test)
+    return "use a::A;\n" .. first .. "\nfn f() {\n    // one\n    " .. last .. ";\n}\n\nfn g() {}\n\nfn h() {}\n\nfn i() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() { " .. in_test .. " }\n}\n"
+  end
+  local before = { ["README.md"] = "one\n", ["src/a.rs"] = code("", "x()", "x()"), ["src/b.rs"] = "use a::A;\n\nfn b() {}\n", ["src/c.rs"] = "fn c() {}\n", ["tests/d.rs"] = "fn d() {}\n" }
+  local view = local_review("real", before, {
+    ["README.md"] = "two two\n",
+    ["src/a.rs"] = code("use b::{\n    B,\n    C,\n};\n// why\n", "y(1)", "y()"),
+    ["src/b.rs"] = "use b::B;\n\nfn b() {}\n",
+    ["src/c.rs"] = "fn c() { c() }\n",
+    ["tests/d.rs"] = "fn d() { d() }\n",
+  })
+  vim.g.review_fold_tests = true
+  view.review:show_files(view.files, view.review.shown)
+  keys("gg/▶ tests<CR><CR>") -- closed by its own setting, and opened
+  local function info() return list_text():match("reviewed:[^\n]*") end
+  local function hidden() return list_text():match(", (%d+) hidden") end
+  local function texts() return vim.api.nvim_buf_get_lines(view.buf.new, 0, -1, false) end
+  local function state() return { texts(), vim.deepcopy(view.opened), vim.deepcopy(view.folded), list_text(), view:badges() } end
+  local store, off = require("better-review.store"), state()
+  local a = vim.iter(view.files):find(function(file) return file.path == "src/a.rs" end)
+  local on = { "src/a.rs [M]", "⋯ 1 comment line hidden", "⋯ 4 import lines hidden", "y(1);", "▶ tests · 1 change · 2 changed lines", "src/c.rs [M]", "fn c() { c() }" }
+  messages = {}
+  keys("gg\\x")
+  assert(said("Only real code: on"))
+  eq(shown_rows(view), on)
+  eq({ info(), store.read("settings").real_code, vim.g.review_fold_tests, vim.g.review_hide_comments == true }, { "reviewed: 0 of 5, 3 hidden", true, true, false })
+  assert(view:badges():find("real code", 1, true), view:badges())
+  assert(not list_text():find("README", 1, true) and list_text():find("a.rs", 1, true), list_text())
+  keys("\\x")
+  eq(state(), off)
+
+  -- Enter opens the row; it is closed again the next time
+  keys("\\xgg/import lines<CR><CR>")
+  eq(vim.list_slice(shown_rows(view), 1, 7), { on[1], on[2], "use b::{", "B,", "C,", "};", on[4] })
+  keys("\\x")
+  eq(state(), off)
+  keys("\\x")
+  eq(shown_rows(view), on)
+
+  -- An open comment keeps its line, and its file
+  view:set_threads(thread_at("src/a.rs", 3, false))
+  assert(vim.tbl_contains(shown_rows(view), "B,") and vim.tbl_contains(shown_rows(view), "⋯ 3 import lines hidden"), vim.inspect(shown_rows(view)))
+  view:set_threads(thread_at("tests/d.rs", 1, false))
+  eq(hidden(), "2")
+  view:set_threads(thread_at("tests/d.rs", 1, true))
+  eq(hidden(), "3")
+  view:set_threads({})
+
+  -- The keys go past what is hidden, and mark only what was seen
+  local function marks() return store.read(view.review.id) end
+  eq(marks(), {})
+  keys("gg]c")
+  eq(vim.trim(line()), "y(1);")
+  keys("m")
+  eq({ line(), view:progress(a), a.reviewed }, { "fn c() { c() }", "1/3", false })
+  keys("m")
+  eq({ info(), vim.tbl_count(marks()) }, { "reviewed: 1 of 5, 3 hidden", 2 })
+  local win = vim.api.nvim_get_current_win()
+  vim.api.nvim_set_current_win(view.win.files)
+  vim.fn.search("src/", "w")
+  keys("r") -- the folder: b.rs is in it, but nobody has seen that
+  eq(info(), "reviewed: 2 of 5, 3 hidden")
+  vim.fn.search("a.rs", "w")
+  keys("M") -- it takes the marks away, also only from those that are shown
+  eq(info(), "reviewed: 0 of 5, 3 hidden")
+  keys("M")
+  eq({ marks()["src/b.rs"], marks()["tests/d.rs"], marks()["README.md"] }, {})
+  vim.api.nvim_set_current_win(win)
+
+  -- With reviewed files hidden too nothing is left, and it says why
+  keys("zr")
+  eq(hidden(), "5")
+  assert(line():find("No real code left: only tests, docs, imports or comments (\\x shows them)", 1, true), line())
+  keys("zr")
+
+  -- A jump brings a file back; its first mark does not take it away, but the last one
+  assert(view:go_to_line("src/b.rs", 1, 0, "use b::B;") and line() == "use b::B;")
+  eq(hidden(), "2")
+  keys("m")
+  eq({ hidden(), info() }, { "3", "reviewed: 3 of 5, 3 hidden" })
+
+  -- The other layouts, and a chapter with nothing to show
+  for _, layout in ipairs({ view.toggle_one_column, view.toggle_one_file }) do
+    layout(view)
+    keys("\\x\\x")
+    eq(#view.visible, 2)
+    layout(view)
+  end
+  local function chapter(title, ...)
+    return { title = title, why = "Why " .. title, files = { ... }, skim = false }
+  end
+  view.review.chapters = { story = "", spots = {}, on = true, head = view.review.mr.tree or view.review.mr.head, chapters = { chapter("Code", "src/a.rs", "src/c.rs"), chapter("Rest", "README.md", "tests/d.rs") } }
+  view.review:show_files(view.files, view.review.shown)
+  assert(list_text():find("2 Rest  0/2, 2 hidden", 1, true) and not table.concat(texts(), "\n"):find("Why Rest", 1, true), list_text())
+  vim.api.nvim_set_current_win(view.win.files)
+  vim.fn.search("2 Rest", "w")
+  messages = {}
+  keys("r")
+  assert(said('All files in "Rest" are hidden'))
+  eq(marks()["README.md"], nil)
+  vim.api.nvim_set_current_win(win)
+  keys("\\x")
+  assert(list_text():find("2 Rest  0/2\n", 1, true) and list_text():find("README.md", 1, true), list_text())
+  vim.g.review_fold_tests = nil
+  done("real_code")
+end)
+
+test("only real code: nothing is reviewed by itself, and the code map leaves the same files out", function()
+  local site = vim.fs.joinpath(user_data, "site")
+  if not has_parsers("rust") then
+    return
+  end
+  vim.opt.rtp:append(site)
+  local view = local_review("real2", { ["src/main.rs"] = "fn main() {}\n", ["src/note.rs"] = "// one\nfn n() {}\n" }, {
+    ["src/main.rs"] = "fn main() { shop() }\n",
+    ["src/note.rs"] = "// two two\nfn n() {}\n",
+    ["src/shop.rs"] = "use a;\n\n/// Sells\npub fn shop() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
+  })
+  local function reviewed()
+    view.review:show_files(view.files, view.review.shown) -- as for new commits
+    return vim.tbl_map(function(file) return file.reviewed end, view.files)
+  end
+  keys("\\x")
+  eq({ reviewed(), #view.visible }, { { false, false, false }, 2 })
+  -- Tests are a change of their own while they are closed: taking the mark away takes those too
+  assert(vim.fn.search("shop.rs", "w") > 0)
+  keys("r")
+  eq(reviewed(), { false, false, true })
+  keys("\\x")
+  view:go_to_file(view.files[3])
+  keys("r\\x")
+  eq(reviewed(), { false, false, false })
+
+  keys("\\m")
+  local function has(text) return list_text():find(text, 1, true) ~= nil end
+  wait("map", function() return has("shop::shop") end)
+  assert(not has("note::n"), list_text())
+  assert(view:go_to_line("src/note.rs", 1, 0, "// two two") and has("note::n"), list_text())
+  keys("\\x\\x")
+  assert(not has("note::n"), list_text())
+  keys("\\x")
+  assert(has("note::n"), list_text())
+  keys("\\m")
+  vim.opt.rtp:remove(site)
+  done("real_code")
+end)
+
 test("r on a folder in the file list marks all files in it, also in its subfolders", function()
   local before, after = {}, {}
   for _, path in ipairs({ "a.lua", "src/b.lua", "src/deep/c.lua", "src/deep/d.lua", "src2/e.lua" }) do
