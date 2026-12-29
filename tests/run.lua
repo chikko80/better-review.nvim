@@ -467,6 +467,47 @@ test("picks from the open merge requests", function()
   vim.cmd("bwipeout")
 end)
 
+test("the overview lets GitLab look which ones can be merged, but not all the time", function()
+  fake_wt("exit 1\n")
+  local store = require("better-review.store")
+  local function list(status, conflicts)
+    write(temp .. "/list.json", vim.json.encode({ data = { p1 = { mergeRequests = { nodes = { { iid = "1", title = "T1", author = { name = "Ann" }, diffHeadSha = "x", detailedMergeStatus = status, conflicts = conflicts } } } } } }))
+  end
+  local function asked()
+    return #vim.tbl_filter(function(l) return l:find("with_merge_status_recheck=true", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
+  end
+  local function has(text)
+    return function() return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find(text, 1, true) end
+  end
+  -- Nothing to look at: not asked
+  store.write("rechecked", nil, vim.empty_dict())
+  local before = asked()
+  list("MERGEABLE")
+  vim.cmd("Review")
+  wait("ready", has("✓ ready"))
+  eq(asked(), before)
+  -- Asked once, and the answer comes up by itself
+  list("UNCHECKED")
+  vim.cmd("bwipeout review://overview")
+  vim.cmd("Review")
+  wait("asked", function() return asked() == before + 1 end)
+  assert(has("◌ checking…")())
+  list("CONFLICT", true)
+  wait("conflicts", has("✗ conflicts"))
+  -- Again only after some minutes
+  list("UNCHECKED")
+  vim.cmd("bwipeout review://overview")
+  vim.cmd("Review")
+  wait("list", has("◌ checking…"))
+  vim.wait(300)
+  eq(asked(), before + 1)
+  store.write("rechecked", nil, { ["gitlab.example.com/acme/web/shop"] = os.time() - 301 })
+  vim.cmd("bwipeout review://overview")
+  vim.cmd("Review")
+  wait("asked again", function() return asked() == before + 2 end)
+  vim.cmd("bwipeout review://overview")
+end)
+
 test("the overview says what is approved, but not where nobody did it", function()
   fake_wt("exit 1\n")
   local function mr(iid, approved, by)
@@ -6147,6 +6188,7 @@ test("only reads from GitLab, but for sending, changing, deleting and resolving 
     local posted = call:match("^(.-) %-X POST")
     assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve"
       or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
+      or vim.startswith(call, "api projects/acme%2") and call:find("/merge_requests?state=opened&", 1, true) and vim.endswith(call, "&with_merge_status_recheck=true")
       or call:match("/merge_requests/3[0-3]$") or call:match("/merge_requests/3[0-3]/discussions%?per_page=100&page=1$") -- those in a stack
       or call == project .. "/6" or call == project .. "/6/discussions?per_page=100&page=1" -- the one after a rebase
       or call == project .. "/5" or call == project .. "/5/discussions?per_page=100&page=1" or vim.startswith(call, "api graphql -f query=query(")

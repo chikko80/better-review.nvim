@@ -277,6 +277,15 @@ function M.approve(repo, iid, head, cb)
   end)
 end
 
+---Lets GitLab look again which open ones can be merged. It does that in the background, and only for those it does not know:
+---all of them after a merge into their target. The list alone never makes it look.
+---@param cb fun(err: string?) it has been asked, not: it is done
+function M.recheck(repo, cb)
+  local endpoint = ("projects/%s/merge_requests?state=opened&order_by=updated_at&per_page=100&view=simple&with_merge_status_recheck=true")
+    :format(vim.uri_encode(repo.path, "rfc2396"))
+  run({ "glab", "api", endpoint }, { cwd = repo.root }, function(err) cb(err) end)
+end
+
 ---@param cb fun(err: string?, mr: review.Mr?)
 function M.mr(repo, iid, cb)
   local endpoint = ("projects/%s/merge_requests/%d"):format(vim.uri_encode(repo.path, "rfc2396"), iid)

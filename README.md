@@ -497,6 +497,8 @@ Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, co
 
 The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. `✓ approved` is there if somebody approved it, and `● 1 approval` if it needs more than that.
 
+After a merge, GitLab forgets which of the others can be merged, and only looks again if somebody asks. The overview asks, at most every 5 minutes for a project; until GitLab is done it says `◌ checking…`. As when you open the page of a merge request, GitLab may then tell people about a conflict that it finds, and merge what is set to auto-merge.
+
 `/` shows only the lines with what you type: `ready` is what can be merged, `to review` what you have not reviewed, `ready reviewed` both at once, `!draft` hides drafts, `!approved` those that are approved, and the name of a session shows only its merge requests. `Enter` keeps the filter, `Esc` shows all again.
 
 `S` opens a menu for the merge request under the cursor: approve it, merge it, make it ready or a draft again, go to its Claude Code session. What is not possible yet says why, and is grey with the picker of snacks.nvim: approving needs that you have reviewed all of it. Two of them also have a key: `Ctrl-Shift-d` is draft or ready, `Ctrl-Shift-m` is merge. `Ctrl-d` hides all drafts, or shows them again (remembered, `hide_drafts`).

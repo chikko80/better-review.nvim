@@ -588,6 +588,36 @@ local function outdate_closed(project, mrs)
   end
 end
 
+local RECHECK_AFTER = 300 -- seconds. On a busy project every merge makes GitLab forget what it knew
+
+---Lets GitLab look which ones can be merged, but not all the time
+---@param projects review.Project[]
+---@param done fun(asked: review.Project[]) those it looks at now
+local function recheck(projects, done)
+  local asked, waiting = {}, 0
+  for _, project in ipairs(projects) do
+    local id, last = closed_id(project.repo), store.read("rechecked") -- on disk: the popup is a new nvim each time
+    if os.time() - (last[id] or 0) >= RECHECK_AFTER then
+      last[id] = os.time()
+      store.write("rechecked", nil, last)
+      waiting = waiting + 1
+      forge_of(project.repo).recheck(project.repo, function(err)
+        if err then
+          local now = store.read("rechecked")
+          now[id] = nil
+          store.write("rechecked", nil, now)
+        else
+          table.insert(asked, project)
+        end
+        waiting = waiting - 1
+        if waiting == 0 and #asked > 0 then
+          done(asked)
+        end
+      end)
+    end
+  end
+end
+
 ---Asks for the merge requests and the sessions again
 ---@param projects review.Project[]
 ---@param done fun(err: string?, mrs: table[]?)? for the first project
@@ -617,13 +647,13 @@ function M.load(projects, done, tries)
       if done then
         done(answers[1].err, answers[1].mrs)
       end
-      local failed, checking = {}, {}
+      local failed, checking, unknown = {}, {}, {}
       for i, project in ipairs(group) do
         local answer = answers[i]
         if answer.err then
           table.insert(failed, project)
-        elseif vim.iter(answer.mrs):any(function(mr) return mr.merge.by and require("better-review.merge").is_checking(mr.merge) end) then
-          table.insert(checking, project)
+        elseif vim.iter(answer.mrs):any(function(mr) return require("better-review.merge").is_checking(mr.merge) end) then
+          table.insert((tries or not forge_of(project.repo).recheck) and checking or unknown, project)
         end
       end
       if #failed > 0 and not tries then
@@ -633,6 +663,7 @@ function M.load(projects, done, tries)
       if #checking > 0 and (tries or 5) > 0 then
         again(2000, checking, (tries or 5) - 1)
       end
+      recheck(unknown, function(asked) again(2000, asked, 10) end) -- 20 of them took GitLab about 15 seconds
       local function show()
         this.running = this.running - 1
         for i, project in ipairs(group) do
