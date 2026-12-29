@@ -8,83 +8,76 @@
 
 </div>
 
-Review GitLab merge requests and GitHub pull requests in Neovim **with LSP support**: go to definition works right in the diff, with the language servers you already use. All changes are in one long scroll, side by side or in one column, like in [tuicr](https://github.com/agavra/tuicr).
+**Review big GitLab merge requests and GitHub pull requests in Neovim, without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand your comments back to the agent that wrote it.
 
-**Works in any terminal, best in [Rex](https://www.superlogical.com/rex).** With Rex you also get:
+![In Rex: a merge request is chapterized, a suspicious spot is checked with go to definition and gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/403c0443-7d54-40f0-af92-36df9dcc874f)
 
-- one popup with the merge requests of [all projects you have open](#all-projects); `Enter` goes to the tab of that project, or opens one
-- `S` hands your comments to a [Claude Code session](#agents) in another tab, and its answers show up below them
-- `gs` goes to the session that made the merge request
+- **[Chapterize](#chapterize)**: 40 changed files become a few chapters with a summary, and hints where a bug may be
+- **[Less to read](#read-less-understand-more)**: one key hides tests, docs, imports and comments, another one marks the same change in many files
+- **[Made for reading code](#made-for-reading-code)**: go to definition works right in the diff, in one long scroll, side by side or in one column
+- **[Works with your agents](#work-with-your-agents)**: a running Claude Code session gets your comments, fixes the code and answers below them
+- **[From the list to the merge](#from-the-list-to-the-merge)**: see what is ready in all your projects, comment, approve and merge, without a browser
 
-![In Rex: the merge requests of all projects in a popup, one opens in the tab of its project, go to definition, a comment goes to a Claude Code session, which fixes and answers it, then the new change is reviewed and merged](https://github.com/user-attachments/assets/7ca21f92-24bf-4d2a-ab37-c3db072c830f)
-
-The [overview](#overview) says what is ready to merge, what you have reviewed, and which [Claude Code](https://claude.com/claude-code) session made it. There is also one of [all your projects](#all-projects). The projects and Claude Code sessions in these recordings are made up, waiting is cut short, and the yellow captions are only there.
-
-What comes later is in [FEATURES.md](FEATURES.md).
-
-**Some features are built for one AI agent and one terminal.** Questions about the code, [chapters](#chapters), handing comments to an [agent](#agents) and the sessions in the overview only work with [Claude Code](https://claude.com/claude-code), and what opens or finds tabs only in Rex. Everything else works without them. Pull requests that add other agents or terminals are welcome.
+Chapters, questions about the code and agents need [Claude Code](https://claude.com/claude-code). What opens or finds tabs needs the [Rex](https://www.superlogical.com/rex) terminal. Everything else works without them, in any terminal. Pull requests that add other agents or terminals are welcome.
 
 > **GitHub support is new and untested in daily use.** It was only tried on a small test project so far. If something is wrong, please open an issue.
 
-The same keys and menus work on GitLab and GitHub: which one it is comes from the remote of your checkout. The recordings show GitLab, and "merge request" on this page means pull request too. What is different behind the scenes is in [GitLab and GitHub](#gitlab-and-github).
+The same keys and menus work on GitLab and GitHub: which one it is comes from the remote of your checkout. "Merge request" on this page means pull request too. The recordings show GitLab. Their projects, people, Claude Code sessions and Claude's answers are made up, waiting is cut short, and the yellow captions are only there.
 
-## LSP support
+**[Install](#install)** · [Try it without installing](#try-it-without-installing) · [Keys](#keys) · [Settings](#settings) · [What comes later](FEATURES.md)
 
-![Go to definition on a function from the merge request jumps to it in the review; on one from another file it opens a floating window](https://github.com/user-attachments/assets/58ada0c7-2d2c-4104-a25b-492af1412db5)
+## Chapterize
 
-`gd` on a name goes to its definition, `Ctrl-o` comes back:
+A list of files from A to Z is the worst order to understand a change. Press `\p`, and Claude reads the merge request first. That takes a few minutes, and you can go on meanwhile. Then you have:
 
-- **The file is in the merge request**: you jump to that line in the review.
-- **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
+- **Chapters in reading order**: first what a thing is, then what uses it. What needs little attention, like tests and docs, comes last. Each chapter says in a sentence or two what it does.
+- **A summary** of the whole merge request on top.
+- **Suspicious spots**: up to 5 places that deserve a closer look. `Enter` goes there.
+- `r` on a chapter marks all its files as reviewed. Chapters where a quick look is enough say `skim`.
 
-`gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly. Imports are left out, if nvim has a tree-sitter parser for the language.
+Claude only sorts and hints. It never marks anything as reviewed, never posts anything, and every file is always there, also one that it forgot. You can chapterize several merge requests from the overview, and they are ready when you come to them. [More about chapters](#chapters)
 
-There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
+## Read less, understand more
 
-## Comments
+![19 changed files: only real code, one column, the code map, the same change in five files marked at once, the next warning, and the menu of all keys](https://github.com/user-attachments/assets/0e547818-87c9-4f8d-8685-33e4b60fc2d2)
 
-![In a review: a comment on three lines, an answer to another one, which is then resolved, both are sent to GitLab, and the merge request is approved](https://github.com/user-attachments/assets/48793c36-41ec-4ccc-a9d5-c28828a1c0c4)
+- **[Only real code](#less-to-read)** (`\x`): hides tests, docs, imports and comments, and shows them again.
+- **[The same change in many files](#less-to-read)** (`M`): read it once, and mark all of them.
+- **[Code map](#code-map)** (`\m`, only Rust): what changed by name, and what calls what.
+- **[Warnings](#warnings)** (`]w`): a test was removed, a check is gone, there is a new `unwrap()`. In Rust and Python.
+- **Mark as you go**: one change (`m`), a file, a folder or a chapter (`r`). It folds up, and `]u` goes to the next file that is left.
+- **[Only what is new](#since-your-last-review)**: when new commits come, you see those, and not everything again.
 
-A comment is posted right away, or, in a review (`R`), kept here until you send them all together (`S`).
+## Made for reading code
 
-## Features
+- **[LSP support](#lsp-support)**: `gd` goes to the definition, or shows what uses it, with the language servers you already have. Also outside of the merge request, and in libraries.
+- **One long scroll** with all files, like in [tuicr](https://github.com/agavra/tuicr): side by side, or in one column (`\s`). Too much? `\o` shows one file at a time.
+- **It is a normal buffer**: moving, `/`, visual mode, yank and splits work as always.
+- Syntax colors from treesitter, and changed words stand out.
+- `Enter` unfolds hidden lines or the whole file, in grey, so you still see what has changed.
+- A file list with folders, and a box to pick commits, or step through them one by one (`]g`).
+- The description in a floating window (`D`), and a menu of all keys (`g?`).
+- It goes back to the line where you stopped, also after `:restart`.
 
-- [Stacks](#stacks) stay together in the overview, and `]s` goes from one merge request of a stack to the next
-- An [overview](#overview) of the open merge requests, below the Claude Code session that made them; or open one by number or link
-- The same for [all your projects](#all-projects) at once, also as a popup in the Rex terminal. The last list is there at once, and the first line says when the new one has come
-- Review your local changes, before there is a merge request (`:Review local`)
-- Comment on [any file as it is](#whole-files), without a change, and hand the comments to an agent (`:Review file`)
-- All files in one long scroll, side by side (both halves always move together) or in one column
-- The description of the merge request in a floating window (`D`): headings, lists, code and links are readable
-- Syntax colors from treesitter, changed words stand out
-- One line above each file, over both halves, with its path and `[M]` changed, `[A]` new, `[D]` deleted, `[R]` renamed
-- File list with folders; click a file to go to it
-- Next and previous file or change, always landing at the same place on the screen
-- Show only some of the commits: pick them in a box above the code, or step through them one by one
-- Mark files as reviewed (`r`): they fold up. If new commits change one, only what is new in it is open again
-- Or mark one change after the other (`m`): each one folds to one line, and stays marked until that change itself is another one
-- Skip files where [only comments changed](#only-comments-changed)
-- Mark all changes that [are the same](#less-to-read) in many files with one key (`M`), or all files of one type, like `.md`
-- Hide [changes of code comments](#less-to-read)
-- Close [tests](#less-to-read) to one line, to read the code first
-- Show [only real code](#less-to-read) (`\x`): one key hides tests, docs, imports and comments, and shows them again
-- Skip files that [were only moved](#less-to-read)
-- Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
-- Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
-- Many files? Chapterize them (`\p`): Claude puts them into [chapters](#chapters), in the order to read them, and names suspicious spots
-- Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
-- Ask Claude about the selected lines (`V`, then `a`), a file (`a` on its name) or the whole merge request (`a`), the answer comes in a floating window
-- Approve and [merge](#can-it-be-merged), from the overview or inside of a review; it says what is still in the way
-- See the comments of others below their lines; resolved ones are one line. `(2)` in the file list: two open ones
-- Only one file at a time (`\o`), if the long scroll is too much
-- Reviewed files with open threads stay open, also when you open the review again
-- Close a file to one line (`za`); it still says how many changed lines and comments are in there. Generated files start closed
-- Unfold hidden lines, or the whole file; unfolded code is grey
-- Adaptive scrolling: short jumps are animated, long ones are not
-- [LSP support](#lsp-support): go to definition, in the merge request and outside of it
-- Shows only the commits that are new since your last review, and goes back to the line where you stopped
-- Comes back after `:restart`
-- [All keys can be changed](#change-the-keys)
+## Work with your agents
+
+- **[Hand over your comments](#agents)** (`S`): pick a running Claude Code session. The one that made the merge request is on top. It fixes the code, pushes, and answers below your comments. Resolving them is up to you.
+- **[Ask about the code](#agents)** (`a`): about the selected lines, a file, or the whole merge request. The answer comes in a floating window.
+- **Go to the session** that made the merge request (`gs`).
+
+You don't need a merge request for that. `:Review local` shows [what your agent has just changed](#local-changes), and `:Review file` takes comments on [any file as it is](#whole-files). Nothing is posted:
+
+![Local changes get a comment, a Claude Code session fixes the code, and back in the review are its answer and only what is new](https://github.com/user-attachments/assets/a40cf5df-9593-40df-b791-6887394b4861)
+
+## From the list to the merge
+
+![The open merge requests below the Claude Code session that made them: filtered, three are chapterized at once, the merged ones, and an agent is told to rebase one with conflicts](https://github.com/user-attachments/assets/b478e718-69b2-44c4-a318-5551b38e5fb2)
+
+`:Review` lists the open merge requests: what is ready, what you have reviewed, and which session made it. `:Review all` does that for [all your projects](#all-projects), in Rex also as a popup. [Stacks](#stacks) stay together. `S` opens a menu: approve, merge, chapterize, tell an agent to rebase.
+
+![In a review: a question about selected lines, an answer to a comment, two new comments that wait until they are sent together, and the approval](https://github.com/user-attachments/assets/542baf69-df88-4fb6-aedf-a90d10383a56)
+
+Comment on one line (`c`) or several (`V`, then `c`), and answer others (`a`). Each one is posted right away, or you start a review (`R`) and send them together (`S`). The same menu approves and [merges](#can-it-be-merged), or says what is still in the way.
 
 ## Install
 
@@ -143,8 +136,6 @@ A link also works from another project, if the linked one is checked out next to
 
 ## Overview
 
-![The open merge requests below the Claude Code session that made them, filtered by what is ready, then one of them: next change, file reviewed, one column, and back to the list](https://github.com/user-attachments/assets/cc3639d9-3ab8-4c37-a8b5-6246b9ee0002)
-
 `:Review` shows the open merge requests of the project (the 100 last changed) in a buffer: what is ready to merge, and what you have reviewed. `Enter` opens one, and closing it with `q` comes back. It looks for news each time you come to it. The first line says what you look at: `↻ old list from 14:02, loading the new one…`, then `✓ up to date, 14:05`, or `✗ not up to date`. A session of nvim (`:mksession`, `:restart`, persistence.nvim) brings it back if `'sessionoptions'` contains `globals`.
 
 They are grouped by the [Claude Code](https://claude.com/claude-code) session that made them, with what it is doing: `working`, `idle`, or `closed` if it is not running. If several worked on one, the last one counts. The review says it too, above the file list, and `S` offers that session first. `gs` goes to its tab in Rex.
@@ -168,8 +159,6 @@ Merge requests that build on each other (one goes into the branch of another) ar
 The name is what all titles have in `[ ]` (it is left out in the titles), or else the branch of the first one. If several build on the same one, they are indented below it. If one is blocked by the one before it, only the review says so. All stacks are below the others. In a review, the lines above the file list say `stack: 2 of 3, on top of !20`, and `]s` and `[s` go to the next and the previous one.
 
 ### All projects
-
-![All projects: the list of the last time, then the new one, only what a session made, and a merge request of another project is opened](https://github.com/user-attachments/assets/b8683979-7301-4496-b0a5-0d3bc504f26f)
 
 `:Review all` shows the merge requests of several projects, each below its project, with the Claude Code session at the end of the line. The keys are the same, and `/` also finds the name of a project. The list of the last time is there at once, and changes when the new one has come.
 
@@ -206,8 +195,6 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 
 ## Local changes
 
-![Local changes with a comment on all of them, one on a file, and the list of both](https://github.com/user-attachments/assets/00cf89e0-0f5b-43f8-a500-553daa4e2730)
-
 `C` comments on everything, `c` on the name of a file comments on that file, `A` lists the comments.
 
 `:Review local` shows what the checkout you are in has that the default branch has not: your commits, what is not committed, and new files (ignored ones not). It needs no GitLab or GitHub, and no remote.
@@ -232,9 +219,18 @@ A new tab runs `nvim '+Review 90'`. That also works if your config loads a sessi
 - Files count as they are on disk: save them first. If one changes there, it is shown again when you come back to the terminal tab, or with `:Review file`. The comments stay on their lines.
 - The files have to be in a git checkout.
 
-## Agents
+## LSP support
 
-![A comment is given to a Claude Code session, its answer appears below the comment next to the new changes, and the comment is resolved](https://github.com/user-attachments/assets/e6fb83a6-8346-421d-9c71-e0333597e89c)
+`gd` on a name goes to its definition, `Ctrl-o` comes back:
+
+- **The file is in the merge request**: you jump to that line in the review.
+- **The file is not in the merge request**: it opens in a floating window over the review, also if it is from a library. `gd` and `Ctrl-o` work in there too. `Enter` opens it as a normal file, with everything else your language server can do, like hover and references.
+
+`gd` on the definition itself shows what uses it, like in VS Code: a list with the files of the review on top (`●`). Picking one goes there the same way, and `Ctrl-o` comes back. If there is only one use, you go there directly. Imports are left out, if nvim has a tree-sitter parser for the language.
+
+There is nothing to set up here: it asks the language servers of your own config. They see the whole project and not only the diff, because they run on a real checkout of the merge request.
+
+## Agents
 
 `S` hands your open comments to a [Claude Code](https://claude.com/claude-code) session that is already running in a tab of the Rex terminal. This part needs Rex; without it, `S` does not offer it. Pull requests for other terminals or tmux are welcome: all that talks to Rex is in `lua/better-review/agents.lua`. In a merge request there are three ways:
 
@@ -252,8 +248,6 @@ The last line of the list, `+ New Claude session in a new tab`, starts one: in t
 - If it does not work, your comments are still there.
 - Comments that are only here work like posted ones: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
-
-![A question about four selected lines, and Claude's answer in a floating window](https://github.com/user-attachments/assets/5d4cea25-d3e2-481e-8cbc-e48370350aaa)
 
 `V`, then `a` asks Claude something about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it. [`claude_model` and `claude_effort`](#settings) say which model answers, and how long it thinks.
 
@@ -484,15 +478,11 @@ The last three are only for code that ships: not in tests, mocks, fixtures, exam
 
 ### Since your last review
 
-![A merge request opens with only the two commits that are new, then all of them, then one commit at a time](https://github.com/user-attachments/assets/407fb791-6c19-458e-9c51-ab8ba46e2893)
-
 Your last review is the last time you were done: all files were marked (`r`, or `m` on all their changes), or you approved. Looking, marking only a part, or sending comments does not count. If there are commits after it, a review opens with only those, at their top, and says so; `· seen` is behind the others in the box. If the commits of your last review are gone, for example after a rebase, all are shown, and the files whose changes are the same as then keep their mark. If nothing else has changed, it stays `✓ reviewed`; the overview knows it after you have opened it once.
 
 It counts for all commits up to the newest one shown then. With only some commits shown it counts only if you have reviewed everything before them. An approval counts for all.
 
 ### Can it be merged?
-
-![An open thread is in the way, also in the menu; it is resolved, then the merge request is merged from the menu](https://github.com/user-attachments/assets/2f890b18-6333-418d-98e2-73bb76f6f8b6)
 
 Above the file list, `merge:` says `✓ ready`, or what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens and when you come back to it; the open threads also change along with `x`.
 
