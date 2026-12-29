@@ -6235,6 +6235,25 @@ test(":Review file: whole files, with comments that stay until they are taken ou
   vim.cmd.cd(repo)
 end)
 
+test("colors: pale ones of a light theme get darker, those of a dark theme stay", function()
+  local colors = require("better-review.colors")
+  local function with(background, normal, warn)
+    vim.cmd("hi clear")
+    vim.o.background = background
+    vim.api.nvim_set_hl(0, "Normal", normal)
+    vim.api.nvim_set_hl(0, "DiagnosticWarn", { fg = warn })
+    colors.setup()
+    return vim.api.nvim_get_hl(0, { name = "ReviewYellow" }).fg, vim.api.nvim_get_hl(0, { name = "ReviewBadge" }).bg
+  end
+  local before = vim.o.background
+  eq({ with("dark", { fg = 0xabb2bf, bg = 0x1e2127 }, 0xe5c07b) }, { 0xe5c07b, 0xe5c07b })
+  local yellow, badge = with("light", { fg = 0x000000, bg = 0xffffff }, 0xffa500)
+  eq({ yellow, badge }, { 0xb37300, 0xb37300 })
+  vim.cmd("hi clear")
+  vim.o.background = before
+  colors.setup()
+end)
+
 test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"

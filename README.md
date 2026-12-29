@@ -516,7 +516,7 @@ A project is on GitHub if its host is `github.com`, or starts with `github.` (Gi
 
 ## Colors
 
-Mixed from the active colorscheme. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor`, `ReviewBadge` (a review is on) (all in `lua/better-review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
+Mixed from the active colorscheme, dark or light. A color that is too pale to read, like the yellow of many light themes, gets closer to the color of the text. To change one, set its group, for example `ReviewAdd`, `ReviewDelete`, `ReviewAddWord`, `ReviewDeleteWord`, `ReviewHeader` (path above a file), `ReviewHeaderLine`, `ReviewUnfolded`, `ReviewComment` (background of a comment in the `"box"` style), `ReviewCommentBorder`, `ReviewCommentAuthor`, `ReviewBadge` (a review is on) (all in `lua/better-review/colors.lua`). Do it on `ColorScheme`, because loading a colorscheme clears them:
 
 ```lua
 vim.api.nvim_create_autocmd("ColorScheme", {
