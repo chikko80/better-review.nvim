@@ -546,6 +546,14 @@ test("the overview switches to those that are merged or closed, and back", funct
   vim.api.nvim_paste("5", true, -1)
   assert(said("5 is not in the list: not open, Ctrl-t shows the others"), vim.inspect(messages))
   vim.fn.search("Nine")
+  local ui_open, opened = vim.ui.open, {}
+  vim.ui.open = function(link) table.insert(opened, link) end
+  keys("o")
+  vim.cmd("1") -- no merge request on this line
+  keys("o")
+  vim.ui.open = ui_open
+  eq(opened, { "https://gitlab.example.com/acme/web/shop/-/merge_requests/9" })
+  vim.fn.search("Nine")
 
   local store = require("better-review.store")
   store.write("gitlab.example.com/acme/web/shop!5", "reviewed", { head = "x" })

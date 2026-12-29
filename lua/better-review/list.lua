@@ -813,6 +813,13 @@ local function open(row)
   shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil)
 end
 
+local function open_in_browser(row)
+  local _, err = vim.ui.open(link_of(row))
+  if err then
+    vim.notify(err, vim.log.levels.ERROR)
+  end
+end
+
 ---@return string? why there is nothing to rebase
 local function no_conflicts(mr)
   -- While GitLab checks it says no conflicts, also if there are some
@@ -913,6 +920,7 @@ local keys = {
     render()
   end, "show all again" },
   { "n", "list_open", on_mr(open), "open it" },
+  { "n", "list_browser", on_mr(open_in_browser), "open it in the browser" },
   { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, rebase, chapterize, Claude session" },
   { "x", "list_menu", selected_menu, "menu of the selected ones: chapterize" },
   { "n", "session", function()
