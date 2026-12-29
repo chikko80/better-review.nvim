@@ -262,7 +262,7 @@ function Review:mark(list)
   table.insert(self.steps, step)
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   self:show_info()
-  if win == self.view.win.files then
+  if self.view:in_list() then
     vim.api.nvim_win_set_cursor(win, { math.min(cursor[1], vim.api.nvim_buf_line_count(0)), cursor[2] })
   end
 end
@@ -497,7 +497,7 @@ function Review:load_map()
   end)
 end
 
----The code map in place of the file list, or back. Stays with the files, and says why, if there can be no map.
+---Opens or closes the code map on the right. Says why, if there can be no map.
 function Review:toggle_map()
   local on = not self.view.map
   if on and not self.shown then
@@ -519,7 +519,7 @@ function Review:toggle_chapters()
     return warn(self.full and "There are no files to sort" or "Still loading, try again in a second")
   elseif self.reading or chapters.state(self.id) == "reading" then
     return warn("Claude is still reading")
-  elseif self.view.chapters and not self.view.map then
+  elseif self.view.chapters then
     return self:show_chapters(false)
   elseif not self.chapters.chapters then
     return self:read_chapters()
@@ -541,7 +541,6 @@ end
 function Review:show_chapters(on)
   self.chapters.on = on
   store.write(self.id, "chapters", self.chapters)
-  self.wants_map = self.wants_map and not on
   self:show_files(self.view.files, self.shown)
   vim.api.nvim__redraw({ winbar = true })
 end
@@ -1740,7 +1739,7 @@ keys = {
   end, "files that only moved are reviewed by themselves / not" },
   { "n", "toggle_map", function(view)
     view.review:toggle_map()
-  end, "code map: the changed functions in the order they are called / file list (Rust)" },
+  end, "code map on the right: the changed functions in the order they are called / close it (Rust)" },
   { "n", "toggle_chapters", function(view)
     view.review:toggle_chapters()
   end, "chapters: Claude sorts the files into the order to read them, and names suspicious spots / folders" },
@@ -1839,7 +1838,7 @@ local function create(title, fields)
   review.start = store.read(review.id, "place")
   view.box = vim.g.review_hide_commits ~= true
   review.chapters = review.whole and {} or store.read(review.id, "chapters")
-  review.wants_map = not review.whole and vim.g.review_map == true and not review.chapters.on
+  review.wants_map = not review.whole and vim.g.review_map == true
   view.open_function = function(fn)
     review:open_function(fn)
   end

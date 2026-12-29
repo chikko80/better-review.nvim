@@ -304,7 +304,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\r` | `toggle_reviewed_files` | hide reviewed files, or show them again; remembered. The file list says how many are hidden. One with an open thread stays, and one that `gd` or `Ctrl-o` leads to comes back until you mark it again |
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; remembered |
 | `\a` `\d` | `add_file` `remove_file` | add files, take this one out; only for [whole files](#whole-files) |
-| `\m` | `toggle_map` | the [code map](#code-map) in place of the file list; remembered |
+| `\m` | `toggle_map` | the [code map](#code-map) on the right of the code, or close it; remembered |
 | `\p` | `toggle_chapters` | [chapters](#chapters): Claude sorts the files into the order to read them; again: folders |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `\x` | `toggle_real_code` | only real code: hide tests, docs, imports and comments, or show them again, see [Less to read](#less-to-read); remembered |
@@ -379,7 +379,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `hide_reviewed` | `false` | `true`: reviewed files are not shown. `\r` switches it, and from then on its last choice counts. |
 | `hide_drafts` | `false` | In the overview: `true` hides drafts. `Ctrl-d` switches it, and from then on its last choice counts. |
 | `hide_commits` | `false` | `true`: the box with the commits is not shown. `\c` switches it, and from then on its last choice counts. |
-| `map` | `false` | `true`: the [code map](#code-map) in place of the file list. `\m` switches it, and from then on its last choice counts. |
+| `map` | `false` | `true`: the [code map](#code-map) is open on the right. `\m` switches it, and from then on its last choice counts. |
 | `one_column` | `false` | `true`: reviews open in one column. `\s` switches it, and from then on its last choice counts. |
 | `ignore_space` | `true` | `false`: lines that differ only in spaces and tabs are shown as changed. `\w` switches it, and from then on its last choice counts. |
 | `real_code` | `false` | `true`: tests, docs, imports and comments are hidden, see [Less to read](#less-to-read). `\x` switches it, and from then on its last choice counts. |
@@ -424,7 +424,7 @@ The [overview](#overview) can start it too: `S` on a merge request, or on severa
 
 ### Code map
 
-An experiment, and only for Rust: if no Rust file has changed, the file list stays, and `\m` says why. `\m` shows what has changed by name, in place of the file list: first structs, enums, traits and constants, then the functions as a tree. It starts at `main`, and what a function calls is below it, in the order of the calls. Of the functions that did not change, only those on the way to a change are there, in grey: `a › b` means that `a` calls `b`, and `…` that there was no room for all of them: `Enter` gives each its own line, and `za` does that everywhere, or puts all back into one line. `+` is new, `~` changed, `-` deleted, `✓` reviewed. `(+2 callers)`: two more functions call it, besides the one above it (tests do not count). `Enter` goes to the code, and the map marks where the cursor is.
+An experiment, and only for Rust: if no Rust file has changed, `\m` says why there is none. `\m` opens a window on the right, next to the code, and closes it again. It shows what has changed by name: first structs, enums, traits and constants, then the functions as a tree. It starts at `main`, and what a function calls is below it, in the order of the calls. Of the functions that did not change, only those on the way to a change are there, in grey: `a › b` means that `a` calls `b`, and `…` that there was no room for all of them: `Enter` gives each its own line, and `za` does that everywhere, or puts all back into one line. `+` is new, `~` changed, `-` deleted, `✓` reviewed. `(+2 callers)`: two more functions call it, besides the one above it (tests do not count). `Enter` goes to the code, and the map marks where the cursor is.
 
 `m` marks the function under the cursor as reviewed, or takes the mark away. It is only for this function, also in a new file, which is one single change in the code: that is reviewed with the last of its functions and types. The mark stays until the function changes.
 
