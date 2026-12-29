@@ -10,6 +10,8 @@
 
 **Code review in Neovim, for GitLab and GitHub. Read big changes without getting lost.** Claude puts the changed files into chapters, in the order to read them. You read real code with LSP, hide what is boring, and hand your comments back to the agent that wrote it.
 
+**Works in any terminal, best in [Rex](https://www.superlogical.com/rex).**
+
 ![In Rex: a merge request is chapterized, a suspicious spot is checked with go to definition and gets a comment, a Claude Code session fixes and answers it, then only the new change is reviewed, and it is merged](https://github.com/user-attachments/assets/403c0443-7d54-40f0-af92-36df9dcc874f)
 
 - **[Chapterize](#chapterize)**: 40 changed files become a few chapters with a summary, and hints where a bug may be
@@ -18,7 +20,7 @@
 - **[Works with your agents](#work-with-your-agents)**: a running Claude Code session gets your comments, fixes the code and answers below them
 - **[From the list to the merge](#from-the-list-to-the-merge)**: see what is ready in all your projects, comment, approve and merge, without a browser
 
-Chapters, questions about the code and agents need [Claude Code](https://claude.com/claude-code). What opens or finds tabs needs the [Rex](https://www.superlogical.com/rex) terminal. Everything else works without them, in any terminal. Pull requests that add other agents or terminals are welcome.
+Chapters, questions about the code and agents need [Claude Code](https://claude.com/claude-code). What opens or finds tabs needs Rex. Everything else works without them. Pull requests that add other agents or terminals are welcome.
 
 > **GitHub support is new and untested in daily use.** It was only tried on a small test project so far. If something is wrong, please open an issue.
 
