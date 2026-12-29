@@ -197,10 +197,10 @@ local function watch()
 end
 
 ---@param rows table[]
-local function sort_into_chapters(rows)
+local function chapterize(rows)
   local todo = vim.tbl_filter(function(row) return chapters_of(row) ~= "reading" end, rows)
   if #todo == 0 then
-    return vim.notify("Claude is still reading", vim.log.levels.WARN)
+    return vim.notify("Claude is still chapterizing", vim.log.levels.WARN)
   end
   local err = chapters.start(vim.tbl_map(function(row)
     return { id = shown.on.id(row.project.repo, row.mr.iid), repo = row.project.repo, iid = row.mr.iid }
@@ -854,9 +854,9 @@ local function menu_of_many(rows)
   local todo = vim.tbl_filter(function(row) return chapters_of(row) ~= "current" end, rows)
   local choices = {}
   if #todo > 0 and #todo < #rows then
-    table.insert(choices, { ("Sort %d into chapters, those without new ones"):format(#todo), function() sort_into_chapters(todo) end })
+    table.insert(choices, { ("Chapterize %d, those without new chapters"):format(#todo), function() chapterize(todo) end })
   end
-  table.insert(choices, { ("Sort all %d into chapters%s"):format(#rows, #todo < #rows and " again" or ""), function() sort_into_chapters(rows) end })
+  table.insert(choices, { ("Chapterize all %d%s"):format(#rows, #todo < #rows and " again" or ""), function() chapterize(rows) end })
   choose(choices, ("%d selected"):format(#rows))
 end
 
@@ -879,8 +879,8 @@ local function menu(row)
     choices = { choices[1] }
   end
   local state, err = chapters_of(row)
-  local about = { reading = " (Claude is reading)", failed = (" again (failed: %s)"):format(cut((err or ""):gsub("%s+", " "), 60)), current = " again", old = " again (new commits)" }
-  table.insert(choices, { "Sort into chapters" .. (about[state] or ""), function() sort_into_chapters({ row }) end, state == "reading" })
+  local about = { reading = " (Claude is at it)", failed = (" again (failed: %s)"):format(cut((err or ""):gsub("%s+", " "), 60)), current = " again", old = " again (new commits)" }
+  table.insert(choices, { "Chapterize" .. (about[state] or ""), function() chapterize({ row }) end, state == "reading" })
   if row.session then
     table.insert(choices, { "Go to the Claude session", go_to_session })
   end
@@ -913,8 +913,8 @@ local keys = {
     render()
   end, "show all again" },
   { "n", "list_open", on_mr(open), "open it" },
-  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, rebase, chapters, Claude session" },
-  { "x", "list_menu", selected_menu, "menu of the selected ones: chapters" },
+  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, rebase, chapterize, Claude session" },
+  { "x", "list_menu", selected_menu, "menu of the selected ones: chapterize" },
   { "n", "session", function()
     local row = shown.rows[vim.fn.line(".")]
     if row then

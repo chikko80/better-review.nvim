@@ -463,7 +463,7 @@ function Review:show_files(files, version)
   self.view:show_map(self.wants_map and #files > 0 and not require("better-review.map").problem(files))
   local sorted = chapters.sort(self.chapters.on and self.chapters or nil, files)
   if sorted and self.chapters.head ~= (self.mr.tree or self.mr.head) then
-    sorted.old = ("Code changed since Claude read it. Press %s twice to let it read again"):format(keymap.show("toggle_chapters"))
+    sorted.old = ("Code changed since Claude read it. Press %s twice to chapterize again"):format(keymap.show("toggle_chapters"))
   end
   self.view:set_chapters(sorted)
   local empty = self.whole and ("No files here. %s adds some"):format(keymap.show("add_file"))
@@ -516,9 +516,9 @@ end
 ---The chapters in place of the folders, or back. Claude reads the change only if it has not yet, or if the user wants it again.
 function Review:toggle_chapters()
   if not self.shown or not self.full or #self.full == 0 then
-    return warn(self.full and "There are no files to sort" or "Still loading, try again in a second")
+    return warn(self.full and "There are no files to chapterize" or "Still loading, try again in a second")
   elseif self.reading or chapters.state(self.id) == "reading" then
-    return warn("Claude is still reading")
+    return warn("Claude is still chapterizing")
   elseif self.view.chapters then
     return self:show_chapters(false)
   elseif not self.chapters.chapters then
@@ -528,7 +528,7 @@ function Review:toggle_chapters()
   if not why then
     return self:show_chapters(true)
   end
-  vim.ui.select({ "Show the chapters from before", "Let Claude read it again" }, { prompt = why }, function(_, choice)
+  vim.ui.select({ "Show the chapters from before", "Chapterize again" }, { prompt = why }, function(_, choice)
     if choice == 1 then
       self:show_chapters(true)
     elseif choice == 2 then
@@ -551,7 +551,7 @@ function Review:read_chapters()
   end
   local head = self.mr.tree or self.mr.head
   chapters.set_reading(self.id, { pid = vim.uv.os_getpid() })
-  local finish = status.start("Claude reads the changes, you can go on…", "Chapters")
+  local finish = status.start("Chapterizing, you can go on…", "Chapters")
   self.reading = chapters.ask(self.folder.path, self.view.title, self.full, self.view.description, function(err, saved)
     self.reading = nil
     chapters.set_reading(self.id, nil)
@@ -1742,7 +1742,7 @@ keys = {
   end, "code map on the right: the changed functions in the order they are called / close it (Rust)" },
   { "n", "toggle_chapters", function(view)
     view.review:toggle_chapters()
-  end, "chapters: Claude sorts the files into the order to read them, and names suspicious spots / folders" },
+  end, "chapterize: Claude puts the files into chapters, in the order to read them, and names suspicious spots / folders" },
   { "n", "next_in_stack", step_in_stack(1), "next merge request of the stack, it builds on this one" },
   { "n", "prev_in_stack", step_in_stack(-1), "the merge request before in the stack" },
   { "n", "add_file", function(view)

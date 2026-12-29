@@ -341,14 +341,14 @@ test("picks from the open merge requests", function()
   local before_menu = mutations()
   local mr_abc = { iid = "5", title = "Better cart", author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
   menu() -- closed without choosing
-  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Sort into chapters" } })
+  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" } })
   eq(mutations(), before_menu)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
   menu(4)
   listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   eq(mutations(), before_menu + 1)
   menu()
-  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Sort into chapters" })
+  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize" })
   messages = {}
   menu(3)
   assert(said("not ready: ◌ draft"), vim.inspect(messages))
@@ -563,7 +563,7 @@ test("the overview switches to those that are merged or closed, and back", funct
   vim.ui.select = function(items, opts) offered = vim.tbl_map(opts.format_item, items) end
   keys("S")
   vim.ui.select, messages = ui_select, {}
-  eq(offered, { "Open the review", "Sort into chapters" })
+  eq(offered, { "Open the review", "Chapterize" })
   keys("<C-S-d>")
   keys("<C-S-m>")
   eq({ said("!5 is merged"), said("Not merged, !5 is not ready: ◌ merged") }, { true, true })
@@ -4664,7 +4664,7 @@ test("chapters: Claude sorts the files and names suspicious spots, and none gets
   keys("gg")
 end)
 
-test("the overview lets Claude sort several into chapters in the background, and says how it goes", function()
+test("the overview chapterizes several in the background, and says how it goes", function()
   local store, chapters = require("better-review.store"), require("better-review.chapters")
   local id = "gitlab.example.com/acme/web/shop!"
   open("5")
@@ -4710,17 +4710,17 @@ test("the overview lets Claude sort several into chapters in the background, and
   wait("failed", function() return line_of(5):find("✗ chapters", 1, true) end)
   assert(said("No chapters for !5: no credit"))
   menu("S")
-  eq(offered[6], "Sort into chapters again (failed: no credit)")
+  eq(offered[6], "Chapterize again (failed: no credit)")
   -- Two of three
   claude({ structured_output = { story = "S", spots = {}, chapters = { { title = "The cart", why = "W", skim = false, files = { "src/cart.lua" } } } } })
   menu("VjS", 1)
-  eq({ title, offered }, { "2 selected", { "Sort all 2 into chapters" } })
+  eq({ title, offered }, { "2 selected", { "Chapterize all 2" } })
   eq(vim.fn.mode(), "n")
   wait("both", function() return line_of(5):find("✓ chapters", 1, true) and line_of(6):find("✓ chapters", 1, true) end)
   assert(vim.tbl_contains(vim.fn.readfile(temp .. "/claude.ls"), "src")) -- it had the code
   eq(store.read(id .. "6", "chapters").head, head)
   menu("VjjS")
-  eq(offered, { "Sort 1 into chapters, those without new ones", "Sort all 3 into chapters again" })
+  eq(offered, { "Chapterize 1, those without new chapters", "Chapterize all 3 again" })
   -- The review that was open has them too
   wait("in the review", function() return list_text():find("1 The cart  0/1", 1, true) end)
   -- One that crashed is not read forever

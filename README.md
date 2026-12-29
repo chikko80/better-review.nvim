@@ -71,7 +71,7 @@ A comment is posted right away, or, in a review (`R`), kept here until you send 
 - Skip files that [were only moved](#less-to-read)
 - Hide the reviewed files (`\r`), or go to the next one that is not (`]u`)
 - Write comments on one or more lines and answer others; post each one at once, or start a review and send them together
-- Many files? Claude reads them first (`\p`): it sorts them into [chapters](#chapters), in the order to read them, and names suspicious spots
+- Many files? Chapterize them (`\p`): Claude puts them into [chapters](#chapters), in the order to read them, and names suspicious spots
 - Hand your comments to a Claude Code session that is running: it fixes the code and answers below them (`S`)
 - Ask Claude about the selected lines (`V`, then `a`), a file (`a` on its name) or the whole merge request (`a`), the answer comes in a floating window
 - Approve and [merge](#can-it-be-merged), from the overview or inside of a review; it says what is still in the way
@@ -99,7 +99,7 @@ You need:
 Optional:
 
 - [worktrunk](https://worktrunk.dev) (`wt`): makes the folder for go to definition, if you have no worktree of the merge request
-- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, a file or the whole merge request, sorts the files into [chapters](#chapters), and the overview says which session made a merge request
+- [Claude Code](https://claude.com/claude-code): answers questions about selected lines, a file or the whole merge request, [chapterizes](#chapters) the files, and the overview says which session made a merge request
 - the Rex terminal, together with Claude Code: gives your comments to a [running agent](#agents), and `gs` goes to its tab; and [`:Review all`](#all-projects) knows which projects are open
 
 `:checkhealth better-review` says what is missing.
@@ -305,7 +305,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; remembered |
 | `\a` `\d` | `add_file` `remove_file` | add files, take this one out; only for [whole files](#whole-files) |
 | `\m` | `toggle_map` | the [code map](#code-map) on the right of the code, or close it; remembered |
-| `\p` | `toggle_chapters` | [chapters](#chapters): Claude sorts the files into the order to read them; again: folders |
+| `\p` | `toggle_chapters` | [chapterize](#chapters): Claude puts the files into chapters, in the order to read them; again: folders |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `\x` | `toggle_real_code` | only real code: hide tests, docs, imports and comments, or show them again, see [Less to read](#less-to-read); remembered |
 | `\/` | `toggle_comments` | hide changes of code comments, or show them, see [Less to read](#less-to-read); remembered |
@@ -329,7 +329,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | Key | Name | |
 |---|---|---|
 | `Enter` | `list_open` | open the merge request |
-| `S` | `list_menu` | menu: open, approve, merge, draft or ready, tell an agent to rebase it (if it has conflicts), sort into [chapters](#chapters), go to the Claude Code session. With several lines selected (`V`): sort all of them into chapters |
+| `S` | `list_menu` | menu: open, approve, merge, draft or ready, tell an agent to rebase it (if it has conflicts), [chapterize](#chapters), go to the Claude Code session. With several lines selected (`V`): chapterize all of them |
 | `/` | `list_filter` | show only what matches |
 | `p` | `list_paste` | go to the merge request whose link or number you copied; pasting with the terminal (`Cmd-v`) does the same |
 | `Esc` | `list_show_all` | show all again |
@@ -388,7 +388,7 @@ You do not have to call `setup`. Each setting is also a variable, for example `v
 | `skip_moved_files` | `false` | `true`: files that were only moved or renamed count as reviewed, see [Less to read](#less-to-read). `\f` switches it, and from then on its last choice counts. |
 | `claude_config` | not set | The config folder of Claude Code (`CLAUDE_CONFIG_DIR`) for questions with `a` and for [chapters](#chapters), for example `"~/.claude-work"`. It decides which login is used. Not set: the one nvim was started with. A new session from the list of `S` uses it too. Sessions are found in `~/.claude` and all `~/.claude-*`. |
 | `claude_command` | `claude` | What starts a new session from the list of `S`, typed into your shell, so an alias works too. Then `claude_config` does not count for it. |
-| `claude_model` | not set | The model that answers questions with `a` and sorts the [chapters](#chapters), for example `"opus"`, `"sonnet"` or a full name. Not set: the default of Claude Code. |
+| `claude_model` | not set | The model that answers questions with `a` and [chapterizes](#chapters), for example `"opus"`, `"sonnet"` or a full name. Not set: the default of Claude Code. |
 | `claude_effort` | not set | How long it thinks about them: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Not set: the default of Claude Code. |
 | `chapters_tree` | `false` | `true`: the files in a [chapter](#chapters) are shown as a tree of folders. In a chapter, the files of a folder then come after each other, also in the code. |
 | `projects` | not set | Folders of the projects that `:Review all` always shows, see [All projects](#all-projects). |
@@ -414,13 +414,13 @@ Opening a review again goes back to the line where you closed it, but what you o
 
 ### Chapters
 
-For a merge request with many files: `\p` lets Claude read it first. That takes a few minutes, and you can go on meanwhile. Then the files are in chapters, in the order to read them, in the list and in the code. Above the first file of a chapter is what it does. `r` on a chapter in the list marks all its files as reviewed, `Enter` closes or opens it. With `chapters_tree = true` the files in a chapter are in their folders. Chapters where a quick look is enough say `skim`, and are closed in the list at first; their code is there as always.
+For a merge request with many files: `\p` chapterizes it, so Claude reads it first. That takes a few minutes, and you can go on meanwhile. Then the files are in chapters, in the order to read them, in the list and in the code. Above the first file of a chapter is what it does. `r` on a chapter in the list marks all its files as reviewed, `Enter` closes or opens it. With `chapters_tree = true` the files in a chapter are in their folders. Chapters where a quick look is enough say `skim`, and are closed in the list at first; their code is there as always.
 
 It also names up to 5 suspicious spots. Each has a line at the top of the list, and `Enter` goes there. In the code a few words are behind the line, like with the other warnings, and `Enter` says more. They can be wrong, and only you see them.
 
-Claude only sorts and hints: nothing is marked as reviewed by itself, and a file that it forgot is in `Not sorted`. So are files that are new after more commits. The chapters are saved with the review. If the code has changed since, the list says so. Then, or with another model or effort, `\p` asks whether Claude should read it again. It can only read the code, and all changes are sent to it, as with a question about the whole merge request.
+Claude only sorts and hints: nothing is marked as reviewed by itself, and a file that it forgot is in `Not sorted`. So are files that are new after more commits. The chapters are saved with the review. If the code has changed since, the list says so. Then, or with another model or effort, `\p` asks whether to chapterize it again. It can only read the code, and all changes are sent to it, as with a question about the whole merge request.
 
-The [overview](#overview) can start it too: `S` on a merge request, or on several that are selected with `V`. Claude reads 3 at a time in the background, also after nvim is closed. The overview says how it goes: `↻ chapters` while it reads, then `✓ chapters`, `● old chapters` if there are new commits since, and `✗ chapters` if it failed; `S` says why.
+The [overview](#overview) can chapterize too: `S` on a merge request, or on several that are selected with `V`. Claude reads 3 at a time in the background, also after nvim is closed. The overview says how it goes: `↻ chapters` while it reads, then `✓ chapters`, `● old chapters` if there are new commits since, and `✗ chapters` if it failed; `S` says why.
 
 ### Code map
 
