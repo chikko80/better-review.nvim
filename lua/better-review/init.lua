@@ -1807,19 +1807,23 @@ function M.reopen()
 end
 
 ---Goes to an open review and looks for what is new
+---@param behind boolean? does not go there
 ---@return boolean whether there is one
-local function focus(id)
+local function focus(id, behind)
   local review = reviews[id]
   if not review or review.view.closed then
     return false
   end
-  review.view:focus()
+  if not behind then
+    review.view:focus()
+  end
   review:fetch()
   return true
 end
 
 ---@param fields table of the review: id, repo, and what it is about
-local function create(title, fields)
+---@param behind boolean? see View.open
+local function create(title, fields, behind)
   local unknown = keymap.unknown()
   if #unknown > 0 then
     warn("better-review.nvim, keys: there is no " .. table.concat(unknown, ", "))
@@ -1833,7 +1837,7 @@ local function create(title, fields)
       end, "only for changes" })
     end
   end
-  local view = view_module.open(title, keymap.resolve(own), keymap.resolve(in_box), fields.whole)
+  local view = view_module.open(title, keymap.resolve(own), keymap.resolve(in_box), fields.whole, behind)
   local review = setmetatable(vim.tbl_extend("error", { threads = {}, changes = {}, commits = {}, steps = {}, elsewhere = 0, view = view, forge = forge_of(fields.repo) }, fields), Review)
   view.review, reviews[review.id] = review, review
   review.start = store.read(review.id, "place")
@@ -1870,14 +1874,14 @@ local function create(title, fields)
   return review
 end
 
-function open(repo, iid)
+function open(repo, iid, behind)
   local id = id_of(repo, iid)
-  if focus(id) then
+  if focus(id, behind) then
     return
   end
   local forge = forge_of(repo)
   local mr = forge.cached(repo, iid)
-  local review = create(forge.sign .. iid .. (mr and " " .. mr.title or ""), { id = id, repo = repo, iid = iid, mr = mr })
+  local review = create(forge.sign .. iid .. (mr and " " .. mr.title or ""), { id = id, repo = repo, iid = iid, mr = mr }, behind)
   review:set_folder({ text = "waiting for " .. forge.name })
   review:fetch()
   if mr then
@@ -1953,18 +1957,25 @@ local function overview(repo, popup)
     hide_drafts = function(on)
       set("hide_drafts", on)
     end,
-    open = function(project, mr, done)
+    open = function(project, mr, done, behind)
+      local name = forge_of(project).sign .. mr.iid
       local function here()
         local from = vim.api.nvim_get_current_buf()
-        open(project, mr.iid)
+        open(project, mr.iid, behind)
         vim.b[reviews[id_of(project, mr.iid)].view.buf.new].review_from = from
+        if behind then
+          vim.notify(("Opened %s in the background"):format(name))
+        end
       end
       if repo or not rex.is_here() then
         return here()
       end
-      rex.open(project, mr.iid, forge_of(project).link(project, mr.iid), here, function(err)
+      local go = behind and rex.open_behind or rex.open
+      go(project, mr.iid, forge_of(project).link(project, mr.iid), here, function(err)
         if err then
-          vim.notify(("Cannot open %s%d: %s"):format(forge_of(project).sign, mr.iid, err), vim.log.levels.ERROR)
+          vim.notify(("Cannot open %s: %s"):format(name, err), vim.log.levels.ERROR)
+        elseif behind then
+          vim.notify(("Opened %s in the nvim of %s"):format(name, vim.fs.basename(project.path)))
         elseif done then
           done()
         end
@@ -1994,7 +2005,8 @@ end
 
 ---@param arg string number, link, "all", "local", "file", or empty for the list
 ---@param popup boolean? see list.show
-function M.command(arg, popup)
+---@param behind boolean? opens a merge request without going there
+function M.command(arg, popup, behind)
   arg = vim.trim(arg)
   if arg == "all" then
     return overview(nil, popup)
@@ -2018,7 +2030,7 @@ function M.command(arg, popup)
     return warn("This folder is not a git checkout with an `origin`")
   end
   if iid then
-    open(repo, iid)
+    open(repo, iid, behind)
   else
     overview(repo)
   end

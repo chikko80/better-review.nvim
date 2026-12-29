@@ -175,6 +175,8 @@ projects = { "~/code/shop", "~/code/blog" }, -- in the settings
 
 `Enter` opens a merge request in this nvim. In Rex it goes to the tab where nvim runs in that project, and opens it there. If there is none, it opens a new tab, in the Rex session `rex_session`.
 
+`Shift-Enter` does the same in the background: the overview (also the popup) stays, and the review waits in the other tab.
+
 `:Review! all` is for a popup: `q` and `Esc` close nvim, and so does opening a merge request in another tab. As a popup in Rex, in its `init.lua`:
 
 ```lua
@@ -325,6 +327,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | Key | Name | |
 |---|---|---|
 | `Enter` | `list_open` | open the merge request |
+| `Shift-Enter` | `list_open_behind` | open it in the background and stay in the overview |
 | `o` | `list_browser` | open it in the browser |
 | `S` | `list_menu` | menu: open, approve, merge, draft or ready, tell an agent to rebase it (if it has conflicts), [chapterize](#chapters), go to the Claude Code session. With several lines selected (`V`): chapterize all of them |
 | `/` | `list_filter` | show only what matches |

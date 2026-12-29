@@ -83,15 +83,18 @@ local function address_of(block, cb)
 end
 
 ---Opens a tab, types a line into its shell, and shows it
+---@param behind boolean? does not show it
 ---@param session string? nil: the one this nvim is in
 ---@param cb fun(err: string?, opened: boolean?) after it is on the screen; opened: only showing it failed
-function M.new_tab(session, cwd, input, cb)
+function M.new_tab(session, cwd, input, cb, behind)
   local cmd = vim.list_extend({ "rex", "do" }, session and { "-s", session } or {})
   vim.list_extend(cmd, { SCRIPTS .. "new_tab.lua", "cwd=" .. cwd, "input=" .. input })
   run(cmd, { timeout = 5000 }, function(failed, out)
     local in_session, window = out:match("(session:%S+)%s+(window:%S+)")
     if failed or not window then
       return cb(failed or "Rex did not say which tab is the new one")
+    elseif behind then
+      return cb(nil, true)
     end
     -- shortcut: a fixed wait. Asked too early, the app does not know the new tab yet and shows an old one. Raise it if that happens
     vim.defer_fn(function()
@@ -104,7 +107,7 @@ end
 
 ---@param repo table
 ---@param cb fun(err: string?)
-local function new_nvim(repo, iid, cb)
+local function new_nvim(repo, iid, cb, behind)
   M.sessions(function(err, sessions)
     if err then
       return cb(err)
@@ -116,7 +119,40 @@ local function new_nvim(repo, iid, cb)
     if wanted and not session then
       return cb(("there is no Rex session named %s (vim.g.review_rex_session)"):format(wanted))
     end
-    M.new_tab(session and session.session_id, repo.root, ("nvim '+Review %d'"):format(iid), cb)
+    M.new_tab(session and session.session_id, repo.root, ("nvim '+Review %d'"):format(iid), cb, behind)
+  end)
+end
+
+---The tab where nvim runs in a project: this one, if it is one of them
+local function nvim_of(tabs, repo)
+  local found
+  for _, tab in ipairs(tabs) do
+    if tab.name == "nvim" and git.is_same(git.repo(tab.cwd), repo) then
+      if tab.block == vim.env.REX_BLOCK then
+        return tab
+      elseif not found or tab.cwd == repo.root and found.cwd ~= repo.root then -- rather the main checkout than a worktree
+        found = tab
+      end
+    end
+  end
+  return found
+end
+
+---Until the nvim in a new tab answers, or for about 5 seconds
+local function wait_for_nvim(repo, cb, tries)
+  M.tabs(function(_, tabs)
+    local tab = nvim_of(tabs, repo)
+    local function again(address)
+      if address or tries == 0 then
+        return cb()
+      end
+      vim.defer_fn(function() wait_for_nvim(repo, cb, tries - 1) end, 300)
+    end
+    if tab then
+      address_of(tab.block, again)
+    else
+      again()
+    end
   end)
 end
 
@@ -124,37 +160,68 @@ end
 ---@param link string
 ---@param here fun() opens it in this nvim: it is the one of the project
 ---@param cb fun(err: string?) after it is on the screen, not after `here`
-function M.open(repo, iid, link, here, cb)
+---@param behind boolean? only opens it there, and shows nothing
+function M.open(repo, iid, link, here, cb, behind)
   M.tabs(function(err, tabs)
     if err then
       return cb(err)
     end
-    local found
-    for _, tab in ipairs(tabs) do
-      if tab.name == "nvim" and git.is_same(git.repo(tab.cwd), repo) then
-        if tab.block == vim.env.REX_BLOCK then
-          return here()
-        elseif not found or tab.cwd == repo.root and found.cwd ~= repo.root then -- rather the main checkout than a worktree
-          found = tab
-        end
-      end
-    end
+    local found = nvim_of(tabs, repo)
     if not found then
-      return new_nvim(repo, iid, cb)
+      return new_nvim(repo, iid, behind and function(failed)
+        if failed then
+          return cb(failed)
+        end
+        wait_for_nvim(repo, cb, 15) -- or the next one would open one more tab
+      end or cb, behind)
+    elseif found.block == vim.env.REX_BLOCK then
+      return here()
     end
     address_of(found.block, function(address)
       if not address then
         return cb("the nvim in " .. found.cwd .. " cannot be reached")
       end
-      local expr = ("luaeval('vim.schedule(function() vim.cmd.stopinsert() vim.cmd.Review(_A) end)', '%s')"):format((link:gsub("'", "''")))
+      local lua = behind and [[require("better-review").command(_A, false, true)]] or "vim.cmd.stopinsert() vim.cmd.Review(_A)"
+      local expr = ("luaeval('vim.schedule(function() %s end)', '%s')"):format(lua, (link:gsub("'", "''")))
       run({ "nvim", "--server", address, "--remote-expr", expr }, { timeout = 3000 }, function(failed)
         if failed then
           return cb(("the nvim in %s does not answer: %s"):format(found.cwd, failed))
+        end
+        if behind then
+          return cb()
         end
         M.show(found.session, found.window, cb)
       end)
     end)
   end)
+end
+
+local queue = {}
+
+local function next_behind()
+  local repo, iid, link, here, cb = unpack(queue[1] or {})
+  if not repo then
+    return
+  end
+  local function done()
+    table.remove(queue, 1)
+    next_behind()
+  end
+  M.open(repo, iid, link, function()
+    here()
+    done()
+  end, function(err)
+    cb(err)
+    done()
+  end, true)
+end
+
+---Like M.open, but the user stays where they are. One after the other, so that several of one project share a new tab.
+function M.open_behind(...)
+  table.insert(queue, { ... })
+  if #queue == 1 then
+    next_behind()
+  end
 end
 
 return M

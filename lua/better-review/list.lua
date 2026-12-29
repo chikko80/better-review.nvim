@@ -813,6 +813,11 @@ local function open(row)
   shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil)
 end
 
+---The overview stays, also in a popup
+local function open_behind(row)
+  shown.on.open(row.project.repo, row.mr, nil, true)
+end
+
 local function open_in_browser(row)
   local _, err = vim.ui.open(link_of(row))
   if err then
@@ -921,6 +926,7 @@ local keys = {
     render()
   end, "show all again" },
   { "n", "list_open", on_mr(open), "open it" },
+  { "n", "list_open_behind", on_mr(open_behind), "open it in the background and stay here" },
   { "n", "list_browser", on_mr(open_in_browser), "open it in the browser" },
   { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, rebase, chapterize, Claude session" },
   { "x", "list_menu", selected_menu, "menu of the selected ones: chapterize" },
@@ -1027,7 +1033,7 @@ end
 
 ---Shows the overview and puts the cursor in it
 ---@param repo table? nil: of all projects
----@param on { last: fun(repo: table, mr: table): string?, hide_drafts: fun(on: boolean), open: fun(repo: table, mr: table, done: fun()?) }
+---@param on { last: fun(repo: table, mr: table): string?, hide_drafts: fun(on: boolean), open: fun(repo: table, mr: table, done: fun()?, behind: boolean?) }
 ---@param popup boolean? nvim is only there for this: it closes with the overview, and when something is opened
 function M.show(repo, on, popup)
   require("better-review.colors").setup()

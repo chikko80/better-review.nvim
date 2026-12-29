@@ -2780,7 +2780,8 @@ end
 ---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string, [5]: string }[] modes, key, what it does, description, action
 ---@param box_keys table[] the same, for the box with the commits
 ---@param whole boolean? whole files and no changes: there is only one half, so it is always one column
-function M.open(title, keys, box_keys, whole)
+---@param behind boolean? only as a buffer: the windows and the cursor stay as they are
+function M.open(title, keys, box_keys, whole, behind)
   colors.setup()
   local self = setmetatable({
     title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, map_rows = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, chapter_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
@@ -2880,7 +2881,12 @@ function M.open(title, keys, box_keys, whole)
     end
   end)
   on("ColorScheme", {}, colors.setup)
-  self:focus()
+  if not behind then
+    self:focus()
+  elseif package.loaded["winbuf.tracker"] then -- it only knows buffers that were on the screen
+    package.loaded["winbuf.tracker"].add_buf_to_win(M.find_window(), self.buf.new)
+    package.loaded["winbuf.tracker"].refresh()
+  end
   return self
 end
 

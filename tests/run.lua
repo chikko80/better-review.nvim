@@ -229,7 +229,8 @@ end
 local worktree = temp .. "/reviews/feature"
 
 local function keys(text)
-  vim.api.nvim_feedkeys(vim.keycode(text), "x", false)
+  -- keycode() makes <S-CR> of <C-S-m>, a terminal sends two different keys
+  vim.api.nvim_feedkeys(text == "<C-S-m>" and "\128\252\6M" or vim.keycode(text), "x", false)
 end
 local function line()
   return vim.api.nvim_get_current_line()
@@ -286,7 +287,20 @@ test("picks from the open merge requests", function()
   })
   assert(line():find("!7", 1, true), line())
   eq(#vim.tbl_filter(function(l) return l:find("graphql", 1, true) end, vim.fn.readfile(temp .. "/glab.log")), 1) -- asked once
-  keys("j<CR>")
+  -- In the background: the overview stays, and it is loaded when the user goes there
+  keys("j<S-CR>")
+  eq(vim.api.nvim_buf_get_name(0), "review://overview")
+  eq(#vim.api.nvim_tabpage_list_wins(0), 1)
+  assert(said("Opened !5 in the background"), vim.inspect(messages))
+  wait("loaded in the background", function()
+    return vim.iter(vim.api.nvim_list_bufs()):any(function(buf)
+      return vim.b[buf].winbuf_name ~= nil and vim.bo[buf].filetype == "review"
+        and table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"):find("line ten", 1, true) ~= nil
+    end)
+  end)
+  eq(vim.api.nvim_buf_get_name(0), "review://overview")
+  assert(line():find("!5", 1, true), line())
+  keys("<CR>")
   wait("picked one on screen", function()
     return vim.fn.search("line ten", "nw") > 0
   end)
@@ -1056,6 +1070,29 @@ esac
   lines = told()
   assert(lines[1]:find("nvim --server /run/x/nvim.78.0 --remote-expr", 1, true) and lines[1]:find("https://gitlab.example.com/acme/cart/-/merge_requests/5", 1, true), lines[1])
   eq(lines[2], "-C c1 do session.select session_id=session:1 window_id=window:b3")
+
+  -- In the background: it is asked too, but not shown
+  messages = {}
+  keys("<S-CR>")
+  wait("opened there", function() return said("Opened !5 in the nvim of cart") end)
+  lines = told()
+  eq(#lines, 1)
+  assert(lines[1]:find('command(_A, false, true)', 1, true) and lines[1]:find("merge_requests/5", 1, true), lines[1])
+
+  -- Two of a project without nvim: one new tab, and the second one goes to the nvim in there
+  local before_tabs = vim.fn.readfile(tabs .. "2")
+  vim.fn.search("Seven")
+  keys("<S-CR>")
+  vim.fn.search("Long")
+  keys("<S-CR>")
+  wait("new tab", function() return vim.fn.filereadable(temp .. "/rex.log") == 1 end)
+  write(tabs .. "2", tab("b9", "nvim", projects.api) .. "\n")
+  wait("both", function() return said("Opened !7 in the nvim of api") and said("Opened !5 in the nvim of api") end)
+  lines = told()
+  eq(#lines, 2)
+  assert(lines[1]:find("new_tab.lua", 1, true) and lines[1]:find("Review 7", 1, true), lines[1])
+  assert(lines[2]:find("nvim.12.0", 1, true) and lines[2]:find("api/-/merge_requests/5", 1, true), lines[2])
+  vim.fn.writefile(before_tabs, tabs .. "2")
 
   -- Next time the last list is there at once
   vim.cmd("bwipeout")
