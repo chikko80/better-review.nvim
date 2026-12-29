@@ -11,6 +11,8 @@ local git = require("better-review.git")
 local keymap = require("better-review.keys")
 local marks = require("better-review.marks")
 local menu = require("better-review.menu")
+local progress = require("better-review.progress")
+local real_code = require("better-review.real_code")
 local status = require("better-review.status")
 local store = require("better-review.store")
 local tests = require("better-review.tests")
@@ -249,7 +251,11 @@ function Review:mark(list)
   local step = self.view:remember(vim.tbl_map(function(one)
     return one.file
   end, list))
+  local taken = vim.iter(list):any(function(one)
+    return one.file.reviewed and not one.reviewed
+  end)
   local before, reviewed = marks.set_all(self.id, list), store.read(self.id, "reviewed")
+  step.open = store.read(self.id, "open")
   for _, one in ipairs(list) do
     self.view.revealed[one.file.path] = not one.file.reviewed and self.view.revealed[one.file.path] or nil -- else a test would go with its first mark
   end
@@ -257,6 +263,7 @@ function Review:mark(list)
     return other.reviewed
   end) and self:note_reviewed(self.shown)
   step.marks, step.reviewed = before, noted and reviewed or nil
+  self:save_progress(taken)
   table.insert(self.steps, step)
   local win, cursor = vim.api.nvim_get_current_win(), vim.api.nvim_win_get_cursor(0)
   self:show_info()
@@ -283,6 +290,7 @@ function Review:undo_mark()
   if step.reviewed then
     store.write(self.id, "reviewed", next(step.reviewed) and step.reviewed or vim.empty_dict())
   end
+  store.write(self.id, "open", next(step.open) and step.open or vim.empty_dict())
   self:load_marks(self.view.files)
   self.view:recall(step)
   self:show_info()
@@ -294,12 +302,13 @@ end
 function Review:reset()
   local view = self.view
   local step = view:remember(view.files)
-  step.marks, step.reviewed = store.read(self.id), store.read(self.id, "reviewed")
+  step.marks, step.reviewed, step.open = store.read(self.id), store.read(self.id, "reviewed"), store.read(self.id, "open")
   store.write(self.id, nil, vim.empty_dict())
   store.write(self.id, "reviewed", vim.empty_dict())
   table.insert(self.steps, step)
   view.revealed = {}
   self:show_files(view.files, self.shown)
+  self:save_progress(true)
   if view.visible[1] then
     view:go_to_file(view.visible[1])
   end
@@ -320,8 +329,24 @@ function Review:note_reviewed(shown)
   local sha = shown and not self.against and commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown)
   if sha then
     store.write(self.id, "reviewed", { head = sha })
+    if sha == self.commits[1].sha then
+      progress.save(self.id, sha, 0, 0)
+    end
     return true
   end
+end
+
+---Saves how much is left, for the overview
+---@param taken boolean? see progress.count
+function Review:save_progress(taken)
+  local shown, newest = self.shown, self.commits[1]
+  if self.against or not shown or not newest then
+    return
+  end
+  local all = not shown.picked or commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown) == newest.sha
+  progress.count(self.id, newest.sha, self.view.files, function(file)
+    return real_code.has_code(file, self.view:changed(file))
+  end, all, taken)
 end
 
 ---After a rebase the commits of the last review are gone. The files that make the same change as then are
@@ -1114,6 +1139,7 @@ function Review:finish()
       local mr = self.mr
       require("better-review.merge").approve(self.repo, self.iid, mr.head, function()
         self:note_reviewed(mr) -- all of it, also with only some commits shown
+        progress.save(self.id, mr.head, 0, 0)
       end)
     end)
     local known = self.merge and self.merge.status and self.shown_fetch
@@ -1125,7 +1151,7 @@ function Review:finish()
       end
       offer(text, function()
         local head = self.mr.head
-        require("better-review.merge").run_from_review(self.repo, self.iid, head, store.read(self.id, "reviewed").head == head, function()
+        require("better-review.merge").run_from_review(self.repo, self.iid, head, progress.last(self.id, head) == head, function()
           return not self.view.closed
         end, function()
           if not self.view.closed then
@@ -2002,6 +2028,9 @@ local function create(title, fields, behind)
   view.on_question = function(text)
     return review:send_question(text)
   end
+  view.on_read = function()
+    review:save_progress()
+  end
   view.go_from_chat = function(place)
     review:go_from_chat(place)
   end
@@ -2112,7 +2141,7 @@ local function overview(repo, popup)
   list.show(repo, {
     id = id_of,
     last = function(repo, mr)
-      return store.read(id_of(repo, mr.iid), "reviewed").head
+      return progress.last(id_of(repo, mr.iid), mr.head)
     end,
     hide_drafts = function(on)
       set("hide_drafts", on)

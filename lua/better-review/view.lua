@@ -1520,6 +1520,8 @@ function View:read_ahead(files, i)
     if files[i] and self.files == files and not self.closed then
       real_code.has_code(files[i], self:changed(files[i]))
       self:read_ahead(files, i + 1)
+    elseif self.files == files and not self.closed and self.on_read then
+      self.on_read()
     end
   end, 10)
 end

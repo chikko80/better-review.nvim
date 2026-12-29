@@ -522,7 +522,7 @@ It counts for all commits up to the newest one shown then. With only some commit
 
 Above the file list, a bar says `✓ READY TO MERGE`, `✓ MERGED` or `✗ CLOSED`. Else `merge:` says what is in the way: draft, conflicts, the pipeline, a missing approval, open threads. Open threads are always listed, also if the project allows merging with them. It is only shown, it blocks nothing, and has nothing to do with what you reviewed. It is asked for when the review opens and when you come back to it; the open threads also change along with `x`.
 
-The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. `✓ approved` is there if somebody approved it, and `● 1 approval` if it needs more than that.
+The [overview](#overview) shows the same, and `✓ reviewed`, `● new commits` (since your last review) or `○ to review`. With [only real code](#less-to-read) on, `✓ reviewed` means all files with real code, else all files. If you switch it, the overview follows. `✓ approved` is there if somebody approved it, and `● 1 approval` if it needs more than that.
 
 After a merge, GitLab forgets which of the others can be merged, and only looks again if somebody asks. The overview asks, at most every 5 minutes for a project; until GitLab is done it says `◌ checking…`. As when you open the page of a merge request, GitLab may then tell people about a conflict that it finds, and merge what is set to auto-merge.
 

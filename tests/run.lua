@@ -3989,6 +3989,88 @@ test("shows only the commits since the last review, and goes back to the line", 
   keys("q")
 end)
 
+test("the overview: how far the user is, with only real code or with all", function()
+  local progress, store = require("better-review.progress"), require("better-review.store")
+  local id, before = "progress!1", vim.g.review_real_code
+  local function last(head)
+    local out = {}
+    for _, on in ipairs({ true, false }) do
+      vim.g.review_real_code = on
+      table.insert(out, progress.last(id, head) or "never")
+    end
+    return out
+  end
+  local function count(head, files, all, taken)
+    progress.count(id, head, vim.tbl_map(function(file) return { path = file:sub(2), reviewed = file:sub(1, 1) == "+" } end, files), function(file)
+      return file.path ~= "docs"
+    end, all, taken)
+  end
+  eq(last("one"), { "never", "never" })
+  count("one", { "-a", "-docs" }, true)
+  eq(last("one"), { "never", "never" })
+  count("one", { "+a", "-docs" }, true)
+  eq(last("one"), { "one", "never" })
+  eq(last("two"), { "one", "never" }) -- new commits
+  count("one", { "-a", "-docs" }, true, true) -- took the mark away
+  eq(last("one"), { "never", "never" })
+  count("one", { "+a", "+docs" }, false) -- only some commits are shown
+  eq(last("one"), { "never", "never" })
+  count("one", { "+a", "+docs" }, true)
+  eq(last("one"), { "one", "one" })
+  count("two", { "-docs" }, true) -- nothing else to review
+  eq(last("two"), { "never", "never" })
+
+  store.write(id, "reviewed", { head = "three" }) -- done one push at a time, or in an older version of the plugin
+  eq(last("three"), { "three", "three" })
+  count("three", { "-a" }, true)
+  eq(last("three"), { "three", "three" })
+  count("three", { "-a" }, true, true)
+  eq(last("three"), { "never", "never" })
+  eq(last("four"), { "three", "three" })
+  count("four", { "-a" }, true)
+  eq(last("four"), { "three", "three" })
+
+  -- In a review
+  id = "gitlab.example.com/acme/web/shop!5"
+  local kept = { [""] = store.read(id), reviewed = store.read(id, "reviewed") }
+  local real_code = require("better-review.real_code")
+  local has_code = real_code.has_code
+  real_code.has_code = function(file) return vim.fs.basename(file.path) ~= "added.lua" end
+  for _, kind in ipairs({ "", "reviewed", "open", "place" }) do
+    store.write(id, kind ~= "" and kind or nil, vim.empty_dict())
+  end
+  local head = vim.json.decode(io.open(temp .. "/mr.json"):read("*a")).diff_refs.head_sha
+  vim.g.review_real_code = true
+  vim.cmd("Review 5")
+  wait("counted", function() return store.read(id, "open").head == head end)
+  eq(last(head), { "never", "never" })
+  vim.g.review_real_code = true
+  local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
+  local code = #vim.tbl_filter(real_code.has_code, view.files)
+  assert(code > 0 and code < #view.files, code)
+  keys("gg")
+  for _ = 1, code do
+    eq(progress.last(id, head), nil)
+    keys("r")
+  end
+  assert(list_text():find(("ALL %d REVIEWED"):format(code), 1, true), list_text())
+  eq(last(head), { head, "never" })
+  keys("u")
+  eq(last(head), { "never", "never" })
+  vim.g.review_real_code = true
+  keys("r")
+  eq(last(head), { head, "never" })
+  view.review:reset()
+  eq(last(head), { "never", "never" })
+  keys("u")
+  eq(last(head), { head, "never" })
+  keys("q")
+  real_code.has_code, vim.g.review_real_code = has_code, before
+  store.write(id, nil, next(kept[""]) and kept[""] or vim.empty_dict())
+  store.write(id, "reviewed", next(kept.reviewed) and kept.reviewed or vim.empty_dict())
+  store.write(id, "open", vim.empty_dict())
+end)
+
 test("coming back to a review looks for new commits, and does not disturb", function()
   local store, id = require("better-review.store"), "gitlab.example.com/acme/web/shop!5"
   local before = io.open(temp .. "/mr.json"):read("*a")
