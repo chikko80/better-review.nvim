@@ -329,7 +329,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | Key | Name | |
 |---|---|---|
 | `Enter` | `list_open` | open the merge request |
-| `S` | `list_menu` | menu: open, approve, merge, draft or ready, sort into [chapters](#chapters), go to the Claude Code session. With several lines selected (`V`): sort all of them into chapters |
+| `S` | `list_menu` | menu: open, approve, merge, draft or ready, tell an agent to rebase it (if it has conflicts), sort into [chapters](#chapters), go to the Claude Code session. With several lines selected (`V`): sort all of them into chapters |
 | `/` | `list_filter` | show only what matches |
 | `p` | `list_paste` | go to the merge request whose link or number you copied; pasting with the terminal (`Cmd-v`) does the same |
 | `Esc` | `list_show_all` | show all again |

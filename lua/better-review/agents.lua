@@ -54,6 +54,28 @@ function M.text(items, about)
   return table.concat(out, "\n\n") .. "\n"
 end
 
+---What an agent has to know to rebase a merge request that has conflicts
+---@param mr { title: string, target: string, source: string? } see forge.open_mrs
+---@param about { name: string, link: string, folder: string, what: string } name: "!5"; what: "merge request"
+function M.rebase_text(mr, about)
+  return table.concat({
+    ("# Rebase %s: %s"):format(about.name, mr.title),
+    ("This %s (%s) has conflicts with `%s`. Rebase its branch%s onto the newest `%s` of the remote, and solve the conflicts.")
+      :format(about.what, about.link, mr.target, mr.source and " `" .. mr.source .. "`" or "", mr.target),
+    table.concat({
+      "- The repository is in `" .. about.folder .. "`. If the branch is checked out in a folder already, work there. If not, make a new worktree for it, and do not switch the branch of another folder.",
+      "- Fetch first, and start from the newest commit of the branch on the remote. If the folder has changes that are not committed, or commits that are not pushed, stop and ask me. Never throw them away or stash them.",
+      "- Keep what both sides wanted. If you are not sure how to solve a conflict, stop and ask me.",
+      "- Leave out commits that are in `" .. mr.target .. "` already. Change nothing else.",
+      "- Run the checks and tests of the code that had conflicts before you push.",
+      "- Push with `--force-with-lease`, and only this branch. If that is refused, somebody else has pushed: stop and ask me.",
+      "- Do not merge or approve it, and do not resolve comments.",
+      "- If others build on this branch, leave them as they are and tell me which ones.",
+      "- At the end, tell me in a few short sentences which conflicts there were and how you solved each one.",
+    }, "\n"),
+  }, "\n\n") .. "\n"
+end
+
 ---Whether the user wrote it, here or on GitLab or GitHub
 function M.is_mine(note)
   return note.draft ~= nil or note.edit ~= nil and not vim.startswith(note.body, M.SIGN)
@@ -360,10 +382,11 @@ end
 ---Lets the user pick a session or start a new one, and gives it the instructions
 ---@param root string a folder of the repository
 ---@param folder string the one of the review
----@param done fun()? it has them
+---@param done fun(new: boolean)? it has them. new: it was started for this, and its tab is shown
 ---@param maker table? the session that made the merge request, see sessions_of
 ---@param what string? "merge request"
-function M.tell(root, folder, text, done, maker, what)
+---@param task string? what it is given, if not comments
+function M.tell(root, folder, text, done, maker, what, task)
   sessions(function(err, list)
     run({ "git", "worktree", "list", "--porcelain" }, { cwd = root }, function(_, out)
       local folders = { folder }
@@ -401,11 +424,11 @@ function M.tell(root, folder, text, done, maker, what)
         local line = "Read " .. path .. " and do what it says."
         local function told(failed)
           if failed then
-            return finish(("%s was not told: %s. Your comments are still there"):format(session.name, failed), vim.log.levels.ERROR)
+            return finish(("%s was not told: %s%s"):format(session.name, failed, task and "" or ". Your comments are still there"), vim.log.levels.ERROR)
           end
-          finish(session.name .. " has your comments")
+          finish(session.name .. " has " .. (task or "your comments"))
           if done then
-            done()
+            done(session.new == true)
           end
         end
         if session.new then

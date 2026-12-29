@@ -341,17 +341,44 @@ test("picks from the open merge requests", function()
   local before_menu = mutations()
   local mr_abc = { iid = "5", title = "Better cart", author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
   menu() -- closed without choosing
-  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Sort into chapters" } })
+  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Sort into chapters" } })
   eq(mutations(), before_menu)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
   menu(4)
   listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   eq(mutations(), before_menu + 1)
   menu()
-  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready", "Sort into chapters" })
+  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Merge (not ready: ◌ draft)", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Sort into chapters" })
   messages = {}
   menu(3)
   assert(said("not ready: ◌ draft"), vim.inspect(messages))
+  -- One with conflicts goes to an agent, any other does not
+  local agents, told = require("better-review.agents"), nil
+  local tell = agents.tell
+  agents.tell = function(root, folder, text, _, _, what, task) told = { root, folder, what, task, text } end
+  messages = {}
+  menu(5)
+  assert(said("Nothing to rebase, !5: no conflicts") and not told)
+  answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "CHECKING" } })
+  vim.cmd("Review")
+  listed({ "    !5  ○ to review  ◌ checking…  Better cart  (Bo)" })
+  menu()
+  eq(offered[5], "Tell an agent to rebase (still checking)")
+  answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, sourceBranch = "feat/cart", targetBranch = "main", conflicts = true, detailedMergeStatus = "CONFLICT" } })
+  vim.cmd("Review")
+  listed({ "    !5  ○ to review  ✗ conflicts  Better cart  (Bo)" })
+  menu(5)
+  eq(offered[5], "Tell an agent to rebase")
+  local text = table.remove(told)
+  local root = vim.uv.fs_realpath(repo)
+  eq(told, { root, root, "merge request", "the rebase of !5" })
+  for _, part in ipairs({ "# Rebase !5: Better cart", "/merge_requests/5) has conflicts with `main`", "Rebase its branch `feat/cart` onto the newest `main`", "`" .. root .. "`", "--force-with-lease", "Never throw them away" }) do
+    assert(text:find(part, 1, true), part .. "\n" .. text)
+  end
+  agents.tell = tell
+  answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
+  vim.cmd("Review")
+  listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   local function approvals()
     return #vim.tbl_filter(function(l) return l:find("/approve", 1, true) end, vim.fn.readfile(temp .. "/glab.log"))
   end
@@ -4374,6 +4401,10 @@ esac
     eq({ vim.fn.readfile(assert(path, lines[1])), lines[2] }, { { "the comments" }, "-C c1 do session.select session_id=session:1 window_id=window:new" })
   end
   eq(done_with, 3)
+  local is_new
+  agents.tell(repo, repo, "x", function(new) is_new = new end, nil, "merge request", "the rebase of !5")
+  wait("a rebase", function() return said("A new Claude session has the rebase of !5") end)
+  eq(is_new, true)
   write(temp .. "/bin/rex", "#!/bin/sh\necho 'no Rex here' >&2; exit 1\n", true)
   agents.tell(repo, repo, "the comments", function() done_with = done_with + 1 end)
   wait("the error", function() return said("A new Claude session was not told: ") end)
@@ -4633,12 +4664,12 @@ test("the overview lets Claude sort several into chapters in the background, and
   -- It fails: the list says so, and the menu why
   claude({ is_error = true, result = "no credit" })
   messages = {}
-  menu("S", 5)
+  menu("S", 6)
   assert(line_of(5):find("↻ chapters", 1, true), line_of(5))
   wait("failed", function() return line_of(5):find("✗ chapters", 1, true) end)
   assert(said("No chapters for !5: no credit"))
   menu("S")
-  eq(offered[5], "Sort into chapters again (failed: no credit)")
+  eq(offered[6], "Sort into chapters again (failed: no credit)")
   -- Two of three
   claude({ structured_output = { story = "S", spots = {}, chapters = { { title = "The cart", why = "W", skim = false, files = { "src/cart.lua" } } } } })
   menu("VjS", 1)

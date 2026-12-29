@@ -782,6 +782,27 @@ local function open(row)
   shown.on.open(row.project.repo, row.mr, shown.popup and quit or nil)
 end
 
+---@return string? why there is nothing to rebase
+local function no_conflicts(mr)
+  -- While GitLab checks it says no conflicts, also if there are some
+  return not mr.merge.conflicts and (require("better-review.merge").is_checking(mr.merge) and "still checking" or "no conflicts") or nil
+end
+
+---Gives one with conflicts to an agent
+local function rebase(row)
+  local repo, mr = row.project.repo, row.mr
+  local forge, popup = forge_of(repo), shown.popup
+  local name, why = forge.sign .. mr.iid, no_conflicts(mr)
+  if why then
+    return vim.notify(("Nothing to rebase, %s: %s"):format(name, why), vim.log.levels.WARN)
+  end
+  agents.tell(repo.root, repo.root, agents.rebase_text(mr, { name = name, link = link_of(row), folder = repo.root, what = forge.what }), function(new)
+    if new and popup then -- it is in front of the new tab
+      quit()
+    end
+  end, row.session, forge.what, "the rebase of " .. name)
+end
+
 ---@param choices table[] text, what it does, and whether it is grey
 local function choose(choices, prompt, arg)
   vim.ui.select(choices, {
@@ -819,6 +840,10 @@ local function menu(row)
     { ready and "Merge" or ("Merge (not ready: %s)"):format(why), merge, not ready },
     { mr.merge.draft and "Mark as ready" or "Make it a draft", toggle_draft },
   }
+  if agents.can_tell() then
+    local none = no_conflicts(mr)
+    table.insert(choices, { "Tell an agent to rebase" .. (none and (" (%s)"):format(none) or ""), rebase, none ~= nil })
+  end
   if shown.closed then
     choices = { choices[1] }
   end
@@ -857,7 +882,7 @@ local keys = {
     render()
   end, "show all again" },
   { "n", "list_open", on_mr(open), "open it" },
-  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, chapters, Claude session" },
+  { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, rebase, chapters, Claude session" },
   { "x", "list_menu", selected_menu, "menu of the selected ones: chapters" },
   { "n", "session", function()
     local row = shown.rows[vim.fn.line(".")]
