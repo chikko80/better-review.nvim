@@ -66,7 +66,7 @@ Claude only sorts and hints. It never marks anything as reviewed, never posts an
 ## Work with your agents
 
 - **[Hand over your comments](#agents)** (`S`): pick a running Claude Code session. The one that made the merge request is on top. It fixes the code, pushes, and answers below your comments. Resolving them is up to you.
-- **[Ask about the code](#agents)** (`a`): about the selected lines, a file, or the whole merge request. The answer comes in a floating window.
+- **[Ask about the code](#chat-with-claude)** (`a`): about the selected lines, a file, or the whole merge request. The answers come in a chat next to the code, while you read on.
 - **Go to the session** that made the merge request (`gs`).
 
 You don't need a merge request for that. `:Review local` shows [what your agent has just changed](#local-changes), and `:Review file` takes comments on [any file as it is](#whole-files). Nothing is posted:
@@ -255,7 +255,18 @@ The last line of the list, `+ New Claude session in a new tab`, starts one: in t
 - Comments that are only here work like posted ones: `c` or `a` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
 
-`V`, then `a` asks Claude something about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files. That is a new `claude -p` each time, in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Closing the window stops it. [`claude_model` and `claude_effort`](#settings) say which model answers, and how long it thinks.
+## Chat with Claude
+
+Ask while you read, and go on reading: the answers come in a chat on the right of the code.
+
+- `V`, then `a` asks about the selected lines. `a` on the name of a file, also in the file list, asks about that file. `a` in the chat asks something without a place in the code. `a` anywhere else, but on a comment, asks about the whole merge request, or all local changes: Claude gets the title, the description and the changes of all files.
+- `Enter` sends the question, and the cursor is back in the code. You can ask more at once: they wait in line. The chat opens by itself, `\i` closes and opens it. It takes the place of the [code map](#code-map).
+- `Enter` in the chat goes to the place in the code that the line names, like `src/cart.lua:12`, or to what the question was about.
+- There is one chat per review, and Claude remembers what was said in it. It goes on while the chat or the review is closed, and you are told when an answer is there. It is still there tomorrow. `S` starts a new one.
+- After new commits, or if you pick other ones, the chat says that the code has changed, and Claude hears it with your next question.
+- Only you see it: nothing of it goes to GitLab or GitHub.
+
+It is `claude -p` in the folder of the review. It can only read files in there, and uses no settings, hooks or plugins, also none of the project. Claude Code keeps the chat like its other sessions. [`claude_model` and `claude_effort`](#settings) say which model answers, and how long it thinks.
 
 ## What happens on open
 
@@ -287,7 +298,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `u` | `undo_mark` | takes back the last marks, no matter if `r`, `m` or `M` set them or took them away, and goes back to where that was; again: those before. It forgets them when you close the review, pick other commits or new ones come. |
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
-| `a` | `answer` | answer a comment, also your own. On the name of a file, also in the file list: ask Claude about the file. Anywhere else: about the whole merge request |
+| `a` | `answer` | answer a comment, also your own. On the name of a file, also in the file list: ask Claude about the file. In the [chat](#chat-with-claude): go on with it. Anywhere else: ask about the whole merge request |
 | `a` with lines selected | `ask` | ask Claude about them. So `ap` and the like do not work in visual mode, unless you change this key |
 | `dd` | `delete_comment` | delete your comment, also if it is posted; asks first, `Enter` is yes |
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
@@ -305,6 +316,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `\w` | `toggle_spaces` | ignore changes of spaces and tabs, like `git diff -w`, or show them; remembered |
 | `\a` `\d` | `add_file` `remove_file` | add files, take this one out; only for [whole files](#whole-files) |
 | `\m` | `toggle_map` | the [code map](#code-map) on the right of the code, or close it; remembered |
+| `\i` | `toggle_chat` | the [chat with Claude](#chat-with-claude) on the right of the code, or close it |
 | `\p` | `toggle_chapters` | [chapterize](#chapters): Claude puts the files into chapters, in the order to read them; again: folders |
 | `\g` | `toggle_grey` | unfolded code: grey, or normal syntax colors; remembered |
 | `\x` | `toggle_real_code` | only real code: hide tests, docs, imports and comments, or show them again, see [Less to read](#less-to-read); remembered |

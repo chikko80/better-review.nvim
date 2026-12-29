@@ -164,7 +164,7 @@ function M.rows(text, width)
 end
 
 ---Puts the colors of a row into a buffer
-local function color(buf, ns, lnum, marks)
+function M.color(buf, ns, lnum, marks)
   for _, mark in ipairs(marks) do
     vim.api.nvim_buf_set_extmark(buf, ns, lnum, mark.from, {
       end_row = mark.to and lnum or lnum + 1, end_col = mark.to or 0, hl_eol = not mark.to, hl_group = mark.group, url = mark.url, strict = false,
@@ -187,7 +187,7 @@ function M.float(text, title, action, what)
       return row.text
     end, rows))
     for i, row in ipairs(rows) do
-      color(buf, vim.api.nvim_create_namespace("better-review"), i - 1, row.marks)
+      M.color(buf, vim.api.nvim_create_namespace("better-review"), i - 1, row.marks)
     end
     vim.bo[buf].modifiable = false
     local height = math.min(math.max(1, #rows), math.max(1, math.floor(vim.o.lines * 0.8)))

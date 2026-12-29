@@ -21,7 +21,7 @@ M.names = {
   description = "description", commits = "commits box", switch_window = "next window", close = "close the review", help = "help with all keys",
   toggle_one_column = "side by side / one column", toggle_one_file = "one file only", toggle_reviewed_files = "reviewed files",
   toggle_spaces = "changes of spaces", toggle_grey = "unfolded code in grey", toggle_commits = "commits box",
-  toggle_comments = "code comments", toggle_tests = "tests", toggle_moved_files = "files that only moved", toggle_map = "code map",
+  toggle_comments = "code comments", toggle_tests = "tests", toggle_moved_files = "files that only moved", toggle_map = "code map", toggle_chat = "chat with Claude",
   toggle_chapters = "chapterize", toggle_real_code = "only real code",
   add_file = "add files", remove_file = "take this file out",
   commit_toggle = "add / remove commit", commit_only = "only this commit", commit_all = "all commits", commit_leave = "back to the code",
@@ -86,7 +86,7 @@ local GROUPS = {
   { "Next / previous", { "next_file", "prev_file", "next_change", "prev_change", "next_unreviewed", "prev_unreviewed", "next_comment", "prev_comment", "next_warning", "prev_warning", "next_commit", "prev_commit", "next_in_stack", "prev_in_stack" } },
   { "Go to", { "definition", "back", "session", "commits", "commit_leave", "description", "switch_window" } },
   { "Commits", { "commit_toggle", "commit_only", "commit_all" } },
-  { "Show / hide", { "open", "fold", "toggle_real_code", "toggle_tests", "toggle_comments", "toggle_spaces", "toggle_moved_files", "toggle_reviewed_files", "toggle_one_file", "toggle_one_column", "toggle_grey", "toggle_commits", "toggle_map", "toggle_chapters" } },
+  { "Show / hide", { "open", "fold", "toggle_real_code", "toggle_tests", "toggle_comments", "toggle_spaces", "toggle_moved_files", "toggle_reviewed_files", "toggle_one_file", "toggle_one_column", "toggle_grey", "toggle_commits", "toggle_map", "toggle_chat", "toggle_chapters" } },
   { "Review", { "add_file", "remove_file", "help", "close" } },
 }
 

@@ -16,7 +16,7 @@ local threads = require("better-review.threads")
 
 local api = vim.api
 local ns = api.nvim_create_namespace("better-review")
-local FILES_WIDTH, MAP_WIDTH, CHAPTERS_WIDTH = 34, 60, 50
+local FILES_WIDTH, MAP_WIDTH, CHAT_WIDTH, CHAPTERS_WIDTH = 34, 60, 80, 50
 local SEAMS = { "seam1", "seam2", "seam3" }
 local FILLCHARS = "wbr:%s,eob: ,vert:│"
 local BOX_ROWS = 6 -- commits to see at once
@@ -41,13 +41,18 @@ end
 ---The windows with a part of the review: from left to right, and the box above them
 function View:parts()
   local names = self.one_column and { "files", "new" } or { "files", "old", "new" }
-  if self.win.map then
-    table.insert(names, "map")
-  end
+  table.insert(names, (select(2, self:right())))
   if self.win.commits then
     table.insert(names, "commits")
   end
   return names
+end
+
+---The window on the right of the code: there is room for one
+---@return integer? win
+---@return "map"|"chat"|nil name
+function View:right()
+  return self.win.map or self.win.chat, self.win.map and "map" or self.win.chat and "chat" or nil
 end
 
 function View:numbers_width()
@@ -231,7 +236,7 @@ api.nvim_set_decoration_provider(ns, {
   end,
   on_win = function(_, _, buf)
     local view = by_buf[buf]
-    return view ~= nil and view:complete() and buf ~= view.buf.files and buf ~= view.buf.map and buf ~= view.buf.commits
+    return view ~= nil and view:complete() and buf ~= view.buf.files and buf ~= view.buf.map and buf ~= view.buf.chat and buf ~= view.buf.commits
   end,
   on_range = function(_, win, buf, first, _, last, last_col)
     local view = by_buf[buf]
@@ -356,7 +361,7 @@ end
 ---The part of that row over one of the windows
 local function row_part(view, win)
   local first = vim.fn.getwininfo(view.win.commits or view.win.files)[1].wincol
-  local last = vim.fn.getwininfo(view.win.map or view.win.new)[1]
+  local last = vim.fn.getwininfo(view:right() or view.win.new)[1]
   local info = vim.fn.getwininfo(win)[1]
   local cells = row_cells(view, last.wincol + last.width - first, view.win.commits)
   if not view.win.commits then -- that one is as wide as the row
@@ -372,7 +377,7 @@ local function row_on_top(view)
     return false
   end
   local win = view.win.commits or view.win.files
-  local first, last = vim.fn.getwininfo(win)[1], vim.fn.getwininfo(view.win.map or view.win.new)[1]
+  local first, last = vim.fn.getwininfo(win)[1], vim.fn.getwininfo(view:right() or view.win.new)[1]
   local cells = row_cells(view, last.wincol + last.width - first.wincol, true, true)
   return put(win, cells_text(cells, 1, #cells))
 end
@@ -535,6 +540,8 @@ local function title_of(view, win)
   end
   if win == view.win.map then
     return "%*" .. line .. " %#ReviewMuted#Map %*"
+  elseif win == view.win.chat then
+    return "%*" .. line .. " %#ReviewMuted#Chat with Claude %*"
   end
   ---@param used integer columns of the other things in the line
   local function badges(used)
@@ -934,6 +941,51 @@ function View:render_map()
   self:show_map_line()
 end
 
+---The chat with Claude on the right, see chat.lua
+function View:render_chat()
+  local win = self.win.chat
+  self.chat_rows = self.chat_lines(win and api.nvim_win_is_valid(win) and api.nvim_win_get_width(win) or MAP_WIDTH)
+  set_list(self.buf.chat, vim.tbl_map(function(row)
+    return row.text
+  end, self.chat_rows), {})
+  for i, row in ipairs(self.chat_rows) do
+    require("better-review.description").color(self.buf.chat, ns, i - 1, row.marks)
+  end
+end
+
+---Puts a question at the top of the chat, but not while the user is reading in there
+---@param question table
+---@param force boolean? then too
+function View:show_question(question, force)
+  local win = self.win.chat
+  if not (win and api.nvim_win_is_valid(win)) or api.nvim_get_current_win() == win and not force then
+    return
+  end
+  for lnum, row in ipairs(self.chat_rows) do
+    if row.question == question then
+      return api.nvim_win_call(win, function()
+        api.nvim_win_set_cursor(win, { lnum, 0 })
+        vim.cmd("normal! zt")
+      end)
+    end
+  end
+end
+
+---Enter in the chat: goes to the place in the code under the cursor, else to the first one in the line, else to what the question is about
+function View:open_from_chat()
+  local lnum, col = unpack(api.nvim_win_get_cursor(self.win.chat))
+  local row, place = self.chat_rows[lnum] or {}, nil
+  for _, mark in ipairs(row.marks or {}) do
+    if mark.place and (not place or mark.from <= col and col < mark.to) then
+      place = mark.place
+    end
+  end
+  place = place or row.place
+  if place then
+    self.go_from_chat(place)
+  end
+end
+
 ---@param all table? the functions and types of the code that is shown, see map.fetch
 function View:set_functions(all)
   self.functions, self.map_items = all, nil
@@ -988,8 +1040,9 @@ function View:files_width(total)
   return math.min(width, math.floor(total * part))
 end
 
-function View:map_width(total)
-  return math.min(MAP_WIDTH, math.floor(total * 0.25))
+---Of the window on the right
+function View:right_width(total)
+  return self.chat and math.min(CHAT_WIDTH, math.floor(total * 0.3)) or math.min(MAP_WIDTH, math.floor(total * 0.25))
 end
 
 ---Gives the file list and the map their width, and both halves the same of the rest
@@ -1001,9 +1054,10 @@ function View:size_files()
   self:keep_sizes(function()
     local width = self:files_width(total)
     api.nvim_win_set_width(self.win.files, width)
-    if self.win.map then
-      api.nvim_win_set_width(self.win.map, self:map_width(total))
-      width = width + self:map_width(total)
+    local right = self:right()
+    if right then
+      api.nvim_win_set_width(right, self:right_width(total))
+      width = width + self:right_width(total)
     end
     if self.win.old then
       api.nvim_win_set_width(self.win.old, math.floor((total - width) / 2))
@@ -1025,10 +1079,11 @@ local function options(win, buf, extra)
 end
 
 ---@param total integer columns of the whole review
-function View:open_map(total)
-  self.win.map = api.nvim_open_win(self.buf.map, false, { split = "right", win = self.win.new, width = self:map_width(total) })
-  options(self.win.map, self.buf.map, { winfixwidth = true })
-  vim.b[self.buf.map].winbuf_host = self.win.new
+function View:open_right(total)
+  local name = self.map and "map" or "chat"
+  self.win[name] = api.nvim_open_win(self.buf[name], false, { split = "right", win = self.win.new, width = self:right_width(total) })
+  options(self.win[name], self.buf[name], { winfixwidth = true })
+  vim.b[self.buf[name]].winbuf_host = self.win.new
 end
 
 ---Closes some of the review's windows
@@ -1045,27 +1100,45 @@ end
 ---Opens or closes the code map on the right
 ---@param on boolean
 function View:show_map(on)
-  if self.map == on then
-    return
+  if self.map ~= on then
+    self:show_right(on and "map" or nil)
   end
-  self.map = on
+end
+
+---@param name "map"|"chat"|nil what is on the right of the code; nil: nothing
+function View:show_right(name)
+  self.map, self.chat = name == "map", name == "chat"
   if self:complete() then
+    local leftcol = api.nvim_win_call(self.win.new, vim.fn.winsaveview).leftcol
     self:keep_sizes(function()
-      if on then
-        self:open_map(api.nvim_win_get_width(self.win.new))
-      else
-        if api.nvim_get_current_win() == self.win.map then
+      local win, before = self:right()
+      local total = api.nvim_win_get_width(self.win.new) + (win and api.nvim_win_get_width(win) or 0)
+      if before then
+        if api.nvim_get_current_win() == win then
           api.nvim_set_current_win(self.win.new)
         end
-        self:drop({ "map", unpack(SEAMS) })
+        self:drop({ before, unpack(SEAMS) })
+      end
+      if name then
+        self:open_right(total)
       end
     end)
     self.seams = nil
     self:color_frame()
     self:size_files()
+    for _, name in ipairs({ "old", "new" }) do -- they were narrow for a moment, and nvim scrolls the code sideways then
+      if self.win[name] then
+        api.nvim_win_call(self.win[name], function()
+          vim.fn.winrestview({ leftcol = leftcol })
+        end)
+      end
+    end
     self:place_divider()
     self:render_files()
     self:render()
+    if self.chat then
+      self:render_chat()
+    end
   end
 end
 
@@ -1132,7 +1205,7 @@ end
 function View:fill_seams(cells, first)
   local seams = {}
   for i, name in ipairs(self:parts()) do -- the box is not there, so the last one is the one on the right
-    if name == (self.win.map and "map" or "new") then
+    if name == (select(2, self:right()) or "new") then
       break
     end
     local info = vim.fn.getwininfo(self.win[name])[1]
@@ -1247,7 +1320,7 @@ function View:show_box(on)
     return self.win.commits and self:size_box()
   end
   local host, current = self.win.new, nil
-  for _, name in ipairs({ "files", "old", "map" }) do
+  for _, name in ipairs({ "files", "old", "map", "chat" }) do
     current = self.win[name] == api.nvim_get_current_win() and name or current
   end
   self:save_position()
@@ -1647,10 +1720,10 @@ function View:toggle_one_file()
   self:render(row)
 end
 
----Whether the cursor is in the file list or the map
+---Whether the cursor is in the file list, the map or the chat
 function View:in_list()
   local win = api.nvim_get_current_win()
-  return win == self.win.files or win == self.win.map
+  return win == self.win.files or win == self.win.map or win == self.win.chat
 end
 
 ---The row under the cursor and which half it is in, see rows.side for one column; nothing in the file list.
@@ -1998,6 +2071,9 @@ end
 ---On the name of a file that starts closed (reviewed, generated): opens and closes it.
 ---In the file list: goes to the file, or opens and closes the folder.
 function View:toggle()
+  if api.nvim_get_current_win() == self.win.chat then
+    return self:open_from_chat()
+  end
   local row = self:row()
   if row and row.thread then
     self.closed_threads[row.thread.id] = not self:is_closed(row.thread)
@@ -2492,7 +2568,8 @@ function View:toggle_one_column()
   if row and row.kind == "line" and row.change then
     before = { kind = "line", file = row.file, [side] = row[side] } -- a changed line is two rows in one column
   end
-  local files_width, map_width = api.nvim_win_get_width(self.win.files), self.win.map and api.nvim_win_get_width(self.win.map)
+  local right = self:right()
+  local files_width, right_width = api.nvim_win_get_width(self.win.files), right and api.nvim_win_get_width(right)
   self.one_column = not self.one_column
   self:keep_sizes(function()
     if self.one_column then
@@ -2504,8 +2581,8 @@ function View:toggle_one_column()
       self:open_old()
     end
     api.nvim_win_set_width(self.win.files, files_width)
-    if map_width then
-      api.nvim_win_set_width(self.win.map, map_width)
+    if right_width then
+      api.nvim_win_set_width(right, right_width)
     end
   end)
   self.seams = nil
@@ -2567,8 +2644,8 @@ function View:attach(win)
     self.win.files = api.nvim_open_win(self.buf.files, false, { split = "left", win = win, width = files_width })
     options(self.win.files, self.buf.files, { winfixwidth = true })
     api.nvim_win_set_width(self.win.files, files_width)
-    if self.map then
-      self:open_map(width)
+    if self.map or self.chat then
+      self:open_right(width)
     end
     if not self.one_column then
       self:open_old()
@@ -2591,6 +2668,8 @@ function View:attach(win)
   self:go(shown.lnum, shown.topline, shown.col)
   if self.map then
     self:render_map() -- there is more or less room than before
+  elseif self.chat then
+    self:render_chat()
   end
   self:show_current()
 end
@@ -2602,7 +2681,7 @@ function View:detach()
     return
   end
   local function close()
-    for _, name in ipairs({ "seam1", "seam2", "seam3", "divider", "old", "files", "map", "commits" }) do
+    for _, name in ipairs({ "seam1", "seam2", "seam3", "divider", "old", "files", "map", "chat", "commits" }) do
       if win[name] and api.nvim_win_is_valid(win[name]) and not pcall(api.nvim_win_close, win[name], true) then
         api.nvim_win_set_buf(win[name], other_file(nil, self.before and self.before.buf)) -- the last window of nvim
       end
@@ -2670,7 +2749,7 @@ function View:leave()
     self:replace_host()
     return self:close()
   end
-  local newest = math.max(self.win.old or 0, self.win.files, self.win.map or 0)
+  local newest = math.max(self.win.old or 0, self.win.files, self:right() or 0)
   self:detach()
   if moved_to then
     self.saved = self.saved and vim.tbl_extend("force", self.saved, { force = true })
@@ -2801,6 +2880,9 @@ function View:close()
   end
 end
 
+-- The others are about the code under the cursor, or mark it
+local CHAT_KEYS = { open = true, answer = true, send = true, switch_window = true, close = true, help = true, toggle_chat = true, toggle_map = true, toggle_commits = true, toggle_one_column = true }
+
 ---Opens a review with nothing in it yet, in the current window.
 ---@param title string
 ---@param keys { [1]: string[], [2]: string, [3]: fun(view: table), [4]: string, [5]: string }[] modes, key, what it does, description, action
@@ -2810,12 +2892,12 @@ end
 function M.open(title, keys, box_keys, whole, behind)
   colors.setup()
   local self = setmetatable({
-    title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, map_rows = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, chapter_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
+    title = title, box_keys = box_keys, files = {}, visible = {}, map_files = {}, map_rows = {}, chat_rows = {}, revealed = {}, all = {}, rows = {}, offset = 0, back = {}, spans = {}, items = {}, info = {}, unfolded = {}, folded = {}, opened = {}, same = {}, risks = {}, closed_dirs = {}, chapter_dirs = {}, closed_chapters = {}, closed_titles = { Tests = true }, opened_ways = {}, threads = {}, closed_threads = {}, commits = {}, win = {}, buf = {},
     whole = whole, one_column = whole or vim.g.review_one_column == true, one_file = vim.g.review_one_file == true,
     hide_reviewed = vim.g.review_hide_reviewed == true, map = not whole and vim.g.review_map == true,
     ignore_space = vim.g.review_ignore_space ~= false, real_code = not whole and vim.g.review_real_code == true,
   }, View)
-  for _, name in ipairs({ "files", "old", "new", "map", "commits" }) do
+  for _, name in ipairs({ "files", "old", "new", "map", "chat", "commits" }) do
     local buf = api.nvim_create_buf(name == "new", true)
     self.buf[name], by_buf[buf] = buf, self
     vim.bo[buf].buftype, vim.bo[buf].swapfile = "nofile", false
@@ -2823,13 +2905,16 @@ function M.open(title, keys, box_keys, whole, behind)
     vim.bo[buf].filetype = (name == "old" or name == "new") and "review" or "review-" .. name
     vim.bo[buf].modifiable = false
     api.nvim_buf_set_name(buf, ("review://%s/%d"):format(name, buf))
-    for _, key in ipairs(name == "commits" and box_keys or keys) do
+    local own = name == "commits" and box_keys or name == "chat" and vim.tbl_filter(function(key)
+      return CHAT_KEYS[key[5]]
+    end, keys) or keys
+    for _, key in ipairs(own) do
       vim.keymap.set(key[1], key[2], function()
         key[3](self)
       end, { buffer = buf, nowait = true, desc = key[4] })
     end
     api.nvim_create_autocmd({ "BufEnter", "CursorMoved" }, { buffer = buf, callback = function()
-      return menu.name(buf, name == "commits" and box_keys or keys) -- true ends it; which-key may load after the review
+      return menu.name(buf, own) -- true ends it; which-key may load after the review
     end })
     for _, key in ipairs({ "<ScrollWheelDown>", "<ScrollWheelUp>" }) do
       vim.keymap.set({ "n", "x" }, key, function()
@@ -2901,9 +2986,12 @@ function M.open(title, keys, box_keys, whole, behind)
     if self.win.commits and self:complete() then
       self:size_box()
     end
-    if self.map and self:complete() then
+    if (self.map or self.chat) and self:complete() then
       self:size_files()
       self:render_files()
+      if self.chat then
+        self:render_chat()
+      end
     end
   end)
   on("ColorScheme", {}, colors.setup)

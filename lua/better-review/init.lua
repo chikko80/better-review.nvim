@@ -2,6 +2,7 @@
 -- A review of local changes has `against` (the default branch) and no `iid`; nothing of it may ask GitLab or GitHub.
 -- One of whole files (`:Review file`) is like that too, with `whole`: there are no changes and no commits in it.
 local chapters = require("better-review.chapters")
+local chat = require("better-review.chat")
 local commits = require("better-review.commits")
 local diff = require("better-review.diff")
 local drafts = require("better-review.drafts")
@@ -859,6 +860,9 @@ end
 ---Writes a comment, changes one of the user's, or answers one.
 ---@param answer boolean? answer, also if the comment is the user's own
 function Review:comment(answer)
+  if answer and vim.api.nvim_get_current_win() == self.view.win.chat then
+    return self:write_question("Ask Claude", {})
+  end
   local about = self.view:commented()
   if answer and not (about and about.thread) then
     return self:ask(true, about and not about.line and about.file)
@@ -1142,6 +1146,18 @@ function Review:finish()
       self:read_chapters()
     end)
   end
+  local said = #chat.of(self.id).questions
+  if said > 0 then
+    offer("New chat: delete the one there is", function()
+      if vim.fn.confirm(("Delete the chat with %d question%s and all answers?"):format(said, said == 1 and "" or "s"), "&Yes\n&No", 2) == 1 then
+        chat.clear(self.id)
+        self:watch_chat()
+        if self.view.chat then
+          self.view:render_chat()
+        end
+      end
+    end)
+  end
   if self.shown and (next(store.read(self.id)) or store.read(self.id, "reviewed").head) then
     offer("Reset the review: take away all my marks", function()
       local count = #vim.tbl_filter(function(file)
@@ -1190,7 +1206,7 @@ function Review:finish()
   end)
 end
 
----Asks Claude about the selected lines, a file or the whole change. It can only read, and is gone with the window of the answer.
+---Asks Claude about the selected lines, a file or the whole change. It can only read. The answer comes in the chat.
 ---@param all boolean? not about lines
 ---@param file table|false? only about this one
 function Review:ask(all, file)
@@ -1204,23 +1220,114 @@ function Review:ask(all, file)
     return warn("Still loading, try again in a second")
   elseif not all and not (about and about.line) then
     return warn("Select lines of code first")
-  elseif not self.folder.path then
-    return warn(self.folder.err or "The folder is still being prepared, try again in a second")
   elseif all and self.whole and #self.full == 0 then
     return warn("There are no files to ask about")
   end
   local where = file and file.path or all and self:everything()
     or ("%s:%s"):format(about.file.path, require("better-review.threads").lines(about))
+  self:write_question("Ask about " .. where, {
+    where = where, path = (file or about.file or {}).path, side = about.side, line = about.from or about.line,
+  }, about)
+end
+
+---@param question table see chat.lua, without its text
+---@param about table? nil: goes on with what was said
+function Review:write_question(title, question, about)
+  if not self.shown then
+    return warn("Still loading, try again in a second")
+  elseif not self.folder.path then
+    return warn(self.folder.err or "The folder is still being prepared, try again in a second")
+  end
   require("better-review.input").open({
-    title = "Ask about " .. where, enter = "ask",
-    save = function(question)
-      if question ~= "" then
-        vim.schedule(function() -- the window of the question closes first
-          require("better-review.ask")(self.folder.path, where, about, self.view.title, question)
-        end)
+    title = title, enter = "ask",
+    save = function(text)
+      if text == "" then
+        return
       end
+      question.text, question.head = text, self:chat_head()
+      vim.schedule(function() -- the window of the question closes first
+        if not self.view.chat then
+          self:toggle_chat()
+        end
+        chat.ask(chat.of(self.id), question, { folder = self.folder.path, title = self.view.title, whole = self.whole, about = about })
+        self:show_answer(question, true)
+      end)
     end,
   })
+end
+
+function Review:watch_chat()
+  chat.of(self.id).on_change = function(question)
+    self:show_answer(question)
+  end
+end
+
+---The code that is on the screen; nil for whole files, those are as they are on disk
+function Review:chat_head()
+  return self.mr and (self.mr.tree or self.mr.head)
+end
+
+---@param question table one that is new, or has an answer now
+---@param is_new boolean?
+function Review:show_answer(question, is_new)
+  local view = self.view
+  if view.chat then
+    view:render_chat()
+    view:show_question(question, is_new)
+  end
+  if not is_new and not (view.chat and view:on_screen()) then
+    vim.notify(("%s: %s. %s shows it"):format(question.err and "No answer" or "Answer ready", question.where or question.text:gsub("%s+", " "):sub(1, 40), keymap.show("toggle_chat")))
+  end
+end
+
+---Opens or closes the chat with Claude on the right. It takes the place of the code map.
+function Review:toggle_chat()
+  local view, on = self.view, not self.view.chat
+  if on then
+    self.wants_map = false
+  end
+  view:show_right(on and "chat" or nil)
+  local questions = chat.of(self.id).questions
+  if on and #questions > 0 then
+    view:show_question(questions[#questions])
+  end
+end
+
+---@param place { path: string, side: "old"|"new"|nil, line: integer?, asked: boolean? } asked: the number is from the code on the screen, not from the folder
+function Review:go_from_chat(place)
+  local view = self.view
+  local file = vim.iter(view.files):find(function(one)
+    return one.path == place.path
+  end)
+  vim.api.nvim_set_current_win(view.win.new)
+  if file and not place.line then
+    view:reveal(file)
+    return view:go_to_file(file)
+  elseif file and place.side == "old" then
+    return view:go_to_line_of(file, "old", math.min(place.line, #file.old_lines))
+  elseif file and place.asked and view:go_to_line(file.path, math.min(place.line, #file.new_lines), 0, file.new_lines[math.min(place.line, #file.new_lines)]) then
+    return
+  end
+  local path = vim.fs.joinpath(self.folder.path, place.path)
+  local ok, lines = pcall(vim.fn.readfile, path)
+  if not ok or #lines == 0 then
+    return warn("Not in the review's folder: " .. place.path)
+  end
+  self:go_to({ path = path, line = math.max(1, math.min(place.line or 1, #lines)), lines = lines, col = 0 })
+end
+
+---A path that Claude has named: from the folder, or only the end of it
+---@return string?
+function Review:find_path(path)
+  local ends = vim.tbl_filter(function(file)
+    return file.path == path or vim.endswith(file.path, "/" .. path)
+  end, self.full or {})
+  if #ends == 1 or ends[1] and ends[1].path == path then
+    return ends[1].path
+  end
+  local full = self.folder.path and vim.fs.normalize(vim.fs.joinpath(self.folder.path, path))
+  local stat = full and vim.fs.relpath(self.folder.path, full) and vim.uv.fs_stat(full)
+  return stat and stat.type == "file" and path or nil
 end
 
 ---Asks again while GitLab is still checking whether it can be merged
@@ -1769,6 +1876,9 @@ keys = {
   { "n", "toggle_map", function(view)
     view.review:toggle_map()
   end, "code map on the right: the changed functions in the order they are called / close it (Rust)" },
+  { "n", "toggle_chat", function(view)
+    view.review:toggle_chat()
+  end, "chat with Claude on the right: your questions and the answers / close it" },
   { "n", "toggle_chapters", function(view)
     view.review:toggle_chapters()
   end, "chapterize: Claude puts the files into chapters, in the order to read them, and names suspicious spots / folders" },
@@ -1875,6 +1985,15 @@ local function create(title, fields, behind)
   view.open_function = function(fn)
     review:open_function(fn)
   end
+  view.chat_lines = function(width)
+    return chat.rows(chat.of(review.id), width, review:chat_head(), function(path)
+      return review:find_path(path)
+    end)
+  end
+  view.go_from_chat = function(place)
+    review:go_from_chat(place)
+  end
+  review:watch_chat()
   local answers = assert(vim.uv.new_fs_poll()) -- an agent may write some
   answers:start(drafts.file(review.id), 1000, vim.schedule_wrap(function()
     if not view.closed and not vim.deep_equal(drafts.all(review.id), review.shown_drafts) then
@@ -1893,6 +2012,7 @@ local function create(title, fields, behind)
     if review.reading then
       review.reading:kill("sigterm")
     end
+    chat.of(review.id).on_change = nil -- it goes on
     review:save_place()
     remember()
   end

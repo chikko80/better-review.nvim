@@ -4608,70 +4608,164 @@ esac
   keys("gg")
 end)
 
-test("a asks Claude about the selected lines", function()
+test("a asks Claude in a chat, which goes on with what was said", function()
   open("5")
   vim.wait(300) -- it was open already, and looks for the folder again
-  local view = vim.api.nvim_get_current_win()
-  local function ask(script)
-    write(temp .. "/bin/claude", "#!/bin/sh\n" .. script, true)
-    wait("folder", function() return list_text():find("folder: ready", 1, true) or list_text():find("another commit", 1, true) end)
-    vim.api.nvim_set_current_win(view)
-    keys("gg/^line 50 changed<CR>Vja")
-    eq(vim.bo.filetype, "markdown")
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "what is it?" })
-    keys("<CR>")
-    wait("window", function() return vim.api.nvim_get_current_win() ~= view and vim.bo.filetype == "" end)
+  local store, chat = require("better-review.store"), require("better-review.chat")
+  local win = vim.api.nvim_get_current_win()
+  local _, view = debug.getupvalue(vim.fn.maparg("gd", "n", false, true).callback, 2)
+  local id = view.review.id
+  local function claude(script)
+    write(temp .. "/bin/claude", ("#!/bin/sh\necho \"$@\" > %s/ask.args; cat > %s/ask.in\n"):format(temp, temp) .. script, true)
   end
-  local function shown() return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n") end
-  ask(("echo \"$@\" > %s/ask.args; cat > %s/ask.in; echo 'It is **a line**'\n"):format(temp, temp))
-  assert(shown():find("Claude is reading", 1, true), shown())
+  local function answers(text, session)
+    claude(("cat <<'EOF'\n%s\nEOF\n"):format(vim.json.encode({ result = text, session_id = session or "s1" })))
+  end
+  local function shown() return table.concat(vim.api.nvim_buf_get_lines(view.buf.chat, 0, -1, false), "\n") end
+  local function ask(press, text)
+    keys(press)
+    eq(vim.bo.filetype, "markdown")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+    keys("<CR>")
+    wait("question", function() return shown():find(text, 1, true) end)
+  end
+  local function prompt() return table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n") end
+  local function args() return vim.fn.readfile(temp .. "/ask.args")[1] end
+  wait("folder", function() return list_text():find("folder: ready", 1, true) or list_text():find("another commit", 1, true) end)
+
+  answers("It is **a line**, see `cart.lua:12` and nope.lua:3, at 14:02")
+  ask("gg/^line 50 changed<CR>Vja", "what is it?")
+  eq(vim.api.nvim_get_current_win(), win) -- on with the review
+  assert(shown():find("You · src/cart.lua:5", 1, true), shown())
   wait("answer", function() return shown():find("It is a line", 1, true) end)
-  local prompt, args = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n"), vim.fn.readfile(temp .. "/ask.args")[1]
-  assert(prompt:find("src/cart.lua:5", 1, true) and prompt:find("```\nline 50 changed\n", 1, true) and prompt:find("what is it?", 1, true), prompt)
-  assert(args:find("--tools Read,Grep,Glob ", 1, true) and args:find("--safe-mode", 1, true), args)
-  keys("q")
-  eq(vim.api.nvim_get_current_win(), view)
-  ask("echo 'no credit' >&2; exit 1\n")
+  assert(prompt():find("src/cart.lua:5", 1, true) and prompt():find("```\nline 50 changed\n", 1, true) and prompt():find("what is it?", 1, true) and prompt():find("All changes of that file", 1, true), prompt())
+  assert(args():find("--tools Read,Grep,Glob ", 1, true) and args():find("--safe-mode", 1, true) and args():find("--restricted", 1, true) and not args():find("--resume", 1, true), args())
+
+  -- Opening it does not leave the code scrolled sideways
+  keys("\\i")
+  keys("gg/^line 50 changed<CR>$")
+  local columns = vim.o.columns
+  vim.o.columns = 200
+  keys("\\i")
+  vim.cmd("redraw")
+  eq(vim.fn.winsaveview().leftcol, 0)
+  vim.o.columns = columns
+
+  -- The next one goes on, and does not say again what Claude knows
+  answers("Second")
+  ask("gg/^line 50 changed<CR>Va", "and this?")
+  wait("answer", function() return shown():find("Second", 1, true) end)
+  assert(args():find("--resume s1", 1, true) and args():find("--restricted", 1, true), args())
+  assert(not prompt():find("All changes of that file", 1, true) and not prompt():find("I am reviewing", 1, true), prompt())
+
+  -- Enter goes to the place in the answer, or to what the question is about
+  local function enter(text, col)
+    vim.api.nvim_set_current_win(view.win.chat)
+    vim.fn.cursor(1, 1)
+    assert(vim.fn.search("\\V" .. text) > 0, text)
+    if col then
+      vim.fn.search("\\V" .. col)
+    end
+    keys("<CR>")
+  end
+  enter("It is a line", "cart.lua")
+  eq({ vim.api.nvim_get_current_win(), line() }, { win, "line ten, again" })
+  enter("You · src/cart.lua:5")
+  eq({ vim.api.nvim_get_current_win(), line() }, { win, "line 50 changed" })
+  vim.api.nvim_set_current_win(view.win.chat)
+  local marks = view.review.files
+  keys("r") -- not a key in here: it would mark the file
+  eq(view.review.files, marks)
+  answers("Third")
+  ask("a", "go on")
+  eq(vim.api.nvim_get_current_win(), view.win.chat)
+  wait("answer", function() return shown():find("Third", 1, true) end)
+  assert(prompt():find("^My question:\n\ngo on"), prompt())
+  vim.api.nvim_set_current_win(win)
+
+  -- Two at once: one after the other. Closed, it says that there is an answer
+  claude("sleep 0.3; echo '" .. vim.json.encode({ result = "Slow", session_id = "s1" }) .. "'\n")
+  ask("gg/^line 50 changed<CR>a", "is it safe?")
+  ask("gg/^line 50 changed<CR>a", "really?")
+  assert(shown():find("Claude is reading", 1, true) and shown():find("waits for the one before", 1, true) and shown():find("You · the whole merge request", 1, true), shown())
+  messages = {}
+  keys("\\i")
+  eq({ view.win.chat, view.chat }, { nil, false })
+  wait("both", function() return #vim.tbl_filter(function(one) return one.answer == "Slow" end, chat.of(id).questions) == 2 end)
+  assert(said("Answer ready: the whole merge request. \\i shows it"), vim.inspect(messages))
+  keys("\\i")
+  assert(view.win.chat and shown():find("Slow", 1, true), shown())
+
+  -- The code map takes its place, and the other way round
+  view:show_right("map")
+  eq({ view.win.chat, view.win.map ~= nil }, { nil, true })
+  keys("\\i")
+  eq({ view.win.map, view.win.chat ~= nil }, { nil, true })
+  for _, layout in ipairs({ "\\s", "\\s" }) do
+    keys(layout)
+    assert(vim.api.nvim_win_is_valid(view.win.chat))
+  end
+
+  -- New commits: a line in the chat, and Claude hears of it
+  local mr_head = view.review.mr.head
+  view.review.mr.head = "newer"
+  view:render_chat()
+  assert(shown():find("the code has changed", 1, true), shown())
+  answers("Fourth")
+  ask("gg/^line 50 changed<CR>Va", "still?")
+  wait("answer", function() return shown():find("Fourth", 1, true) end)
+  assert(prompt():find("The code has changed since my last question", 1, true) and prompt():find("All changes of that file", 1, true), prompt())
+  view.review.mr.head = mr_head
+
+  -- The session is gone: a new one hears what was said
+  claude([[case "$*" in *--resume*) echo "No conversation found with session ID: s1" >&2; exit 1;; esac
+echo ']] .. vim.json.encode({ result = "Fifth", session_id = "s2" }) .. "'\n")
+  ask("gg/^line 50 changed<CR>Va", "again?")
+  wait("answer", function() return shown():find("Fifth", 1, true) end)
+  assert(prompt():find("This is what we said before", 1, true) and prompt():find("Fourth", 1, true) and prompt():find("again?", 1, true), prompt())
+  eq(store.read(id, "chat").session, "s2")
+  claude("echo 'no credit' >&2; exit 1\n")
+  ask("gg/^line 50 changed<CR>Va", "broken?")
   wait("error", function() return shown():find("No answer: no credit", 1, true) end)
-  keys("q")
-  ask(("echo $$ > %s/ask.pid; exec sleep 30\n"):format(temp))
+  eq(store.read(id, "chat").session, "s2") -- the next question still knows all
+
+  -- S starts a new one, and stops the question that is being asked
+  claude(("echo $$ > %s/ask.pid; exec sleep 30\n"):format(temp))
+  ask("gg/^line 50 changed<CR>Va", "too long?")
   wait("started", function() return vim.uv.fs_stat(temp .. "/ask.pid") end)
   local pid = tonumber(vim.fn.readfile(temp .. "/ask.pid")[1])
-  keys("q")
-  wait("stopped", function() return vim.uv.kill(pid, 0) ~= 0 end)
-  -- Without a selection it is about everything, but on a comment `a` still answers
-  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo 'All fine'\n"):format(temp), true)
-  keys("gg/^line 50 changed<CR>a")
-  assert(vim.api.nvim_win_get_config(0).title[1][1]:find("Ask about the whole merge request", 1, true))
-  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "is it safe?" })
-  keys("<CR>")
-  wait("answer", function() return shown():find("All fine", 1, true) end)
-  prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
-  for _, part in ipairs({ "Changes of src/cart.lua", "+line 50 changed\n", "is it safe?" }) do
-    assert(prompt:find(part, 1, true), part .. "\n" .. prompt)
+  local ui_select, confirm = vim.ui.select, vim.fn.confirm
+  vim.ui.select = function(items, _, cb)
+    cb(vim.iter(items):find(function(item) return vim.startswith(item[1], "New chat") end))
   end
-  assert(select(2, prompt:gsub("Changes of ", "")) > 1, prompt)
-  keys("q")
+  vim.fn.confirm = function() return 1 end
+  keys("S")
+  vim.ui.select, vim.fn.confirm = ui_select, confirm
+  wait("stopped", function() return vim.uv.kill(pid, 0) ~= 0 end)
+  assert(shown():find("No questions yet", 1, true), shown())
+  eq({ #chat.of(id).questions, store.read(id, "chat") }, { 0, {} })
+
   -- On the name of a file only about that one
-  os.remove(temp .. "/ask.in")
+  answers("All fine")
+  vim.fn.cursor(vim.fn.line("$"), 1)
   vim.fn.search("src/cart.lua.*\\[M\\]", "bw")
-  keys("a")
-  assert(vim.api.nvim_win_get_config(0).title[1][1]:find("Ask about src/cart.lua ", 1, true), vim.inspect(vim.api.nvim_win_get_config(0).title))
-  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "and this one?" })
-  keys("<CR>")
+  ask("a", "and this one?")
   wait("answer", function() return shown():find("All fine", 1, true) end)
-  prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
-  assert(prompt:find("about the file src/cart.lua.", 1, true) and select(2, prompt:gsub("Changes of ", "")) == 1, prompt)
-  keys("q")
+  assert(prompt():find("about the file src/cart.lua.", 1, true) and select(2, prompt():gsub("Changes of ", "")) == 1, prompt())
+  chat.clear(id)
+  view.review:watch_chat()
+  -- What is too long is only named
   local long = { path = "long.lua", old_path = "long.lua", old_lines = {}, new_lines = { ("x"):rep(200001) } }
   local small = { path = "b.lua", old_path = "a.lua", old_lines = { "1" }, new_lines = { "2" } }
-  require("better-review.ask")(temp, "all", { files = { long, small, { path = "p.png", binary = true } }, description = "About carts" }, "T", "why?")
-  wait("answer", function() return shown():find("All fine", 1, true) end)
-  prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
-  assert(prompt:find("Its description:\n\nAbout carts", 1, true) and prompt:find("Changes of b.lua (before: a.lua)", 1, true), #prompt)
-  assert(prompt:find("not shown here:\n\n- long.lua\n- p.png\n", 1, true) and #prompt < 2000, #prompt)
-  keys("q")
+  local other = chat.of("other")
+  chat.ask(other, { where = "all", text = "why?" }, { folder = temp, title = "T", about = { files = { long, small, { path = "p.png", binary = true } }, description = "About carts" } })
+  wait("answer", function() return other.questions[1].answer end)
+  assert(prompt():find("Its description:\n\nAbout carts", 1, true) and prompt():find("Changes of b.lua (before: a.lua)", 1, true), #prompt())
+  assert(prompt():find("not shown here:\n\n- long.lua\n- p.png\n", 1, true) and #prompt() < 2000, #prompt())
+  chat.clear("other")
   os.remove(temp .. "/bin/claude")
+  keys("\\i")
+  eq(view.win.chat, nil)
   keys("gg")
 end)
 
@@ -6310,18 +6404,22 @@ test(":Review file: whole files, with comments that stay until they are taken ou
   wait("the answer", function() return has("because of it") end)
 
   -- A question says that too
-  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo 'All fine'\n"):format(temp), true)
+  write(temp .. "/bin/claude", ("#!/bin/sh\ncat > %s/ask.in; echo '{\"result\":\"All fine\",\"session_id\":\"s\"}'\n"):format(temp), true)
+  local chat = require("better-review.chat")
   for keys_, parts in pairs({ ["gg/^line 7$<CR>Vja"] = { "about a/one.lua:7-8", "```\nline 7\nline 8\n```" }, ["gg/^line 7$<CR>a"] = { "- a/one.lua\n- a/two_test.lua" } }) do
     keys(keys_)
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "why?" })
     keys("<CR>")
-    wait("answer", function() return has("All fine") end)
+    wait("answer", function() return table.concat(vim.api.nvim_buf_get_lines(view.buf.chat, 0, -1, false), "\n"):find("All fine", 1, true) end)
     local prompt = table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
     for _, part in ipairs(vim.list_extend(parts, { "not a change of it", "why?" })) do
       assert(prompt:find(part, 1, true), part .. "\n" .. prompt)
     end
-    keys("q")
+    chat.clear(id)
+    view.review:watch_chat()
+    view:render_chat()
   end
+  keys("\\i")
   os.remove(temp .. "/bin/claude")
 
   -- What an agent changes shows up, the comment moves along; r folds a file
