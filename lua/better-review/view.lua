@@ -1141,7 +1141,9 @@ end
 function View:open_right(total)
   local name = self.map and "map" or "chat"
   self.win[name] = api.nvim_open_win(self.buf[name], false, { split = "right", win = self.win.new, width = self:right_width(total) })
-  options(self.win[name], self.buf[name], { winfixwidth = true, scrolloff = name == "chat" and 0 or vim.go.scrolloff })
+  options(self.win[name], self.buf[name], {
+    winfixwidth = true, scrolloff = name == "chat" and 0 or vim.go.scrolloff, cursorline = name == "map",
+  })
   vim.b[self.buf[name]].winbuf_host = self.win.new
   if name == "chat" then
     local height = math.min(ASK_ROWS, math.floor(api.nvim_win_get_height(self.win.chat) / 3))
@@ -1381,10 +1383,10 @@ function View:set_picked(picked)
   end
 end
 
----@param on boolean there is no box for a single commit
+---@param on boolean
 function View:show_box(on)
   self.box = on
-  if not self:complete() or (self.win.commits ~= nil) == (on and #self.commits > 1) then
+  if not self:complete() or (self.win.commits ~= nil) == (on and #self.commits > 0) then
     return self.win.commits and self:size_box()
   end
   local host, current = self.win.new, nil
@@ -2705,7 +2707,7 @@ function View:attach(win)
   local files_width = self:files_width(width)
   self:keep_sizes(function()
     options(win, self.buf.new, code_options)
-    if self.box and #self.commits > 1 then
+    if self.box and #self.commits > 0 then
       self.win.commits = api.nvim_open_win(self.buf.commits, false, { split = "above", win = win })
       options(self.win.commits, self.buf.commits, { winfixheight = true })
     end
@@ -3020,6 +3022,9 @@ function M.open(title, keys, box_keys, whole, behind)
       self:follow_cursor()
     end)
   end
+  on({ "BufEnter", "BufLeave" }, { buffer = self.buf.chat }, function(args) -- the line of the cursor says nothing while the user is elsewhere
+    vim.wo[0][0].cursorline = args.event == "BufEnter"
+  end)
   on("BufEnter", { buffer = self.buf.files }, function()
     self.previewing, self.list_line = false, api.nvim_win_get_cursor(0)[1] -- only coming here moves nothing
   end)

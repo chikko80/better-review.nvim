@@ -653,12 +653,13 @@ function Review:pick(picked)
   end)
 end
 
----Whether there are commits to pick from; says so if not
-function Review:has_commits()
-  if #self.commits < 2 then
+---Whether there are enough commits; says so if not
+---@param count integer 1 to show them, 2 to pick from them
+function Review:has_commits(count)
+  if #self.commits < count then
     warn(self.full and (self.against and "There is nothing to pick from" or "This " .. self.forge.what .. " has only one commit") or "The commits are not loaded")
   end
-  return #self.commits > 1
+  return #self.commits >= count
 end
 
 ---Whether the code shown is older than the one in the folder
@@ -1702,7 +1703,7 @@ end
 local function step_commit(by)
   return function(view)
     local review = view.review
-    if review:has_commits() then
+    if review:has_commits(2) then
       review:pick(commits.step(review.picked, by, #review.commits))
     end
   end
@@ -1755,12 +1756,12 @@ local step_keys = {
   { "n", "next_commit", step_commit(1), "only the next commit; after the newest: all" },
   { "n", "prev_commit", step_commit(-1), "only the commit before; before the oldest: all" },
   { "n", "toggle_commits", function(view)
-    if view.review:has_commits() then
+    if view.review:has_commits(1) then
       show_box(view, not view.box)
     end
   end, "show / hide the box with the commits" },
   { { "n", "x" }, "commits", function(view)
-    if view.review:has_commits() then
+    if view.review:has_commits(1) then
       show_box(view, true)
       vim.api.nvim_set_current_win(view.win.commits)
     end

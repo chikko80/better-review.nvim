@@ -4,6 +4,7 @@ vim.opt.rtp:prepend(root)
 vim.cmd("runtime plugin/better-review.lua")
 vim.o.columns, vim.o.lines, vim.o.swapfile = 160, 40, false
 vim.g.review_ignore_space = false -- same
+vim.g.review_hide_commits = true -- until the tests of the box: most reviews here have one commit
 -- Most tests press keys of a config, the last one the defaults
 local own_keys = {
   next_file = "}", prev_file = "{", next_unreviewed = "]r", prev_unreviewed = "[r", next_change = { ")", "]c" }, prev_change = { "(", "[c" },
@@ -1912,6 +1913,8 @@ test("the description is in a floating window", function()
   messages = {}
   keys("D")
   assert(said("no description"))
+  keys("zc") -- the box was opened
+  eq(vim.g.review_hide_commits, true)
 end)
 
 test("zo shows one file, and every jump goes on in the others", function()
@@ -3002,7 +3005,7 @@ test("zs switches to one column and back, on the same line", function()
 
   -- Remembered, next to the other setting
   keys("zgzszg")
-  eq(store.read("settings"), { grey_unfolded = true, one_column = true, hide_reviewed = false, hide_drafts = false })
+  eq(store.read("settings"), { hide_commits = true, grey_unfolded = true, one_column = true, hide_reviewed = false, hide_drafts = false })
   keys("q")
   open("5")
   becomes("files new")
@@ -3601,6 +3604,7 @@ test("comments in the version of some commits", function()
 end)
 
 test("shows only some commits, and loses no comment and no mark", function()
+  vim.g.review_hide_commits = nil
   sh(repo, "git", "checkout", "-q", "--detach", head)
   local lines = numbered(100, { [10] = "line ten, again", [50] = { "line 50 changed", "added after 50", "added too" }, [90] = {} })
   write(repo .. "/src/cart.lua", "top 1\ntop 2\n" .. lines)
@@ -4677,7 +4681,9 @@ test("a asks Claude in a chat, which goes on with what was said", function()
   keys("gg")
   show(height + 9)
   eq(on_top(), 1)
+  eq(vim.wo[view.win.chat].cursorline, true)
   vim.api.nvim_set_current_win(win)
+  eq({ vim.wo[view.win.chat].cursorline, vim.wo[win].cursorline }, { false, true })
   view.chat_lines = lines
   view:render_chat()
   view:end_of_chat()
@@ -5459,6 +5465,7 @@ local function local_review(name, before, after)
     write(dir .. "/" .. path, text)
   end
   vim.cmd.cd(dir)
+  vim.g.review_hide_commits = true -- there is one entry in it
   vim.cmd("Review local")
   wait("local review", function() return list_text():find("reviewed: ", 1, true) ~= nil end)
   local _, view = debug.getupvalue(vim.fn.maparg("r", "n", false, true).callback, 2)
@@ -5627,6 +5634,25 @@ test("the top line has a word for each setting that is on, and in a narrow windo
   view:set_mode(nil)
   keys("\\/\\t\\f")
   done("fold_tests")
+end)
+
+test("the box with the commits is there for a single one too, and its key closes and opens it", function()
+  local view = local_review("one-commit", { ["a.txt"] = "1\n" }, { ["a.txt"] = "2\n" })
+  wait("commits", function() return #view.commits > 0 end)
+  eq(#view.commits, 1)
+  view:show_box(true)
+  vim.g.review_hide_commits = nil
+  assert(view.win.commits)
+  keys("zc")
+  eq({ view.win.commits, vim.g.review_hide_commits }, { nil, true })
+  keys("zc")
+  assert(view.win.commits and vim.api.nvim_win_is_valid(view.win.commits))
+  messages = {}
+  keys("]g")
+  assert(said("There is nothing to pick from"), vim.inspect(messages))
+  keys("gc<Space>") -- it cannot be taken out: nothing would be left
+  eq(view.review.picked, nil)
+  keys("q")
 end)
 
 test("M marks all changes that are the same", function()
