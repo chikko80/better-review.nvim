@@ -127,6 +127,7 @@ function M.choices(about)
     table.insert(out, merge.start_entry(about.repo, about.mr.iid, about.jobs, about.changed))
   end
   if state and state.state == "opened" then
+    table.insert(out, merge.new_pipeline_entry(about.repo, about.mr.iid, state, about.changed))
     add(state.draft and "Mark as ready" or "Make it a draft", M.toggle_draft)
     if agents.can_tell() then
       local none = no_conflicts(state)

@@ -688,8 +688,30 @@ test("picks from the open merge requests", function()
   keys("S")
   wait("started", function() return said("Started test:cargo of !5") end)
   eq(plays(), 3)
-  vim.ui.select = select
   back()
+  -- A skipped one has no jobs, so it takes a new pipeline
+  local skipped = mr({ detailedMergeStatus = "CI_MUST_PASS", headPipeline = { status = "SKIPPED" } })
+  local function new_pipeline(want)
+    answer({ skipped })
+    vim.cmd("bwipeout! review://overview")
+    vim.cmd("Review")
+    listed({ "    !5  ✓ reviewed  ● pipeline must pass  Better cart  (?)" })
+    vim.ui.select = function(items, _, cb)
+      cb(vim.iter(items):find(function(item) return item[1] == "Start a new pipeline (the last one was skipped)" end))
+    end
+    messages = {}
+    keys("S")
+    wait(want, function() return said(want) end)
+  end
+  new_pipeline("Started a new pipeline for !5")
+  local log = vim.fn.readfile(temp .. "/glab.log")
+  assert(vim.iter(log):any(function(l) return vim.startswith(l, "api projects/acme%2fweb%2fshop/merge_requests/5/pipelines -X POST") end))
+  answer({ running })
+  listed({ "    !5  ✓ reviewed  ● pipeline running  Better cart  (?)" }) -- looks again by itself
+  write(temp .. "/bin/glab", (glab:gsub("echo '{}'", "echo '{\"status\":\"skipped\"}'")), true)
+  new_pipeline("No new pipeline for !5: it was skipped again")
+  write(temp .. "/bin/glab", glab, true)
+  vim.ui.select = select
   write(temp .. "/draft.json", draft_json)
   store.write(id .. "5", "reviewed", vim.empty_dict())
   vim.fn.delete(temp .. "/posts.log")
@@ -7129,12 +7151,12 @@ test("colors: pale ones of a light theme get darker, those of a dark theme stay"
   colors.setup()
 end)
 
-test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, closing, merging and approving", function()
+test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, new pipelines, closing, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or put == project .. "/5" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve" or posted == project .. "/5/cancel_merge_when_pipeline_succeeds"
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or put == project .. "/5" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve" or posted == project .. "/5/pipelines" or posted == project .. "/5/cancel_merge_when_pipeline_succeeds"
       or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
       or vim.startswith(call, "api projects/acme%2") and call:find("/merge_requests?state=opened&", 1, true) and vim.endswith(call, "&with_merge_status_recheck=true")
       or call:match("/merge_requests/3[0-3]$") or call:match("/merge_requests/3[0-3]/discussions%?per_page=100&page=1$") -- those in a stack

@@ -213,7 +213,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.close, M.merge, M.auto_merge, M.cancel_auto_merge, M.play and M.approve
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.close, M.merge, M.auto_merge, M.cancel_auto_merge, M.play, M.new_pipeline and M.approve
 ---are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?, id: string?) id of its thread
@@ -354,6 +354,18 @@ function M.play(repo, job, cb)
       return cb(err or ok and vim.tbl_get(answer, "errors", 1, "message") or "no answer")
     end
     cb(errors[1])
+  end)
+end
+
+---Makes a new pipeline, like "Run pipeline" on the page
+---@param cb fun(err: string?)
+function M.new_pipeline(repo, iid, cb)
+  post(repo, endpoint_of(repo, iid, "/pipelines"), vim.empty_dict(), function(err, out)
+    local ok, answer = pcall(vim.json.decode, out or "")
+    if not err and ok and type(answer) == "table" and answer.status == "skipped" then -- "[skip ci]" in the title or a commit
+      err = "it was skipped again"
+    end
+    cb(err)
   end)
 end
 

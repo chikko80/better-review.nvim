@@ -451,6 +451,28 @@ function M.start_entry(repo, iid, jobs, done)
   end, locked }
 end
 
+---The line in the menus for a skipped pipeline: it has no jobs to start, so it takes a new one
+---@param state table see M.lines
+---@param done fun() there is a new one
+---@return table? line text and what it does
+function M.new_pipeline_entry(repo, iid, state, done)
+  local forge = forge_of(repo)
+  if state.pipeline ~= "skipped" or not forge.new_pipeline then
+    return nil
+  end
+  return { "Start a new pipeline (the last one was skipped)", function()
+    local name = forge.sign .. iid
+    local finish = status.start(("Starting a new pipeline for %s…"):format(name), forge.name)
+    forge.new_pipeline(repo, iid, function(err)
+      if err then
+        return finish(("No new pipeline for %s: %s"):format(name, err), vim.log.levels.ERROR)
+      end
+      finish(("Started a new pipeline for %s"):format(name))
+      vim.defer_fn(done, 2000) -- GitLab shows the old one for a moment longer
+    end)
+  end }
+end
+
 ---The same from inside of a review, where less is known about it
 ---@param head string the commit on the screen
 ---@param reviewed boolean
