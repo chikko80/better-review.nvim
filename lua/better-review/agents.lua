@@ -4,6 +4,7 @@ local run = require("better-review.run")
 local store = require("better-review.store")
 local M = {}
 local PLUGIN = vim.fs.dirname(vim.fs.dirname(vim.fs.dirname(vim.fs.abspath(debug.getinfo(1, "S").source:sub(2)))))
+M.PLUGIN = PLUGIN -- the skill asks for it
 M.SIGN = "CLAUDE: " -- before its answers on GitLab or GitHub: they are posted as the user
 
 ---@return boolean whether there can be a session to tell

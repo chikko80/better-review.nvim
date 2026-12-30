@@ -4,7 +4,7 @@
 -- One about a whole file has no `side` and nothing about lines, one about the whole merge request no `path` either.
 -- `text` is what the line says, to find it again after new commits. `base`, `start` and `head` are the version it
 -- was written on, and `ends` its first and last line in both halves of that version (see diff.position).
--- An answer to another draft has its id in `reply_to`. `agent`: an agent wrote it. `resolved`: only of the first one of a thread.
+-- An answer to another draft has its id in `reply_to`. `agent`: an agent wrote it, as an answer or on its own (comment.lua). `resolved`: only of the first one of a thread.
 -- `part`: it was written while only some commits were shown (see commits.note_place).
 local diff = require("better-review.diff")
 local find_line = require("better-review.lsp").find_line
@@ -69,7 +69,7 @@ function M.answer(file, draft_id, body)
   local found = false
   store.update(file, function(drafts)
     for _, draft in ipairs(drafts) do
-      found = found or draft.id == draft_id and not draft.agent
+      found = found or draft.id == draft_id and not (draft.agent and draft.reply_to)
     end
     if not found then
       return false
@@ -87,16 +87,20 @@ function M.find(id, draft_id)
   end)
 end
 
----The open ones, as they go to GitLab: with what the user added below them, without the answers of agents
+---The open ones of the user, as they go to GitLab: with what they added below them, without what agents wrote
+---@param for_agent boolean? also comments of an agent that the user has answered: nobody on GitLab could see what that is about
 ---@return table[]
-function M.open(id)
+function M.open(id, for_agent)
   local out, by_id = {}, {}
   for _, draft in ipairs(M.all(id)) do
     local parent = by_id[draft.reply_to]
     by_id[draft.id] = parent or draft
     if parent and not draft.agent then
       parent.body = parent.body .. "\n\n" .. draft.body
-    elseif not parent and not draft.resolved then
+      if for_agent and parent.agent and not parent.resolved and not vim.list_contains(out, parent) then
+        out[#out + 1] = parent
+      end
+    elseif not parent and not draft.resolved and not draft.agent then
       out[#out + 1] = draft
     end
   end

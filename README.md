@@ -272,6 +272,23 @@ The last line of the list, `+ New Claude session in a new tab`, starts one: in t
 - Comments that are only here work like posted ones: `c` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.
 
+### Comments from an agent
+
+An agent can also write the first comment. The one that made a merge request knows best where things are: "add local comments where each of the 10 bugs is fixed". Then `]t` goes from one to the next.
+
+The skill [`better-review-comments`](skills/better-review-comments/SKILL.md) tells it how. Link it, or copy the folder (this path is that of lazy.nvim):
+
+```sh
+ln -s ~/.local/share/nvim/lazy/better-review.nvim/skills/better-review-comments ~/.claude/skills/
+```
+
+Then ask for it in your own words, or with `/better-review-comments`. It needs no Rex, and other agents that know skills can use it too.
+
+- **Local** is the default: only you see them, below the lines, as `Claude`. `c` answers, `x` resolves, `dd` deletes. They are never posted, also not when you post yours. `S` gives those that you answered to an agent.
+- **Posted**, if you say so: they go to GitLab or GitHub with your login, so they start with `CLAUDE: `.
+- Each comes with the code of its line. If that is not what the line says, none is written, so they do not land in the wrong place.
+- Only for a merge request or pull request, on lines that its diff shows.
+
 ## Chat with Claude
 
 Ask while you read, and go on reading: the answers come in a chat on the right of the code.
@@ -320,7 +337,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `c` | `comment` | write a comment on this line or the selected ones; on a comment of yours: change it (if it is posted, it is changed there right away); on another one, also of an agent: answer it. `Enter` posts it, or in a review keeps it here, `Shift-Enter` makes a new line, `Esc` closes the window and drops the text. On the name of a file, also in the file list: write one on the whole file |
 | `C` | `comment_all` | comment on the whole merge request, or on all local changes. It is shown above the first file |
 | `a` | `ask` | [ask Claude](#chat-with-claude). It knows the whole merge request. On the name of a file, also in the file list: about that file. With lines or a comment selected (`V`): about those. So `ap` and the like do not work in visual mode, unless you change this key |
-| `dd` | `delete_comment` | delete your comment, also if it is posted; asks first, `Enter` is yes |
+| `dd` | `delete_comment` | delete your comment, also if it is posted, or one that an agent [started here](#comments-from-an-agent); asks first, `Enter` is yes |
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |
 | `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What could not be posted stays, to try again. Again: end it. It stays on when you close nvim |

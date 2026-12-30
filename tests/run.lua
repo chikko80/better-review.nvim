@@ -3723,6 +3723,64 @@ test("gd asks about the right place, Ctrl-o comes back", function()
   assert(said("This line was removed"))
 end)
 
+test("an agent writes comments on lines, here or on GitLab", function()
+  local drafts, id = require("better-review.drafts"), "gitlab.example.com/acme/web/shop!5"
+  eq(drafts.all(id), {})
+  local function run(list, ...)
+    local result = vim.system({ vim.v.progpath, "--clean", "--headless", "-l", root .. "/comment.lua", ... }, { cwd = repo, stdin = vim.json.encode(list) }):wait()
+    return result.code, result.stdout .. result.stderr
+  end
+  local cart = "src/cart.lua"
+  local good = { path = cart, line = 51, from = 50, code = "added after 50", body = "Bug 1 of 2: fixed here" }
+  local before = #posts()
+  -- One is wrong: none is written
+  for want, wrong in pairs({
+    ["says: line ten"] = { path = cart, line = 10, code = "line 10", body = "x" },
+    [cart .. ":30 (new side) is not in"] = { path = cart, line = 30, code = "line 30", body = "x" },
+    [cart .. ":10-50 (new side) is not in"] = { path = cart, from = 10, line = 50, code = "line 50 changed", body = "x" },
+    ["src/helper.lua is not changed"] = { path = "src/helper.lua", line = 1, code = "x", body = "x" },
+    ["no body"] = { path = cart, line = 10, code = "line ten", body = " " },
+  }) do
+    local code, out = run({ good, wrong }, "5")
+    eq({ code, out:find("Comment 2: ", 1, true) ~= nil, out:find(want, 1, true) ~= nil }, { 1, true, true })
+  end
+  eq((run({ good }, "https://gitlab.example.com/other/thing/-/merge_requests/5")), 1)
+  eq({ #drafts.all(id), #posts() }, { 0, before })
+
+  local code, out = run({ good, { path = cart, line = 10, code = "line ten", body = "Bug 2 of 2" }, { path = cart, line = 90, side = "old", code = "line 90", body = "Removed" }, { body = "All of it" } }, "5")
+  eq({ code, out }, { 0, "4 comments written, only on this computer\n" })
+  eq({ #drafts.all(id), #drafts.open(id), #drafts.open(id, true), #posts() }, { 4, 0, 0, before })
+  local first = drafts.all(id)[1]
+  -- What the user says below one goes to an agent, but not to GitLab
+  drafts.save(id, { id = "mine", reply_to = first.id, body = "why?", at = first.at })
+  eq({ #drafts.open(id), vim.tbl_map(function(d) return d.id end, drafts.open(id, true)) }, { 0, { first.id } })
+  eq(drafts.answer(drafts.file(id), first.id, "because"), true)
+
+  open("5")
+  local function has(text) return vim.fn.search("\\V" .. text, "nw") > 0 end
+  wait("the comments", function() return has("Claude · just now · lines 50-51") and has("Bug 2 of 2") and has("All of it") and has("because") end)
+  assert(vim.iter(vim.api.nvim_tabpage_list_wins(0)):any(function(win) -- in the half with the old code
+    return table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), "\n"):find("Removed", 1, true) ~= nil
+  end))
+  keys("gg/Bug 2 of 2<CR>")
+  local confirm = vim.fn.confirm
+  vim.fn.confirm = function() return 1 end
+  keys("d")
+  vim.fn.confirm = confirm
+  eq({ has("Bug 2 of 2"), has("Bug 1 of 2") }, { false, true })
+  for _, draft in ipairs(drafts.all(id)) do
+    drafts.delete(id, draft)
+  end
+  wait("they are gone", function() return not has("Bug 1 of 2") end)
+
+  code, out = run({ good, { path = cart, body = "the file" } }, "--post", "5")
+  eq({ code, out, #drafts.all(id) }, { 0, "2 comments posted to GitLab\n", 0 })
+  local sent = vim.list_slice(posts(), before + 1)
+  eq({ #sent, sent[1].body, sent[1].position.new_line, sent[2].position.position_type }, { 2, "CLAUDE: Bug 1 of 2: fixed here", 51, "file" })
+  code, out = run({ good, { path = cart, body = "refused" }, good }, "--post", "5")
+  eq({ code, out:find("did not take comment 2", 1, true) ~= nil, out:find("Posted before that: 1", 1, true) ~= nil }, { 1, true, true })
+end)
+
 test("an existing folder on another commit is reported and left alone", function()
   keys("ggq") -- else it comes back in the left half
   sh(worktree, "git", "checkout", "-q", "--", ".")

@@ -967,15 +967,17 @@ function Review:delete_comment()
   local note = row and row.note
   if note and note.sending then
     return warn(("This comment is still on its way to %s, try again in a second"):format(self.forge.name))
-  elseif not (note and (note.draft or note.edit)) then
+  end
+  local here = note and (note.draft or note.agent and not note.agent.reply_to and note.agent) -- not the answer of an agent
+  if not here and not (note and note.edit) then
     return warn("Go to a comment of yours")
   end
   local text = vim.fn.strcharpart((note.body:gsub("%s+", " ")), 0, 60)
-  local question = note.draft and "Delete this comment?" or ("Delete this comment on %s, for everyone?"):format(self.forge.name)
+  local question = here and "Delete this comment?" or ("Delete this comment on %s, for everyone?"):format(self.forge.name)
   if vim.fn.confirm(question .. "\n" .. text, "&Yes\n&No", 1) ~= 1 then
     return
-  elseif note.draft then
-    drafts.delete(self.id, note.draft)
+  elseif here then
+    drafts.delete(self.id, here)
     return self:show_threads()
   end
   self:change({ edit = note.edit }, { "Deleting your comment…", "Comment deleted", self.forge.name .. " did not delete the comment" }, function(cb)
@@ -1071,7 +1073,7 @@ function Review:open_items(list)
   return vim.tbl_map(function(draft)
     local thread = vim.iter(threads):find(function(t)
       return vim.iter(t.notes):any(function(note)
-        return note.draft and note.draft.id == draft.id
+        return (note.draft or note.agent or {}).id == draft.id
       end)
     end)
     return { id = draft.id, thread = thread, draft = draft }
@@ -1183,7 +1185,7 @@ function Review:finish(jobs)
       end
     end)
   end
-  local all, open = #drafts.all(self.id), #drafts.open(self.id)
+  local all, open, to_tell = #drafts.all(self.id), #drafts.open(self.id), drafts.open(self.id, true)
   local posted, can_tell = self:open_on_gitlab(), require("better-review.agents").can_tell()
   local choices = {}
   local function offer(text, action)
@@ -1200,9 +1202,9 @@ function Review:finish(jobs)
   if can_fix and in_chat then
     offer_fix()
   end
-  if open > 0 and can_tell then
+  if #to_tell > 0 and can_tell then
     offer(self.against and "Tell an agent" or "Keep them here, tell an agent", function()
-      self:tell_agent(self:open_items(drafts.open(self.id)), false)
+      self:tell_agent(self:open_items(to_tell), false)
     end)
   end
   if open > 0 and not self.against then
