@@ -1,6 +1,6 @@
 -- What GitLab knows about a merge request, read through `glab`, and kept on disk to open faster next time.
 local run = require("better-review.run")
-local M = { name = "GitLab", what = "merge request", sign = "!", cli = "glab", wt = "mr:", ref = "refs/merge-requests/%d/head" }
+local M = { name = "GitLab", what = "merge request", sign = "!", cli = "glab", wt = "mr:", ref = "refs/merge-requests/%d/head", pipelines = "-/pipelines" }
 
 function M.link(repo, iid)
   return ("https://%s/%s/-/merge_requests/%d"):format(repo.host, repo.path, iid)

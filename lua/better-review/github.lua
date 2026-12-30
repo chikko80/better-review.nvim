@@ -7,7 +7,7 @@
 local gitlab = require("better-review.gitlab")
 local run = require("better-review.run")
 local M = {
-  name = "GitHub", what = "pull request", sign = "#", cli = "gh", wt = "pr:", ref = "refs/pull/%d/head",
+  name = "GitHub", what = "pull request", sign = "#", cli = "gh", wt = "pr:", ref = "refs/pull/%d/head", pipelines = "actions",
   cached = gitlab.cached,
 }
 

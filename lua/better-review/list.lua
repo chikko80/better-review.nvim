@@ -364,7 +364,7 @@ local function render(back_to, to_top, scroll_up)
       local name = vim.fs.basename(project.repo.path)
       if #own > 0 or project.err and not shown.filter then
         add({ { "" } })
-        add({ { " " .. name, "ReviewHeader" }, { #own > 0 and "  " .. #own or "", "ReviewMuted" } })
+        add({ { " " .. name, "ReviewHeader" }, { #own > 0 and "  " .. #own or "", "ReviewMuted" } }, { project = project })
         if project.err then
           add_error(project.err, project.mrs)
         end
@@ -784,11 +784,25 @@ local function open_behind(row)
   shown.on.open(row.project.repo, row.mr, nil, true)
 end
 
-local function open_in_browser(row)
-  local _, err = vim.ui.open(link_of(row))
+local function browse(link)
+  local _, err = vim.ui.open(link)
   if err then
     vim.notify(err, vim.log.levels.ERROR)
   end
+end
+
+local function open_in_browser(row)
+  browse(link_of(row))
+end
+
+---The page with all pipelines of the project under the cursor
+local function open_pipelines()
+  local row = shown.rows[vim.fn.line(".")]
+  local project = not shown.all and shown.projects[1] or row and row.project
+  if not project then
+    return vim.notify("No project on this line", vim.log.levels.WARN)
+  end
+  browse(("https://%s/%s/%s"):format(project.repo.host, project.repo.path, forge_of(project.repo).pipelines))
 end
 
 ---What can be done with all selected ones
@@ -869,6 +883,7 @@ local keys = {
   { "n", "list_open", on_mr(open), "open it" },
   { "n", "list_open_behind", on_mr(open_behind), "open it in the background and stay here" },
   { "n", "list_browser", on_mr(open_in_browser), "open it in the browser" },
+  { "n", "list_pipelines", open_pipelines, "open the pipelines of the project in the browser" },
   { "n", "list_menu", on_mr(menu), "menu: approve, merge, draft / ready, rebase, chapterize, Claude session" },
   { "x", "list_menu", selected_menu, "menu of the selected ones: chapterize" },
   { "n", "session", function()

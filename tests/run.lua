@@ -793,8 +793,9 @@ test("the overview switches to those that are merged or closed, and back", funct
   keys("o")
   vim.cmd("1") -- no merge request on this line
   keys("o")
+  keys("gp") -- on any line
   vim.ui.open = ui_open
-  eq(opened, { "https://gitlab.example.com/acme/web/shop/-/merge_requests/9" })
+  eq(opened, { "https://gitlab.example.com/acme/web/shop/-/merge_requests/9", "https://gitlab.example.com/acme/web/shop/-/pipelines" })
   vim.fn.search("Nine")
 
   local store = require("better-review.store")
@@ -1184,6 +1185,19 @@ esac
   assert(line():find("Five", 1, true), line())
   vim.o.scrolloff = scrolloff
   wait("all", function() return text():find("font  1", 1, true) end)
+
+  -- gp opens the pipelines of the project the cursor is in
+  local ui_open, opened = vim.ui.open, {}
+  vim.ui.open = function(link) table.insert(opened, vim.fs.basename(vim.fs.dirname(vim.fs.dirname(link)))) end
+  vim.fn.search("Seven")
+  keys("gp")
+  vim.fn.search("^ cart")
+  keys("gp")
+  vim.cmd("1")
+  keys("gp")
+  vim.ui.open = ui_open
+  eq(opened, { "api", "cart" })
+  assert(said("No project on this line"))
 
   -- The same number in two projects: the cursor stays on its own
   vim.fn.search("Five")
@@ -5803,6 +5817,11 @@ on_github("the list: what is in the way, draft and merging", function()
     "✓ ready", "◌ draft  ◆ 1 thread", "✗ conflicts", "✗ checks failed", "● 1 approval  ● approval missing", "◌ checking…",
     "● blocked by the rules of the branch", "● behind the target branch", "● checks running", "● changes requested",
   })
+  local ui_open, opened = vim.ui.open, nil
+  vim.ui.open = function(link) opened = link end
+  keys("gp")
+  vim.ui.open = ui_open
+  eq(opened, "https://github.com/acme/shop/actions")
   local confirm, question = vim.fn.confirm, nil
   vim.fn.confirm = function(q) question = q return 1 end
   messages = {}

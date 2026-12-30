@@ -382,6 +382,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Enter` | `list_open` | open the merge request |
 | `Shift-Enter` | `list_open_behind` | open it in the background and stay in the overview |
 | `o` | `list_browser` | open it in the browser |
+| `gp` | `list_pipelines` | open the page with all pipelines of the project in the browser, on GitHub its Actions |
 | `S` | `list_menu` | menu: open, approve, merge, close, draft or ready, tell an agent to rebase it (if it has conflicts), [chapterize](#chapters), go to the Claude Code session. With several lines selected (`V`): chapterize all of them |
 | `/` | `list_filter` | show only what matches |
 | `p` | `list_paste` | go to the merge request whose link or number you copied; pasting with the terminal (`Cmd-v`) does the same |
