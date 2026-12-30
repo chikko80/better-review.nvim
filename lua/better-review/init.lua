@@ -1143,6 +1143,22 @@ function Review:send_comments(tell)
   next_one()
 end
 
+---It is merged, so there is nothing left to do here: closes it like `q`
+---@param stay fun() instead, if something would be lost
+function Review:close_merged(stay)
+  if self.view.closed then
+    return
+  end
+  local open = #drafts.open(self.id)
+  if open > 0 then
+    warn(("The review stays open: %d comment%s only here"):format(open, open == 1 and " is" or "s are"))
+    return stay()
+  elseif vim.fn.mode() ~= "n" or vim.api.nvim_win_get_config(0).relative ~= "" then -- the user is writing or reading something
+    return stay()
+  end
+  self.view:close()
+end
+
 ---What the menu needs to know about the merge request
 ---@param jobs table[] see merge.waiting_jobs
 ---@param chapterize table?
@@ -1166,7 +1182,12 @@ function Review:menu_facts(jobs, chapterize)
     merge = { text, function()
       merge.run_from_review(self.repo, self.iid, mr.head, seen == mr.head, function()
         return not self.view.closed
-      end, changed)
+      end, function(merged)
+        if merged then
+          return self:close_merged(changed)
+        end
+        changed()
+      end)
     end, not possible },
     approved = function()
       self:note_reviewed(mr) -- all of it, also with only some commits shown

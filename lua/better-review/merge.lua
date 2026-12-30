@@ -262,7 +262,7 @@ local function ask(repo, mr, reviewed, load, done, missing, names)
         return fail(("%s did not merge %s: %s"):format(forge.name, name, err))
       end
       finish(("Merged %s into %s"):format(name, mr.target))
-      done()
+      done(true)
     end, method)
   end
   local function merge_later()
@@ -272,7 +272,7 @@ local function ask(repo, mr, reviewed, load, done, missing, names)
       end
       local text = merged and ("Merged %s into %s"):format(name, mr.target) or ("%s merges %s when the pipeline passes"):format(forge.name, name)
       finish(started and ("Started %s. %s"):format(table.concat(names, " and "), text) or text)
-      done()
+      done(merged)
     end)
   end
   ---GitLab needs a moment until it counts what was done
@@ -365,7 +365,7 @@ end
 ---@param mr table one of forge.open_mrs
 ---@param reviewed boolean the user has seen all of it
 ---@param load fun(cb: fun(err: string?, mrs: table[]?)) asks for the open ones again, `mr` may be old
----@param done fun() it is merged, or something else has changed
+---@param done fun(merged: boolean?) it is merged, or something else has changed
 ---@param is_open (fun(): boolean)? whether the user is still there to be asked
 function M.run(repo, mr, reviewed, load, done, is_open)
   local forge = forge_of(repo)
