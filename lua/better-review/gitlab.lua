@@ -213,7 +213,7 @@ local function post(repo, endpoint, data, cb, method)
     end)
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge, M.auto_merge, M.cancel_auto_merge, M.play and M.approve
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.close, M.merge, M.auto_merge, M.cancel_auto_merge, M.play and M.approve
 ---are the only things that change something on GitLab.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?, id: string?) id of its thread
@@ -262,6 +262,12 @@ function M.set_draft(repo, iid, draft, cb)
       end
       cb(errors[1])
     end)
+end
+
+---Closes it without merging
+---@param cb fun(err: string?)
+function M.close(repo, iid, cb)
+  post(repo, endpoint_of(repo, iid, ""), { state_event = "close" }, cb, "PUT")
 end
 
 ---Merges it the way the merge request and the project are set up (squash, delete the branch)

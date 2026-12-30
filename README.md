@@ -343,7 +343,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 | `x` | `resolve` | the comment is resolved, for everyone if it is posted: folds it to one line; again: open. Resolved ones are folded when you open a review |
 | `A` | `list_comments` | list of all comments, open ones first. Type to filter, for example `open`, a name or a file; `Enter` goes to the comment and opens what is closed. If it is not in the commits you picked, all are shown again |
 | `R` | `start_review` | start a review: your comments wait on this computer, a yellow badge says how many, and the frame is yellow. What could not be posted stays, to try again. Again: end it. It stays on when you close nvim |
-| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; all that the menu of the [overview](#can-it-be-merged) can do: approve, merge, draft or ready, rebase, [chapterize](#chapters), also again, go to the Claude Code session; reset the review, which takes away all your marks (`u` brings them back) but no comments; delete your comments that are only here |
+| `S` | `send` | menu: post your comments, give them to an agent (in Rex), or both; all that the menu of the [overview](#can-it-be-merged) can do: approve, merge, close, draft or ready, rebase, [chapterize](#chapters), also again, go to the Claude Code session; reset the review, which takes away all your marks (`u` brings them back) but no comments; delete your comments that are only here |
 | `gd` | `definition` | go to definition, on unchanged and added lines. If the merge request does not change that file, it is shown in a floating window: `gd` and `Ctrl-o` work in there too, `Enter` opens it as a normal file, `q` or `Esc` closes it |
 | `Ctrl-o` | `back` | back, also from a definition |
 | `D` | `description` | the whole description in a floating window, as one text to search and copy; `D`, `q` or `Esc` closes it |
@@ -382,7 +382,7 @@ In the [overview](#overview) (more about it [below](#can-it-be-merged)):
 | `Enter` | `list_open` | open the merge request |
 | `Shift-Enter` | `list_open_behind` | open it in the background and stay in the overview |
 | `o` | `list_browser` | open it in the browser |
-| `S` | `list_menu` | menu: open, approve, merge, draft or ready, tell an agent to rebase it (if it has conflicts), [chapterize](#chapters), go to the Claude Code session. With several lines selected (`V`): chapterize all of them |
+| `S` | `list_menu` | menu: open, approve, merge, close, draft or ready, tell an agent to rebase it (if it has conflicts), [chapterize](#chapters), go to the Claude Code session. With several lines selected (`V`): chapterize all of them |
 | `/` | `list_filter` | show only what matches |
 | `p` | `list_paste` | go to the merge request whose link or number you copied; pasting with the terminal (`Cmd-v`) does the same |
 | `Esc` | `list_show_all` | show all again |
@@ -553,6 +553,8 @@ After a merge, GitLab forgets which of the others can be merged, and only looks 
 `S` opens a menu for the merge request under the cursor, and the same one inside of a review: approve it, merge it, make it ready or a draft again, tell an agent to rebase it, chapterize it, go to its Claude Code session. What is not possible yet says why, and is grey with the picker of snacks.nvim. If you have not reviewed all of it, approving asks first. Two of them also have a key: `Ctrl-Shift-d` is draft or ready, `Ctrl-Shift-m` is merge. `Ctrl-d` hides all drafts, or shows them again (remembered, `hide_drafts`).
 
 Merging only takes what is `✓ ready`, or what you can make ready. A draft with nothing else in the way: "Mark as ready and merge". On GitLab also one that waits for an approval that you may give: "Approve and merge", also if it is your own and the project allows that. After your yes it does all of it. If something else comes up on the way, it stops and says what it has done: a draft then stays marked as ready. On GitLab, if the pipeline is still running: "Merge when the pipeline passes", also together with the two others. That is GitLab's auto-merge, so you can close nvim. If the pipeline waits for a manual job, it starts that first: "Start the pipeline, and merge when it passes". "Start the pipeline" in the same menu only starts it, also for a draft. Both name the jobs, and never start one that the pipeline can do without, like a deployment. The overview and the review then say `↻ auto-merge`, and the same key or menu cancels it. New commits cancel it too. They ask first, say if you have not reviewed all of it, and here `Enter` is no. Then it is checked once more that it is still ready and has no new commits. Whether commits are squashed and the branch is deleted is what is set in the merge request; on GitHub it takes the method you used last, the question says which. Merged from inside of a review, that closes like with `q`, but not while it has comments of yours that are only here.
+
+"Close without merging" is in the same menu. It opens a window for a comment, which can stay empty: `Enter` posts the comment and closes the merge request, `Esc` does neither. The branch stays. A review closes with it, as after merging.
 
 The terminal has to tell `Ctrl-Shift-d` from `Ctrl-d` (kitty keyboard protocol), else both hide the drafts, and `Ctrl-Shift-m` is `Enter`.
 

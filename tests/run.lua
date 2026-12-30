@@ -356,14 +356,14 @@ test("picks from the open merge requests", function()
   local before_menu = mutations()
   local mr_abc = { iid = "5", title = "Better cart", author = { name = "Bo" }, diffHeadSha = "abc", detailedMergeStatus = "MERGEABLE" }
   menu() -- closed without choosing
-  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" } })
+  eq({ title, offered }, { "!5 Better cart", { "Open the review", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" } })
   eq(mutations(), before_menu)
   answer({ { iid = "5", title = "Better cart", author = { name = "Bo" }, detailedMergeStatus = "DRAFT_STATUS", draft = true } })
   menu(4)
   listed({ "    !5  ○ to review  ◌ draft  Better cart  (Bo)" })
   eq(mutations(), before_menu + 1)
   menu()
-  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Mark as ready and merge", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(offered, { "Open the review", "Approve (not reviewed yet)", "Mark as ready and merge", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" })
   messages = {}
   menu(3)
   wait("looked", function() return said("GitLab did not say who can approve it") end)
@@ -2482,11 +2482,11 @@ test("comments are written, changed and sent", function()
   vim.ui.select = function(items, _, cb)
     choices = #items
     cb(vim.iter(items):find(function(item)
-      return item[1] == "Post them to GitLab" or #items == 5 and vim.startswith(item[1], "Approve")
+      return item[1] == "Post them to GitLab" or #items == 6 and vim.startswith(item[1], "Approve")
     end))
   end
   keys("S")
-  eq(choices, 9)
+  eq(choices, 10)
   wait("sent", function()
     return said("Sent 3 comments")
   end)
@@ -2506,7 +2506,7 @@ test("comments are written, changed and sent", function()
   vim.fn.confirm = function(question) asked = question return 1 end
   keys("S") -- nothing about comments is left
   vim.fn.confirm = confirm
-  eq(choices, 5)
+  eq(choices, 6)
   assert(asked:find("You have not reviewed all of it", 1, true), asked)
   wait("approved", function()
     return said("Approved !5")
@@ -2767,6 +2767,70 @@ test("what keeps a merge request from being merged", function()
   eq(info({ status = "draft_status", state = "opened", draft = true }, 1), { { "◌ draft", "ReviewYellow" }, { "◆ 1 thread", "ReviewYellow" } })
 end)
 
+test("S closes one without merging, with a comment or without", function()
+  local ui_select, forge = vim.ui.select, require("better-review.gitlab")
+  write(temp .. "/mr.json", mr_json(head))
+  local function posts()
+    return vim.fn.filereadable(temp .. "/posts.log") == 1 and vim.fn.readfile(temp .. "/posts.log") or {}
+  end
+  local function box()
+    messages = {}
+    vim.ui.select = function(items, _, cb)
+      cb(vim.iter(items):find(function(item) return item[1] == "Close without merging" end))
+    end
+    keys("S")
+    wait("the box", function() return vim.bo.filetype == "markdown" and vim.api.nvim_win_get_config(0).relative ~= "" end)
+  end
+  local function type_text(text)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { text })
+  end
+  local before = #posts()
+  local function new()
+    return vim.tbl_map(vim.json.decode, vim.list_slice(posts(), before + 1))
+  end
+  open("5")
+  wait("state", function() return list_text():find("READY TO MERGE", 1, true) end)
+  box()
+  keys("<Esc>")
+  vim.wait(100)
+  eq({ new(), vim.bo.filetype }, { {}, "review" })
+
+  box()
+  type_text("refused")
+  keys("<CR>")
+  wait("comment failed", function() return said("!5 not closed, the comment was not posted") end)
+  wait("the box again", function() return vim.bo.filetype == "markdown" end)
+  eq(vim.api.nvim_get_current_line(), "refused")
+  eq(#new(), 1) -- only the comment was tried
+  before = #posts()
+  type_text("Not needed any more")
+  local close = forge.close
+  forge.close = function(_, _, cb) cb("not allowed") end
+  keys("<CR>")
+  wait("not closed", function() return said("The comment is posted, but !5 not closed: not allowed") end)
+  forge.close = close
+  eq(new(), { { body = "Not needed any more" } })
+  eq(vim.bo.filetype, "review")
+
+  before = #posts()
+  box()
+  type_text("Bye")
+  keys("<CR>")
+  wait("closed", function() return said("Closed !5 without merging") end)
+  eq(new(), { { body = "Bye" }, { state_event = "close" } })
+  wait("the review too", function() return vim.bo.filetype ~= "review" end)
+
+  before = #posts()
+  open("5")
+  wait("state again", function() return list_text():find("READY TO MERGE", 1, true) end)
+  box()
+  keys("<CR>")
+  wait("closed without a comment", function() return said("Closed !5 without merging") end)
+  eq(new(), { { state_event = "close" } })
+  wait("the review too", function() return vim.bo.filetype ~= "review" end)
+  vim.ui.select = ui_select
+end)
+
 test("S merges from inside of a review, with the same checks as the list", function()
   local ui_select, confirm, choices = vim.ui.select, vim.fn.confirm, nil
   local function answer(fields, state)
@@ -2795,7 +2859,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   open("5")
   wait("draft", function() return list_text():find("merge: ◌ draft", 1, true) end)
   choose()
-  eq(choices, { "Approve (not reviewed yet)", "Mark as ready and merge", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Mark as ready and merge", "Mark as ready", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" })
   wait("looked", function() return said("GitLab did not say who can approve it") end)
   answer({ diffHeadSha = "newer" }) -- somebody pushed, and that is not on the screen
   choose()
@@ -2807,7 +2871,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   wait("ready", function() return list_text():find("✓ READY TO MERGE", 1, true) end)
   answer({})
   choose()
-  eq(choices, { "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" })
   wait("asked", function() return asked end)
   assert(asked:find("into main", 1, true), asked)
   vim.wait(100)
@@ -2830,7 +2894,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   vim.cmd("Review 5")
   wait("approval missing", function() return list_text():find("merge: ● approval missing", 1, true) end)
   choose()
-  eq(choices, { "Approve (not reviewed yet)", "Approve and merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Approve and merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" })
   wait("looked", function() return said("GitLab did not say who can approve it") end)
   local waiting = { headPipeline = { status = "RUNNING" }, autoMergeEnabled = true }
   answer(waiting)
@@ -2841,7 +2905,7 @@ test("S merges from inside of a review, with the same checks as the list", funct
   wait("auto-merge", function() return list_text():find("↻ auto-merge", 1, true) end)
   asked = nil
   choose()
-  eq(choices, { "Approve (not reviewed yet)", "Cancel auto-merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Cancel auto-merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" })
   wait("canceled", function() return said("!5 is not merged by itself any more") end)
   assert(asked:find("Cancel that?", 1, true), asked)
   answer({}, "merged")
@@ -4847,7 +4911,7 @@ esac
   local before = #posts()
   choose("Keep them here, tell an agent")
   wait("told", function() return said("helper has your comments") end)
-  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Delete them" })
+  eq(choices, { "Keep them here, tell an agent", "Post them to GitLab, tell an agent", "Post them to GitLab", "Tell an agent about your 1 open comment on GitLab", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging", "Delete them" })
   eq(#sessions, 2) -- and a new one
   assert(sessions[1]:find("idle", 1, true) and sessions[1]:find("helper", 1, true), sessions[1])
   eq(sent(), "send-key enter -s s2 -b block:b-1")
@@ -4890,7 +4954,7 @@ esac
   local can_tell = agents.can_tell
   agents.can_tell = function() return false end
   choose("nothing")
-  eq(choices, { "Post them to GitLab", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Chapterize", "Delete them" })
+  eq(choices, { "Post them to GitLab", "Approve (not reviewed yet)", "Merge", "Make it a draft", "Chapterize", "Close without merging", "Delete them" })
   agents.can_tell = can_tell
 
   -- The session that made it is first and says so, also if it runs again since then. If it is closed, the title says it
@@ -5751,6 +5815,8 @@ on_github("the list: what is in the way, draft and merging", function()
   eq(question, "Merge this into main (squash)? This cannot be undone. You have not reviewed all of it.\n#1 Better cart")
   wait("merged", function() return said("Merged #1 into main") end)
   eq(gh_posts()[2], { to = "pulls/1/merge -X PUT", data = { sha = head, merge_method = "squash" } })
+  result(function(cb) require("better-review.github").close(hub_repo, 1, cb) end)
+  eq(gh_posts()[3], { to = "pulls/1 -X PATCH", data = { state = "closed" } })
   vim.fn.confirm = confirm
 end)
 
@@ -5886,7 +5952,7 @@ on_github("a review from start to end", function()
   vim.fn.confirm = function() return 1 end
   keys("S")
   vim.ui.select, vim.fn.confirm = ui_select, confirm
-  eq(choices, { "Approve (not reviewed yet)", "Merge (not ready: ◆ 1 thread)", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize" })
+  eq(choices, { "Approve (not reviewed yet)", "Merge (not ready: ◆ 1 thread)", "Make it a draft", "Tell an agent to rebase (no conflicts)", "Chapterize", "Close without merging" })
   wait("not approved", function() return said("Not approved: GitHub does not allow you to approve your own pull request") end)
   eq(gh_posts()[#gh_posts()], { to = "pulls/5/reviews -X POST", data = { event = "APPROVE", commit_id = head } })
   local text = require("better-review.github").answer(hub_repo, 5, "CLAUDE: ")
@@ -7044,12 +7110,12 @@ test("colors: pale ones of a light theme get darker, those of a dark theme stay"
   colors.setup()
 end)
 
-test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, merging and approving", function()
+test("only reads from GitLab, but for sending, changing, deleting and resolving comments, draft or ready, closing, merging and approving", function()
   for _, call in ipairs(vim.fn.readfile(temp .. "/glab.log")) do
     local project = "api projects/acme%2fweb%2fshop/merge_requests"
     local put = call:match("^(.-) %-X PUT")
     local posted = call:match("^(.-) %-X POST")
-    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve" or posted == project .. "/5/cancel_merge_when_pipeline_succeeds"
+    assert(call == "api user" or call:match("^(.-) %-X DELETE") == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1/notes/1" or put == project .. "/5/discussions/t1" or put == project .. "/5/merge" or put == project .. "/5" or posted == project .. "/5/discussions" or posted == project .. "/5/discussions/t1/notes" or posted == project .. "/5/approve" or posted == project .. "/5/cancel_merge_when_pipeline_succeeds"
       or call:match("^api projects/acme%%2ffont/merge_requests/1$") or call:match("^api projects/acme%%2ffont/merge_requests/1/discussions%?per_page=100&page=1$") -- in the list of all projects
       or vim.startswith(call, "api projects/acme%2") and call:find("/merge_requests?state=opened&", 1, true) and vim.endswith(call, "&with_merge_status_recheck=true")
       or call:match("/merge_requests/3[0-3]$") or call:match("/merge_requests/3[0-3]/discussions%?per_page=100&page=1$") -- those in a stack

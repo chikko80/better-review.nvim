@@ -16,6 +16,7 @@ local M = {}
 ---@field jobs table[] see merge.waiting_jobs
 ---@field approved fun() called after it is approved
 ---@field changed fun() called after something else has changed
+---@field closed fun()? called instead of `changed` after it is closed
 ---@field leave fun()? called when another tab is shown
 
 local function name_of(about)
@@ -52,6 +53,44 @@ function M.toggle_draft(about)
     finish(("%s is %s"):format(name, draft and "a draft" or "ready"))
     about.changed()
   end)
+end
+
+---Closes it without merging. The window for the comment is also the question: Esc closes nothing
+---@param about review.About
+---@param text string? a comment that was not posted
+local function close(about, text)
+  local forge, name = forge_of(about.repo), name_of(about)
+  local function close_it(commented)
+    local finish = status.start(("Closing %s…"):format(name), forge.name)
+    forge.close(about.repo, about.mr.iid, function(err)
+      if err then
+        finish(("%s%s not closed: %s"):format(commented and "The comment is posted, but " or "", name, err), vim.log.levels.ERROR)
+        return commented and about.changed()
+      end
+      finish(("Closed %s without merging"):format(name))
+      local done = about.closed or about.changed
+      done()
+    end)
+  end
+  require("better-review.input").open({
+    title = ("Close %s without merging? Comment (can be empty)"):format(name),
+    text = text,
+    enter = "close " .. name,
+    save = function(new)
+      if new == "" then
+        return close_it()
+      end
+      local finish = status.start(("Posting the comment on %s…"):format(name), forge.name)
+      forge.send(about.repo, about.mr.iid, { body = new }, function(err)
+        if err then
+          finish(("%s not closed, the comment was not posted: %s"):format(name, err), vim.log.levels.ERROR)
+          return close(about, new)
+        end
+        finish("Posted the comment")
+        close_it(true)
+      end)
+    end,
+  })
 end
 
 ---@return string? why there is nothing to rebase
@@ -97,6 +136,9 @@ function M.choices(about)
   table.insert(out, about.chapterize)
   if about.session then
     add("Go to the Claude session", function() agents.go_to(about.session, about.leave) end)
+  end
+  if state and state.state == "opened" then
+    add("Close without merging", function() close(about) end)
   end
   return out
 end

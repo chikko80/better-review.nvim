@@ -344,7 +344,7 @@ local function ends(position)
   return out
 end
 
----Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.merge and M.approve are the only things that change something on GitHub.
+---Sends a comment. This, M.edit, M.delete, M.resolve, M.set_draft, M.close, M.merge and M.approve are the only things that change something on GitHub.
 ---@param comment { body: string, position: table?, reply_to: string? }
 ---@param cb fun(err: string?, id: string?) id of its thread
 function M.send(repo, iid, comment, cb)
@@ -437,6 +437,12 @@ function M.set_draft(repo, iid, draft, cb)
     graphql(repo, ("mutation($id: ID!) { %s(input: { pullRequestId: $id }) { clientMutationId } }"):format(
       draft and "convertPullRequestToDraft" or "markPullRequestReadyForReview"), cb, "-f", "id=" .. pr.id)
   end)
+end
+
+---Closes it without merging
+---@param cb fun(err: string?)
+function M.close(repo, iid, cb)
+  rest(repo, "PATCH", ("pulls/%d"):format(iid), { state = "closed" }, cb)
 end
 
 ---Merges it. Whether the branch is deleted is a setting of the repository.

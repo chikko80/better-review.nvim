@@ -1143,9 +1143,9 @@ function Review:send_comments(tell)
   next_one()
 end
 
----It is merged, so there is nothing left to do here: closes it like `q`
+---It is merged or closed, so there is nothing left to do here: closes it like `q`
 ---@param stay fun() instead, if something would be lost
-function Review:close_merged(stay)
+function Review:close_finished(stay)
   if self.view.closed then
     return
   end
@@ -1184,7 +1184,7 @@ function Review:menu_facts(jobs, chapterize)
         return not self.view.closed
       end, function(merged)
         if merged then
-          return self:close_merged(changed)
+          return self:close_finished(changed)
         end
         changed()
       end)
@@ -1193,6 +1193,7 @@ function Review:menu_facts(jobs, chapterize)
       self:note_reviewed(mr) -- all of it, also with only some commits shown
       progress.save(self.id, mr.head, 0, 0)
     end,
+    closed = function() self:close_finished(changed) end,
   }
 end
 
