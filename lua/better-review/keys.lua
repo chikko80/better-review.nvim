@@ -4,7 +4,7 @@ local M = {}
 ---@type table<string, string|string[]>
 local defaults = {
   next_file = "]f", prev_file = "[f",
-  next_unreviewed = "]u", prev_unreviewed = "[u",
+  next_unreviewed = "]u", prev_unreviewed = "[u", first_unreviewed = "[U",
   next_change = "]c", prev_change = "[c",
   next_comment = "]t", prev_comment = "[t",
   next_commit = "]g", prev_commit = "[g",

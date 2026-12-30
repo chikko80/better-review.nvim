@@ -6,7 +6,7 @@ local keymap = require("better-review.keys")
 ---@type table<string, string> action -> what the menu says; the help says more
 M.names = {
   next_file = "file", prev_file = "file",
-  next_unreviewed = "unreviewed file", prev_unreviewed = "unreviewed file",
+  next_unreviewed = "unreviewed file", prev_unreviewed = "unreviewed file", first_unreviewed = "first unreviewed file",
   next_change = "change", prev_change = "change",
   next_comment = "comment", prev_comment = "comment",
   next_commit = "commit", prev_commit = "commit",
@@ -83,7 +83,7 @@ end
 local GROUPS = {
   { "Mark as reviewed", { "reviewed_change", "reviewed", "reviewed_same", "undo_mark" } },
   { "Comments", { "comment", "comment_all", "ask", "delete_comment", "resolve", "list_comments", "start_review", "send" } },
-  { "Next / previous", { "next_file", "prev_file", "next_change", "prev_change", "next_unreviewed", "prev_unreviewed", "next_comment", "prev_comment", "next_warning", "prev_warning", "next_commit", "prev_commit", "next_in_stack", "prev_in_stack" } },
+  { "Next / previous", { "next_file", "prev_file", "next_change", "prev_change", "next_unreviewed", "prev_unreviewed", "first_unreviewed", "next_comment", "prev_comment", "next_warning", "prev_warning", "next_commit", "prev_commit", "next_in_stack", "prev_in_stack" } },
   { "Go to", { "definition", "back", "session", "commits", "commit_leave", "description", "switch_window" } },
   { "Commits", { "commit_toggle", "commit_only", "commit_all" } },
   { "Show / hide", { "open", "fold", "toggle_real_code", "toggle_tests", "toggle_comments", "toggle_spaces", "toggle_moved_files", "toggle_reviewed_files", "toggle_one_file", "toggle_one_column", "toggle_grey", "toggle_commits", "toggle_map", "toggle_chat", "toggle_chapters" } },

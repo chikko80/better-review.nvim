@@ -323,6 +323,7 @@ The defaults are the ones known from vim, diffview.nvim, octo.nvim and other rev
 |---|---|---|
 | `]f` `[f` | `next_file` `prev_file` | next, previous file |
 | `]u` `[u` | `next_unreviewed` `prev_unreviewed` | next, previous file that is not reviewed |
+| `[U` | `first_unreviewed` | first file that is not reviewed, from anywhere |
 | `]c` `[c` | `next_change` `prev_change` | next, previous change; not those that are reviewed |
 | `]t` `[t` | `next_comment` `prev_comment` | next, previous comment, also in a closed file or change: that one opens. A bracket next to the line numbers shows which lines a comment on several lines is about |
 | `]g` `[g` | `next_commit` `prev_commit` | only the next (newer), previous commit; after the last one all are shown again |

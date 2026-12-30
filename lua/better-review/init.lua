@@ -1893,6 +1893,7 @@ keys = {
   { { "n", "x" }, "prev_file", view_key("jump", "file", -1), "previous file" },
   { { "n", "x" }, "next_unreviewed", view_key("jump", "to_review", 1), "next file that is not reviewed" },
   { { "n", "x" }, "prev_unreviewed", view_key("jump", "to_review", -1), "previous file that is not reviewed" },
+  { { "n", "x" }, "first_unreviewed", view_key("go_to_first_unreviewed"), "first file that is not reviewed" },
   { { "n", "x" }, "next_change", view_key("jump", "change", 1), "next change" },
   { { "n", "x" }, "prev_change", view_key("jump", "change", -1), "previous change" },
   { { "n", "x" }, "next_comment", view_key("jump", "comment", 1), "next comment" },

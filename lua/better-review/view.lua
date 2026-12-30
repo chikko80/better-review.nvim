@@ -1914,6 +1914,15 @@ function View:jump(what, step)
   self:reach(lnum, top, nil, mark)
 end
 
+---From wherever the cursor is, also from another file while only one is shown
+function View:go_to_first_unreviewed()
+  for i in ipairs(self.all) do
+    if is_to_review(self.all, i) then
+      return self:reach(i, i, nil, not self:in_list())
+    end
+  end
+end
+
 ---Shows the lines of a "lines hidden" row from the next render() on
 function View:unfold(row)
   local shown = self.unfolded[row.file.path] or {}

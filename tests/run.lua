@@ -7,7 +7,7 @@ vim.g.review_ignore_space = false -- same
 vim.g.review_hide_commits = true -- until the tests of the box: most reviews here have one commit
 -- Most tests press keys of a config, the last one the defaults
 local own_keys = {
-  next_file = "}", prev_file = "{", next_unreviewed = "]r", prev_unreviewed = "[r", next_change = { ")", "]c" }, prev_change = { "(", "[c" },
+  next_file = "}", prev_file = "{", next_unreviewed = "]r", prev_unreviewed = "[r", first_unreviewed = "[R", next_change = { ")", "]c" }, prev_change = { "(", "[c" },
   next_comment = "]n", prev_comment = "[n", delete_comment = "d", fold = "zf", help = "?", toggle_one_column = "zs", toggle_one_file = "zo",
   toggle_reviewed_files = "zr", toggle_spaces = "zw", toggle_grey = "zg", toggle_commits = "zc",
 }
@@ -2219,8 +2219,16 @@ test("reviewed files can be hidden, and nothing gets stuck on them", function()
   mark(list[2], true)
   eq({ line(), shown() }, { "3.lua [A]", "13" })
 
+  view:go_to_first_unreviewed()
+  eq(line(), "1.lua [A]")
+  view:jump("file", 1)
+
   view:toggle_one_file()
   assert(view:badges():find("file 2 of 2", 1, true), view:badges())
+  view:go_to_first_unreviewed() -- it is not on the screen
+  eq({ line(), view:only_file().path }, { "1.lua [A]", "1.lua" })
+  keys("<C-o>")
+  eq(line(), "3.lua [A]")
   view:jump("file", -1)
   mark(list[1], true)
   eq({ line(), shown(), view:only_file().path }, { "3.lua [A]", "3", "3.lua" })
@@ -3149,6 +3157,8 @@ test("zs switches to one column and back, on the same line", function()
   local lnum = vim.fn.line(".")
   keys("<Tab><Tab>")
   eq({ line(), vim.fn.line(".") }, { "src/gone.lua [D]", lnum })
+  keys("[R")
+  eq(line(), "empty.txt [A]")
   keys("gg/^line 10$<CR>")
   messages = {}
   keys("gd")
