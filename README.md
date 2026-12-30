@@ -301,6 +301,7 @@ Ask while you read, and go on reading: the answers come in a chat on the right o
 - `Enter` in the chat goes to the place in the code that the line names, like `src/cart.lua:12`, or to what the question was about.
 - The chat can only read. To have the code fixed, press `S` on an answer: "Tell an agent to fix it". From the code it is the last answer, while the chat is open. You can add a sentence, or just press `Enter`. Then you pick the session, like for [comments](#agents): the one that made the merge request comes first. It gets your question, the answer and up to three questions before that. It checks whether the answer is right, fixes the code and pushes. Nothing is posted: what it did, it says in its own tab (`gs`). This needs Rex.
 - There is one chat per review, and Claude remembers what was said in it. It goes on while the chat or the review is closed, and you are told when an answer is there. It is still there tomorrow. `S` starts a new one.
+- If the files are in [chapters](#chapters), Claude knows them too: ask "explain chapter 5".
 - After new commits, or if you pick other ones, the chat says that the code has changed, and Claude hears it with your next question.
 - Only you see it: nothing of it goes to GitLab or GitHub.
 

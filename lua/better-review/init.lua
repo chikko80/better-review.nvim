@@ -1341,6 +1341,14 @@ function Review:place_of(about)
   }
 end
 
+---@return string? the chapters for the chat, also while the folders are shown
+function Review:chapters_text()
+  if not self.chapters.chapters then
+    return
+  end
+  return chapters.text(self.view.chapters or chapters.sort(self.chapters, vim.list_slice(self.full))) -- a copy: it is sorted in place
+end
+
 ---@return boolean? sent
 function Review:send_question(text)
   if not self:can_ask() then
@@ -1352,6 +1360,7 @@ function Review:send_question(text)
   self.asks, view.asks_about = nil, nil
   chat.ask(chat.of(self.id), question, {
     folder = self.folder.path, title = view.title, description = view.description, files = self.full, whole = self.whole, about = about,
+    chapters = self:chapters_text(),
   })
   self:show_answer(question, true)
   return true

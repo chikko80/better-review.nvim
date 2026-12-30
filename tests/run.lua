@@ -5329,8 +5329,33 @@ test("chapters: Claude sorts the files and names suspicious spots, and none gets
   view.review.chapters.head = "older"
   view.review:show_files(view.files, view.review.shown)
   assert(list_text():find("Code changed since Claude read it", 1, true), list_text())
+  -- The chat knows them, also while the folders are shown. It hears of them once, and again when they are others
+  local chat = require("better-review.chat").of(view.review.id)
+  local function hears(session)
+    claude({ type = "result", result = "Sure", session_id = session or "c1" })
+    view.review:send_question("explain chapter 1")
+    wait("answer", function() return not chat.busy end)
+    eq(chat.questions[#chat.questions].answer, "Sure")
+    return table.concat(vim.fn.readfile(temp .. "/ask.in"), "\n")
+  end
+  local heard = hears()
+  assert(heard:find("Chapter 1: The cart\nIt counts lines.\n- src/cart.lua\n\nChapter 2: Not sorted\n", 1, true), heard)
+  assert(heard:find("- src/cart.lua:52 maybe: a wrong count. It may count twice.", 1, true), heard)
+  eq(hears(), "My question:\n\nexplain chapter 1")
   keys("\\p")
   assert(not list_text():find("Code changed", 1, true), list_text())
+  local order = vim.tbl_map(function(file) return file.path end, view.review.full)
+  eq(hears(), "My question:\n\nexplain chapter 1")
+  eq(vim.tbl_map(function(file) return file.path end, view.review.full), order)
+  view.review.chapters.chapters[1].title = "Another"
+  heard = hears()
+  assert(heard:find("Chapter 1: Another", 1, true) and not heard:find("Changes of", 1, true), heard)
+  view.review.chapters.chapters[1].title = "The cart"
+  require("better-review.chat").clear(view.review.id)
+  view.review:watch_chat()
+  view:render_chat()
+  keys("\\i")
+  vim.api.nvim_set_current_win(win)
   os.remove(temp .. "/bin/claude")
   -- Every file is there once, and the old order comes back
   local files = {}

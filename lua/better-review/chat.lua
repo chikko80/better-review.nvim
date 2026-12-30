@@ -22,6 +22,7 @@ local SPINNER = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇",
 ---@field id string of the review
 ---@field session string? of Claude Code
 ---@field head string? what the session knows is from this commit
+---@field chapters string? the ones that the session knows
 ---@field questions review.Question[]
 ---@field queue table[] those without an answer; the first one is being asked
 ---@field on_change fun(question: review.Question)? set while the review is open
@@ -45,13 +46,13 @@ function M.of(id)
         question.err = "it was stopped, ask again"
       end
     end
-    chats[id] = { id = id, session = saved.session, head = saved.head, questions = saved.questions or {}, queue = {} }
+    chats[id] = { id = id, session = saved.session, head = saved.head, chapters = saved.chapters, questions = saved.questions or {}, queue = {} }
   end
   return chats[id]
 end
 
 local function save(chat)
-  store.write(chat.id, "chat", { session = chat.session, head = chat.head, questions = chat.questions })
+  store.write(chat.id, "chat", { session = chat.session, head = chat.head, chapters = chat.chapters, questions = chat.questions })
 end
 
 ---Forgets all that was said
@@ -131,6 +132,9 @@ local function prompt_of(chat, job)
     table.insert(out, "The code has changed since my last question. What you read before may be old. This is how it is now:")
     vim.list_extend(out, all_of(job))
   end
+  if job.chapters and not (chat.session and chat.chapters == job.chapters) then
+    table.insert(out, job.chapters)
+  end
   if job.about then
     table.insert(out, place_of(question.where, job.about))
   end
@@ -164,7 +168,7 @@ local function ask_next(chat)
     table.remove(chat.queue, 1)
     question.answer, question.err = answer, err
     if not err then
-      chat.session, chat.head = session, question.head
+      chat.session, chat.head, chat.chapters = session, question.head, job.chapters
     end
     save(chat)
     if chat.on_change then
@@ -182,7 +186,7 @@ end
 
 ---@param chat review.Chat
 ---@param question review.Question
----@param job { folder: string, title: string, description: string?, files: table[], whole: boolean?, about: table? } folder:
+---@param job { folder: string, title: string, description: string?, files: table[], whole: boolean?, about: table?, chapters: string? } folder:
 ---Claude can read only what is in there; about: what is selected, see View:commented
 function M.ask(chat, question, job)
   table.insert(chat.questions, question)

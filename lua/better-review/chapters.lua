@@ -190,4 +190,22 @@ function M.sort(saved, files)
   return { story = saved.story, list = list, spots = spots }
 end
 
+---For the chat: with the numbers that the user sees
+---@param sorted table see M.sort
+---@return string
+function M.text(sorted)
+  local out = { "I see the changed files sorted into these chapters, and may call one by its number:\n\n" .. sorted.story }
+  for i, chapter in ipairs(sorted.list) do
+    table.insert(out, ("Chapter %d: %s\n%s\n%s"):format(i, chapter.title, chapter.why, table.concat(vim.tbl_map(function(file)
+      return "- " .. file.path
+    end, chapter.files), "\n")))
+  end
+  if #sorted.spots > 0 then
+    table.insert(out, "Suspicious spots, not proven:\n" .. table.concat(vim.tbl_map(function(spot)
+      return ("- %s:%d%s %s. %s"):format(spot.file.path, spot.line, spot.side == "old" and " (old version)" or "", spot.text, spot.why)
+    end, sorted.spots), "\n"))
+  end
+  return table.concat(out, "\n\n")
+end
+
 return M
