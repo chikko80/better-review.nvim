@@ -267,7 +267,7 @@ Then you pick the session. The one that made the merge request comes first, with
 
 The last line of the list, `+ New Claude session in a new tab`, starts one: in the folder of the review, with your comments as its first message. It is a tab of the Rex session you are in, and Rex shows it, because Claude Code may first ask whether it can trust the folder. It is also there if no session is running.
 
-- Only an idle session gets the message: anywhere else the text could answer a question of Claude's. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
+- A session that works gets the message too, and reads it when it can. One that asks you something does not: the text could answer its question. If something is typed in its prompt already, the line is put behind it and not sent, and you are told.
 - If it does not work, your comments are still there.
 - Comments that are only here work like posted ones: `c` answers, `x` resolves and opens again. Only open ones are given to an agent the next time. Its answers show up by themselves. If you post a comment later, what you added below it goes along, the answers of agents do not.
 - The agent answers a local comment with `nvim --clean --headless -l answer.lua …` from this plugin. Allow that command in Claude Code if it asks each time.

@@ -4878,7 +4878,7 @@ esac
   choose("Keep them here, tell an agent")
   wait("not idle", function() return said("not waiting for a message") end)
   eq({ sent(), vim.fn.filereadable(temp .. "/typed") }, { "", 0 })
-  claude("idle")
+  claude("busy") -- it works, and may still have something typed in its prompt
   rex("a draft ")
   choose("Keep them here, tell an agent")
   wait("not sent", function() return said("something else is typed in there") end)

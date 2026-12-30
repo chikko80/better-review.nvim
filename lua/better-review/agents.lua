@@ -350,15 +350,15 @@ end
 ---Types one line into a session and sends it
 ---@param cb fun(err: string?)
 local function type_line(session, line, cb)
-  -- Again: only an idle session waits for text. Anywhere else it could answer a question of Claude's.
+  -- Again: a session that asks something could take the text as the answer. One that works keeps it for later.
   sessions(function(_, list)
     local now = vim.iter(list):find(function(other)
       return other.pid == session.pid
     end)
     if not now then
       return cb("it is not running any more")
-    elseif now.status ~= "idle" then
-      return cb("it is not waiting for a message (" .. now.status .. "). Try again when it is idle")
+    elseif now.status ~= "idle" and now.status ~= "busy" then
+      return cb("it is not waiting for a message (" .. now.status .. "). Look at its tab first")
     end
     find_tab(session.pid, function(target)
       if not target then
