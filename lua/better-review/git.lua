@@ -324,7 +324,7 @@ end
 ---The folder with the code at the merge request's head: an existing worktree, or one made by worktrunk.
 ---@param name string what worktrunk calls it: "mr:5"
 ---@param branch string? its branch
----@param cb fun(err: string?, path: string?, head: string?, is_new: boolean?)
+---@param cb fun(err: string?, path: string?, head: string?)
 function M.worktree(repo, name, sha, branch, cb)
   git(repo, { "worktree", "list", "--porcelain" }, function(err, out)
     if err then
@@ -362,7 +362,7 @@ function M.worktree(repo, name, sha, branch, cb)
         return cb(wt_err or "wt gave no folder")
       end
       git(result.path, { "rev-parse", "HEAD" }, function(head_err, head)
-        cb(head_err, result.path, vim.trim(head), result.action == "created")
+        cb(head_err, result.path, vim.trim(head))
         if wt_err then
           vim.notify("wt: " .. wt_err, vim.log.levels.WARN)
         end

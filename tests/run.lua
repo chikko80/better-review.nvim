@@ -3901,9 +3901,10 @@ test("an agent writes comments on lines, here or on GitLab", function()
   eq({ code, out:find("did not take comment 2", 1, true) ~= nil, out:find("Posted before that: 1", 1, true) ~= nil }, { 1, true, true })
 end)
 
-test("an existing folder on another commit is reported, and only updated from the menu", function()
+test("an existing folder on another commit is updated, but reported and left alone if something could get lost", function()
   keys("ggq") -- else it comes back in the left half
   sh(worktree, "git", "checkout", "-q", "--", ".")
+  eq(sh(worktree, "git", "status", "--porcelain"), "?? src/other.big") -- of a test above
   sh(repo, "git", "checkout", "-q", "--detach", head)
   write(repo .. "/src/cart.lua", numbered(100, { [10] = "line ten", [70] = "newer" }))
   local newer = commit(repo, "newer")
@@ -3915,7 +3916,7 @@ test("an existing folder on another commit is reported, and only updated from th
     return vim.fn.search("^newer$", "nw") > 0
   end)
   wait("warning", function()
-    return said("Update it with S")
+    return said("Not updated: it has changes that are not committed. Try again with S")
   end)
   local function at() return sh(worktree, "git", "rev-parse", "HEAD") end
   eq(at(), head)
@@ -3924,13 +3925,11 @@ test("an existing folder on another commit is reported, and only updated from th
     offered = vim.iter(items):find(function(item) return item[1] == "Update the folder to the newest version" end)
     cb(offered)
   end
-  eq(sh(worktree, "git", "status", "--porcelain"), "?? src/other.big") -- of a test above
-  vim.uv.fs_rename(worktree .. "/src/other.big", temp .. "/other.big")
-  write(worktree .. "/notes.txt", "mine\n")
+  messages = {}
   keys("S")
   wait("the reason", function() return said("Not updated: it has changes that are not committed") end)
   eq(at(), head)
-  vim.uv.fs_rename(worktree .. "/notes.txt", temp .. "/notes.txt")
+  vim.uv.fs_rename(worktree .. "/src/other.big", temp .. "/other.big")
   keys("S")
   wait("folder", function() return list_text():find("folder: ready", 1, true) end)
   eq({ at(), sh(worktree, "git", "branch", "--show-current") }, { newer, "feature" })
@@ -3941,9 +3940,8 @@ test("an existing folder on another commit is reported, and only updated from th
   vim.ui.select = select
   keys("q")
 
-  -- a folder that was just made from an old branch is moved without asking
+  -- nothing in the way: moved without asking
   sh(worktree, "git", "reset", "-q", "--hard", head)
-  fake_wt(('echo \'{"action":"created","path":"%s"}\'\n'):format(worktree))
   open("5")
   wait("folder", function() return list_text():find("folder: ready", 1, true) end)
   eq({ at(), said("gd may be off") }, { newer, false })
