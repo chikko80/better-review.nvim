@@ -176,6 +176,11 @@ function Review:toggle_files(files, here, which)
   end
 end
 
+---Whether a change is reviewed, alone or with its file
+local function is_marked(file, key)
+  return file.marked[key] ~= nil or file.reviewed and not file.partly
+end
+
 ---Marks the change under the cursor as reviewed, or takes the mark away; on closed tests all of theirs. With all of them the file is reviewed.
 ---Where no change is, it goes to the next one that is not reviewed. In the code map: the function under the cursor.
 function Review:toggle_reviewed_change()
@@ -196,7 +201,7 @@ function Review:toggle_reviewed_change()
   for _, change in ipairs(row.changes or {}) do
     keys[change.key] = true
   end
-  self:mark_changes({ { file = row.file, keys = keys } }, row.file, not (row.file.reviewed or row.file.marked[row.key]))
+  self:mark_changes({ { file = row.file, keys = keys } }, row.file, not is_marked(row.file, row.key))
 end
 
 ---Like toggle_reviewed_change, for this change and all that are the same, in all files.
@@ -212,9 +217,9 @@ function Review:toggle_reviewed_same()
     return self:toggle_reviewed_change()
   end
   local list, by_file, count = {}, {}, 0
-  local on = not (row.file.reviewed or row.file.marked[row.key])
+  local on = not is_marked(row.file, row.key)
   for _, one in ipairs(same) do
-    if on ~= (one.file.reviewed or one.file.marked[one.key] ~= nil) then
+    if on ~= is_marked(one.file, one.key) then
       if not by_file[one.file] then
         by_file[one.file] = { file = one.file, keys = {} }
         table.insert(list, by_file[one.file])
@@ -231,18 +236,22 @@ end
 ---@param here table the file under the cursor
 function Review:mark_changes(list, here, on)
   self:mark(vim.tbl_map(function(one)
-    local file, changes, all = one.file, {}, true
-    for _, change in ipairs(self.view:to_review(file)) do
-      if file.reviewed then
-        changes[change.key] = true -- the others stay reviewed
-      end
-      all = all and (one.keys[change.key] or file.marked[change.key]) ~= nil
+    local file, changes = one.file, {}
+    local to_review, _, rest = self.view:to_review(file)
+    for _, change in ipairs(vim.list_extend(vim.list_slice(to_review), rest)) do
+      changes[change.key] = is_marked(file, change.key) and file.reviewed or nil -- the others stay reviewed
     end
     for key in pairs(one.keys) do
       changes[key] = on
     end
+    local function is_open(change)
+      local now = changes[change.key]
+      return now == false or now == nil and not file.marked[change.key]
+    end
+    local all, partly = not vim.iter(to_review):any(is_open), vim.iter(rest):any(is_open)
     changes = vim.tbl_extend("force", changes, one.more or {})
-    return { file = file, reviewed = on and all, changes = changes }
+    -- Taking a mark away: only from what does not count, and the file is still reviewed
+    return { file = file, reviewed = (on or #rest > 0) and all, partly = partly, changes = changes }
   end, list))
   self.view:marked_changes(list, here, on)
 end
@@ -261,7 +270,7 @@ function Review:mark(list)
     self.view.revealed[one.file.path] = not one.file.reviewed and self.view.revealed[one.file.path] or nil -- else a test would go with its first mark
   end
   local noted = vim.iter(self.view.files):all(function(other)
-    return other.reviewed
+    return other.reviewed and not other.partly
   end) and self:note_reviewed(self.shown)
   step.marks, step.reviewed = before, noted and reviewed or nil
   self:save_progress(taken)
@@ -346,7 +355,11 @@ function Review:save_progress(taken)
   end
   local all = not shown.picked or commits.reviewed(self.commits, store.read(self.id, "reviewed").head, shown) == newest.sha
   progress.count(self.id, newest.sha, self.view.files, function(file)
-    return real_code.has_code(file, self.view:changed(file))
+    local real = real_code.has_code(file, self.view:changed(file))
+    local changes = real and self.view:to_review(file, true) or {}
+    return real, #changes > 0 and vim.iter(changes):all(function(change)
+      return file.marked[change.key] ~= nil
+    end)
   end, all, taken)
 end
 
@@ -515,6 +528,7 @@ function Review:show_files(files, version)
   self:show_info()
   self:show_threads()
   self:load_map()
+  self:save_progress() -- a setting may have made it complete
 end
 
 ---Reads which function calls which, for the code map
@@ -2022,7 +2036,11 @@ keys = {
     set("hide_reviewed", view.hide_reviewed)
   end, "hide reviewed files / show them" },
   { "n", "toggle_real_code", function(view)
-    view:toggle_real_code()
+    local review = view.review
+    view:toggle_real_code(function()
+      review:load_marks(view.files)
+    end)
+    review:save_progress()
     set("real_code", view.real_code)
     vim.notify("Only real code: " .. (view.real_code and "on" or "off"))
   end, "only real code: hide tests, docs, imports and comments / show them" },

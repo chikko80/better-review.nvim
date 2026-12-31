@@ -42,26 +42,31 @@ end
 
 ---Sets `reviewed` on the files that are, and `skipped` on those that count as that by themselves: it says why.
 ---`marked` has the keys of the single changes that are reviewed; all of them: the file is too.
----@param changes_of? fun(file: table): table[], integer those that are to be read, and how many are shown
+---`partly`: only real code counts, and there is something else in it that nobody has reviewed.
+---@param changes_of? fun(file: table): table[], integer, table[]? those that are to be read, how many are shown, and those that do not count
 function M.load(id, files, changes_of)
   local marks = store.read(id)
   for _, file in ipairs(files) do
     local list = versions(marks[file.path])
     file.marked = marked(list)
-    local changes, total = {}, 0
+    local changes, total, rest = {}, 0, nil
     if changes_of then
-      changes, total = changes_of(file)
+      changes, total, rest = changes_of(file)
     end
-    file.reviewed = vim.tbl_contains(list, version(file)) or #changes > 0 and vim.iter(changes):all(function(change)
+    local whole = vim.tbl_contains(list, version(file))
+    file.reviewed = whole or #changes > 0 and vim.iter(changes):all(function(change)
       return file.marked[change.key] ~= nil
     end)
+    file.partly = not whole and file.reviewed and vim.iter(rest or {}):any(function(change)
+      return file.marked[change.key] == nil
+    end) or nil
     file.skipped = not file.reviewed and reason(file, changes, total) or nil
     file.reviewed = file.reviewed or file.skipped ~= nil and not vim.tbl_contains(list, NOT .. version(file))
   end
 end
 
 ---@param changes table<string, boolean>? keys of single changes that are reviewed now, or not anymore
-local function set(marks, file, reviewed, changes)
+local function set(marks, file, reviewed, changes, partly)
   local takes_away = vim.tbl_contains(vim.tbl_values(changes or {}), false)
   local list = vim.tbl_filter(function(mark)
     if takes_away and vim.startswith(mark, PART) then -- its change may be the one that is not reviewed anymore
@@ -70,7 +75,9 @@ local function set(marks, file, reviewed, changes)
     local change = vim.startswith(mark, CHANGE) and mark:sub(#CHANGE + 1)
     return mark ~= version(file) and mark ~= NOT .. version(file) and not (change and changes and changes[change] ~= nil)
   end, versions(marks[file.path]))
-  if reviewed then
+  if reviewed and partly then
+    -- its marked changes say so, but only as long as nothing else counts
+  elseif reviewed then
     table.insert(list, version(file))
   elseif file.skipped then
     table.insert(list, NOT .. version(file))
@@ -79,16 +86,16 @@ local function set(marks, file, reviewed, changes)
     table.insert(list, on and CHANGE .. key or nil)
   end
   marks[file.path] = #list > 0 and list or nil
-  file.reviewed, file.marked = reviewed, marked(list)
+  file.reviewed, file.marked, file.partly = reviewed, marked(list), reviewed and partly or nil
 end
 
----@param list { file: table, reviewed: boolean, changes: table<string, boolean>? }[]
+---@param list { file: table, reviewed: boolean, changes: table<string, boolean>?, partly: boolean? }[] partly: see load()
 ---@return table<string, string[]|false> before what was saved for these files, see restore()
 function M.set_all(id, list)
   local marks, before = store.read(id), {} -- again: another nvim may have added some
   for _, one in ipairs(list) do
     before[one.file.path] = marks[one.file.path] or false
-    set(marks, one.file, one.reviewed, one.changes)
+    set(marks, one.file, one.reviewed, one.changes, one.partly)
   end
   store.write(id, nil, marks)
   return before

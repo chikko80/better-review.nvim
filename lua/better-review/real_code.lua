@@ -22,10 +22,15 @@ function M.has_code(file, changed)
     end)
     local changes = tests.split(file, changed)
     changed.has_code = not by_name and (#changes == 0 or diff.is_generated(file) or not only_comments.check(file) and vim.iter(changes):any(function(change)
-      return not tests.module(file, change) and only_comments.has_code(file, change)
+      return M.is_code(file, change)
     end))
   end
   return changed.has_code
+end
+
+---Whether a change of a file is more than a test, comments and imports
+function M.is_code(file, change)
+  return diff.is_generated(file) or not tests.module(file, change) and only_comments.has_code(file, change)
 end
 
 return M

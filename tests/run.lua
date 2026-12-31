@@ -6689,9 +6689,38 @@ test("only real code: hides the rest, marks nothing, and gives back what was the
   keys("gg]c")
   eq(vim.trim(line()), "y(1);")
   keys("m")
-  eq({ line(), view:progress(a), a.reviewed }, { "fn c() { c() }", "1/3", false })
+  eq({ line(), a.reviewed, a.partly, info() }, { "fn c() { c() }", true, true, "reviewed: 1 of 2" }) -- its imports and tests do not count
   keys("m")
-  eq({ info(), vim.tbl_count(marks()) }, { "reviewed: 1 of 2", 2 })
+  eq({ info(), vim.tbl_count(marks()) }, { "✓ ALL 2 REVIEWED ", 2 })
+  local real, all_code = require("better-review.real_code"), nil
+  local function left() -- for the overview
+    local count, id = require("better-review.progress").count, "left!1"
+    store.write(id, "open", vim.empty_dict())
+    count(id, "x", view.files, function(file)
+      local has, code = real.has_code(file, view:changed(file)), view:to_review(file, true)
+      return has, #code > 0 and vim.iter(code):all(function(change) return file.marked[change.key] ~= nil end)
+    end, true)
+    all_code = store.read(id, "open")
+    return { all_code.code, all_code.rest }
+  end
+  eq(left(), { 0, 4 }) -- a.rs has something left, and the three hidden ones
+  keys("\\x") -- nobody has seen those
+  eq({ a.reviewed, a.partly, view:progress(a), view.folded["src/a.rs"], left() }, { false, nil, "1/3", nil, { 0, 4 } })
+  keys("\\x")
+  eq({ a.reviewed, info(), view.folded["src/a.rs"] }, { true, "✓ ALL 2 REVIEWED ", "auto" })
+  view.review:show_files(view.files, view.review.shown) -- as for the next time
+  eq({ a.reviewed, a.partly }, { true, true })
+  -- Marks on what does not count change nothing about the file, one on its code does
+  local rest = select(3, view:to_review(a))
+  eq(#rest, 2)
+  for _, change in ipairs(rest) do view.review:mark_changes({ { file = a, keys = { [change.key] = true } } }, a, true) end
+  eq({ a.reviewed, a.partly }, { true, nil })
+  view.review:mark_changes({ { file = a, keys = { [rest[1].key] = true } } }, a, false)
+  eq({ a.reviewed, a.partly, a.marked[rest[2].key] }, { true, true, true })
+  view.review:mark_changes({ { file = a, keys = { [view:to_review(a)[1].key] = true } } }, a, false)
+  eq({ a.reviewed, a.marked[rest[2].key], info() }, { false, true, "reviewed: 1 of 2" })
+  for _ = 1, 6 do view.review:undo_mark() end
+  eq({ a.reviewed, info(), marks() }, { false, "reviewed: 0 of 2", {} })
   local win = vim.api.nvim_get_current_win()
   vim.api.nvim_set_current_win(view.win.files)
   vim.fn.search("src/", "w")

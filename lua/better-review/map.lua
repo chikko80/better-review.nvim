@@ -375,7 +375,7 @@ end
 ---Whether all changes in a function, or outside of them in a file, are reviewed
 local function is_reviewed(item)
   local marked = item.file.marked or {}
-  return item.file.reviewed or #item.keys > 0 and (marked[item.key] or vim.iter(item.keys):all(function(key)
+  return item.file.reviewed and not item.file.partly or #item.keys > 0 and (marked[item.key] or vim.iter(item.keys):all(function(key)
     return marked[key] ~= nil
   end)) or false
 end

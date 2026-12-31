@@ -23,7 +23,7 @@ end
 
 ---Counts again what is left
 ---@param files table[] those on the screen
----@param has_code fun(file: table): boolean
+---@param has_code fun(file: table): boolean, boolean? whether it has real code, and whether all of that is reviewed
 ---@param all boolean whether nothing else is left when these are reviewed
 ---@param taken boolean? whether the user has just taken a mark away. Only then there can be more left than before: who has
 ---reviewed only the new commits each time has no marks on the whole files, and is done all the same.
@@ -33,10 +33,11 @@ function M.count(id, head, files, has_code, all, taken)
   end
   local code, rest, any = 0, 0, false
   for _, file in ipairs(files) do
-    local real = has_code(file)
+    local real, done = has_code(file)
     any = any or real
-    if not file.reviewed then
-      code, rest = code + (real and 1 or 0), rest + (real and 0 or 1)
+    if not file.reviewed or file.partly then
+      local is_code = real and not done
+      code, rest = code + (is_code and 1 or 0), rest + (is_code and 0 or 1)
     end
   end
   if not any then -- only tests or docs: those are what there is to review

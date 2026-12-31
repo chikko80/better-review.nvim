@@ -400,19 +400,31 @@ function View:changes(file)
   return diff.name(file, (self.real_code or vim.g.review_fold_tests == true) and tests.split(file, changed) or changed.changes)
 end
 
----Whether somebody has to read it. What is hidden as it is no real code counts: nobody has seen that.
+---Whether somebody has to read it, if not only real code is asked for
 function View:is_to_read(file, change)
   return vim.g.review_hide_comments ~= true or not (only_comments.lines(file, change) or {}).all
 end
 
 ---The changes that somebody has to read
+---@param only_code boolean? nil: as it is set
 ---@return table[]
 ---@return integer how many there are in all
-function View:to_review(file)
-  local all = self:changes(file)
-  return vim.tbl_filter(function(change)
+---@return table[] rest those that are left out as they are no real code; none if there is nothing else
+function View:to_review(file, only_code)
+  local all, code, rest = self:changes(file), {}, {}
+  local to_read = vim.tbl_filter(function(change)
     return self:is_to_read(file, change)
-  end, all), #all
+  end, all)
+  if only_code == false or only_code == nil and not self.real_code then
+    return to_read, #all, {}
+  end
+  for _, change in ipairs(to_read) do
+    table.insert(real_code.is_code(file, change) and code or rest, change)
+  end
+  if #code == 0 then
+    return to_read, #all, {}
+  end
+  return code, #all, rest
 end
 
 ---Finds the changes that are in the review more than once. Other spaces, and comments that are hidden, do not count.
@@ -420,7 +432,7 @@ function View:find_same()
   self.same = {} ---@type table<string, { file: table, key: string }[]> all of them, by path and key of each
   local by_text = {}
   for _, file in ipairs(self.files) do
-    for _, change in ipairs(diff.is_generated(file) and {} or self:to_review(file)) do
+    for _, change in ipairs(diff.is_generated(file) and {} or self:to_review(file, false)) do
       local hidden, text = vim.g.review_hide_comments == true and (only_comments.lines(file, change) or {})[1], {}
       for _, side in ipairs({ "old", "new" }) do
         for line = change[side], change[side] + change[side .. "_n"] - 1 do
@@ -790,7 +802,8 @@ function View:toggle_hide_reviewed()
 end
 
 ---Hides all that is no real code, or shows it again. It has its own names in `opened`, so what the user had open before stays.
-function View:toggle_real_code()
+---@param load_marks fun() a file may be reviewed now, or not anymore
+function View:toggle_real_code(load_marks)
   self:save_position()
   local before = self.rows[self.saved.lnum]
   self.real_code, self.map_items = not self.real_code, nil
@@ -799,6 +812,20 @@ function View:toggle_real_code()
     local opened = self.opened[file.path]
     for what in pairs(type(opened) == "table" and opened or {}) do
       opened[what] = not vim.startswith(what, REAL) and opened[what] or nil
+    end
+  end
+  local reviewed, open = {}, self:open_threads()
+  for _, file in ipairs(self.files) do
+    reviewed[file] = file.reviewed
+  end
+  load_marks()
+  for _, file in ipairs(self.files) do
+    local path = file.path
+    if file.reviewed and not reviewed[file] then
+      self.opened[path], self.folded[path] = self.opened[path] or true, not open[path] and "auto" or self.folded[path]
+    elseif reviewed[file] and not file.reviewed then
+      self.opened[path] = self.opened[path] ~= true and self.opened[path] or nil
+      self.folded[path] = tests.starts_closed(file) and "auto" or nil
     end
   end
   self:find_same()
