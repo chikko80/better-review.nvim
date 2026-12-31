@@ -1183,12 +1183,28 @@ esac
     return table.concat(vim.api.nvim_buf_get_lines(0, 2, -1, false), "\n")
   end
   vim.cmd("Review all")
-  wait("all", function() return text():find("font  1", 1, true) end)
+  wait("all", function() return text():find("Nothing open: blog, docs", 1, true) and not vim.fn.getline(1):find("loading", 1, true) end)
   assert(text():find("^\n cart  1\n    !5  .-Five  %(Bo%)\n\n api  2\n    !7  .-Seven  %(Bo%)\n    !5  .-Long Lo.-…  %(Bo%)\n\n edge\n GitLab gave no list.-\n\n font  1\n    !1 .-\n\n Nothing open: blog, docs$"), text())
   for _, l in ipairs(vim.api.nvim_buf_get_lines(0, 2, -1, false)) do
     assert(vim.fn.strdisplaywidth(l) <= vim.api.nvim_win_get_width(0), l)
   end
   assert(line():find("Five", 1, true), line())
+
+  -- What the first call brings is shown while the second one is still on its way
+  local glab = table.concat(vim.fn.readfile(temp .. "/bin/glab"), "\n")
+  write(temp .. "/bin/glab", (glab:gsub("^#!/bin/sh\n", function(first)
+    return first .. ('case "$*" in *p5=*) while [ ! -e %s/go ]; do sleep 0.05; done;; esac\n'):format(temp)
+  end)), true)
+  list.p1 = mrs({ 5, "Five is new" })
+  write(temp .. "/list.json", vim.json.encode({ data = list }))
+  vim.cmd("bwipeout | Review all")
+  wait("the first call", function() return text():find("Five is new", 1, true) end)
+  assert(vim.fn.getline(1):find("loading the new one… 1 of 2 requests done", 1, true), vim.fn.getline(1))
+  write(temp .. "/go", "")
+  wait("the second call", function() return not vim.fn.getline(1):find("loading", 1, true) end)
+  write(temp .. "/bin/glab", glab, true)
+  list.p1 = mrs({ 5, "Five" })
+  write(temp .. "/list.json", vim.json.encode({ data = list }))
 
   -- A row above the window that comes later does not push the first lines out
   vim.cmd("bwipeout")
@@ -1206,7 +1222,7 @@ esac
   vim.api.nvim_exec_autocmds("VimResized", {})
   assert(line():find("Five", 1, true), line())
   vim.o.scrolloff = scrolloff
-  wait("all", function() return text():find("font  1", 1, true) end)
+  wait("all", function() return text():find("Nothing open: blog, docs", 1, true) and not vim.fn.getline(1):find("loading", 1, true) end)
 
   -- gp opens the pipelines of the project the cursor is in
   local ui_open, opened = vim.ui.open, {}

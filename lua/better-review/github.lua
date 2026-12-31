@@ -122,16 +122,22 @@ end
 ---@param repos table[]
 ---@param closed boolean? those that are merged or closed instead
 ---@param cb fun(answers: { err: string?, mrs: table[]? }[]) one for each project
-function M.open_mrs(repos, cb, closed)
+---@param landed fun(some: table<integer, table>)? after each call, with its answer by the index of the project
+---@return integer calls how many it makes
+function M.open_mrs(repos, cb, closed, landed)
   local answers, waiting = {}, #repos
   for i, repo in ipairs(repos) do
     open_mrs(repo, function(err, mrs)
       answers[i], waiting = { err = err, mrs = mrs }, waiting - 1
+      if landed then
+        landed({ [i] = answers[i] })
+      end
       if waiting == 0 then
         cb(answers)
       end
     end, closed)
   end
+  return #repos
 end
 
 ---@param cb fun(err: string?, mr: review.Mr?)

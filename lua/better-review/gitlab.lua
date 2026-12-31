@@ -49,7 +49,9 @@ local AT_ONCE = 4 -- GitLab allows a "complexity" of 250 in one call, and one su
 ---@param repos table[]
 ---@param closed boolean? those that are merged or closed instead: what is not open of the last 100
 ---@param cb fun(answers: { err: string?, mrs: { iid: integer, title: string, author: string, head: string?, target: string, source: string?, merge: table, open: integer }[]? }[]) one for each project
-function M.open_mrs(repos, cb, closed)
+---@param landed fun(some: table<integer, table>)? after each call, with its answers by the index of the project
+---@return integer calls how many it makes
+function M.open_mrs(repos, cb, closed, landed)
   -- shortcut: the newest 100 of each only, read more pages once a project has more open ones
   local answers = {}
   local function ask(first) -- one call after the other: glab fails if another one renews its login at the same moment
@@ -85,10 +87,18 @@ function M.open_mrs(repos, cb, closed)
           }
         end, list) }
       end
+      if landed then
+        local some = {}
+        for i = first, last do
+          some[i] = answers[i]
+        end
+        landed(some)
+      end
       ask(last + 1)
     end)
   end
   ask(1)
+  return math.ceil(#repos / AT_ONCE)
 end
 
 ---Sets where a thread is

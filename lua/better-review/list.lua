@@ -22,7 +22,7 @@ local ns = api.nvim_create_namespace("better-review.overview")
 ---@field loads integer?
 
 ---`closed`: those that are merged or closed. `other`: the list of the open ones for it, and the other way round; `at`: link of the one the cursor was on there
----@type { all: boolean, popup: boolean, closed: boolean?, other: table?, at: string?, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, wanted: string?, running: integer, err: string?, before: integer? }
+---@type { all: boolean, popup: boolean, closed: boolean?, other: table?, at: string?, projects: review.Project[], on: table, sessions: table<string, table>, rows: table<integer, { mr: table?, project: review.Project?, session: table? }>, filter: string?, wanted: string?, running: integer, calls: integer?, landed: integer?, err: string?, before: integer? }
 local shown -- there is one overview: a second :Review in another project takes its place
 
 local function text_of(parts)
@@ -244,7 +244,9 @@ local function freshness()
   end
   local time = oldest and os.date(os.date("%x", oldest) == os.date("%x") and "%H:%M" or "%d %b %H:%M", oldest)
   if waiting then
-    return { time and ("↻ old list from %s, loading the new one…"):format(time) or "↻ loading…", "ReviewYellow" }
+    local calls = shown.calls or 0
+    local done = calls > 1 and (" %d of %d requests done"):format(shown.landed, calls) or ""
+    return { (time and ("↻ old list from %s, loading the new one…"):format(time) or "↻ loading…") .. done, "ReviewYellow" }
   elseif failed or shown.err then
     return { time and ("✗ not up to date, list from %s"):format(time) or "✗ not loaded", "ReviewRed" }
   end
@@ -591,6 +593,9 @@ end
 function M.load(projects, done, tries)
   local this = shown
   local by_host = {}
+  if this.running == 0 then
+    this.calls, this.landed = 0, 0
+  end
   for _, project in ipairs(projects) do
     project.loads = (project.loads or 0) + 1
     by_host[project.repo.host] = by_host[project.repo.host] or {}
@@ -608,8 +613,39 @@ function M.load(projects, done, tries)
         end
       end, ms)
     end
+    local function show()
+      if this == shown then
+        render()
+        if this.all and not this.closed then
+          save()
+        end
+        if this.wanted then
+          jump(this.wanted, true)
+        end
+      end
+    end
+    local function landed(some)
+      this.landed = this.landed + 1
+      for i, answer in pairs(some) do
+        local project = group[i]
+        if project.loads == numbers[i] then -- else a later one is on its way
+          if answer.mrs and this.closed then
+            store.write(closed_id(project.repo), "closed", { mrs = answer.mrs, at = os.time() })
+          elseif answer.mrs then
+            outdate_closed(project, answer.mrs)
+          end
+          project.err, project.mrs = answer.err, answer.mrs or project.mrs
+          if answer.mrs then
+            project.at, project.fresh = os.time(), true
+          end
+        end
+      end
+      if this.all then -- that of one project is sorted by session, so it waits for them
+        show()
+      end
+    end
     this.running = this.running + 1
-    forge_of(group[1].repo).open_mrs(vim.tbl_map(function(project) return project.repo end, group), function(answers)
+    this.calls = this.calls + forge_of(group[1].repo).open_mrs(vim.tbl_map(function(project) return project.repo end, group), function(answers)
       if done then
         done(answers[1].err, answers[1].mrs)
       end
@@ -630,40 +666,19 @@ function M.load(projects, done, tries)
         again(2000, checking, (tries or 5) - 1)
       end
       recheck(unknown, function(asked) again(2000, asked, 10) end) -- 20 of them took GitLab about 15 seconds
-      local function show()
+      local function finish()
         this.running = this.running - 1
-        for i, project in ipairs(group) do
-          if project.loads == numbers[i] then -- else a later one is on its way
-            if answers[i].mrs and this.closed then
-              store.write(closed_id(project.repo), "closed", { mrs = answers[i].mrs, at = os.time() })
-            elseif answers[i].mrs then
-              outdate_closed(project, answers[i].mrs)
-            end
-            project.err, project.mrs = answers[i].err, answers[i].mrs or project.mrs
-            if answers[i].mrs then
-              project.at, project.fresh = os.time(), true
-            end
-          end
-        end
-        if this == shown then
-          render()
-          if this.all and not this.closed then
-            save()
-          end
-          if this.wanted then
-            jump(this.wanted, true)
-          end
-        end
+        show()
       end
       local links = {}
       for i, project in ipairs(group) do
         vim.list_extend(links, links_of({ { repo = project.repo, mrs = answers[i].mrs } }))
       end
       if #links == 0 then
-        return show()
+        return finish()
       end
-      name_sessions(this, links, show)
-    end, this.closed)
+      name_sessions(this, links, finish)
+    end, this.closed, landed)
   end
 end
 
@@ -679,7 +694,7 @@ local function refresh()
     M.load(this.projects)
     return render()
   end
-  this.running = 1
+  this.running, this.calls, this.landed = 1, 0, 0
   render()
   require("better-review.projects").find(function(err, repos)
     this.running = this.running - 1
