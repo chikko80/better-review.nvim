@@ -3901,7 +3901,7 @@ test("an agent writes comments on lines, here or on GitLab", function()
   eq({ code, out:find("did not take comment 2", 1, true) ~= nil, out:find("Posted before that: 1", 1, true) ~= nil }, { 1, true, true })
 end)
 
-test("an existing folder on another commit is reported and left alone", function()
+test("an existing folder on another commit is reported, and only updated from the menu", function()
   keys("ggq") -- else it comes back in the left half
   sh(worktree, "git", "checkout", "-q", "--", ".")
   sh(repo, "git", "checkout", "-q", "--detach", head)
@@ -3915,10 +3915,67 @@ test("an existing folder on another commit is reported and left alone", function
     return vim.fn.search("^newer$", "nw") > 0
   end)
   wait("warning", function()
-    return said("Update that folder yourself")
+    return said("Update it with S")
   end)
-  eq(sh(worktree, "git", "rev-parse", "HEAD"), head)
+  local function at() return sh(worktree, "git", "rev-parse", "HEAD") end
+  eq(at(), head)
+  local select, offered = vim.ui.select, nil
+  vim.ui.select = function(items, _, cb)
+    offered = vim.iter(items):find(function(item) return item[1] == "Update the folder to the newest version" end)
+    cb(offered)
+  end
+  eq(sh(worktree, "git", "status", "--porcelain"), "?? src/other.big") -- of a test above
+  vim.uv.fs_rename(worktree .. "/src/other.big", temp .. "/other.big")
+  write(worktree .. "/notes.txt", "mine\n")
+  keys("S")
+  wait("the reason", function() return said("Not updated: it has changes that are not committed") end)
+  eq(at(), head)
+  vim.uv.fs_rename(worktree .. "/notes.txt", temp .. "/notes.txt")
+  keys("S")
+  wait("folder", function() return list_text():find("folder: ready", 1, true) end)
+  eq({ at(), sh(worktree, "git", "branch", "--show-current") }, { newer, "feature" })
+  assert(said("The folder is at the newest version of !5"))
+  vim.ui.select = function(items, _, cb) offered = vim.iter(items):find(function(item) return item[1]:find("Update the folder", 1, true) end) cb() end
+  keys("S")
+  eq(offered, nil) -- nothing to update anymore
+  vim.ui.select = select
   keys("q")
+
+  -- a folder that was just made from an old branch is moved without asking
+  sh(worktree, "git", "reset", "-q", "--hard", head)
+  fake_wt(('echo \'{"action":"created","path":"%s"}\'\n'):format(worktree))
+  open("5")
+  wait("folder", function() return list_text():find("folder: ready", 1, true) end)
+  eq({ at(), said("gd may be off") }, { newer, false })
+  keys("q")
+  sh(worktree, "git", "reset", "-q", "--hard", head) -- as the tests below know it
+end)
+
+test("a folder is only moved if nothing gets lost", function()
+  local folder = temp .. "/moving"
+  sh(repo, "git", "worktree", "add", "-q", folder, "-b", "moving", base)
+  write(folder .. "/moving.txt", "1\n")
+  local pushed = commit(folder, "before the rebase")
+  local function pushes(sha) sh(repo, "git", "update-ref", "--create-reflog", "refs/remotes/origin/moving", sha) end
+  local function update()
+    local why, called
+    require("better-review.git").update_folder({ remote = "origin" }, folder, head, "moving", function(result) why, called = result, true end)
+    wait("answer", function() return called end)
+    return why, sh(folder, "git", "rev-parse", "HEAD")
+  end
+  eq({ update() }, { "1 commit in it was never pushed", pushed })
+  pushes(pushed)
+  pushes(head) -- the rebased version
+  write(folder .. "/moving.txt", "2\n")
+  local own = commit(folder, "not pushed")
+  eq({ update() }, { "1 commit in it was never pushed", own })
+  sh(folder, "git", "checkout", "-q", "--detach", pushed)
+  eq({ update() }, { "no branch is checked out there, maybe a rebase is running", pushed })
+  sh(folder, "git", "checkout", "-q", "-B", "moving", pushed)
+  eq({ (update()) or "moved", sh(folder, "git", "rev-parse", "moving") }, { "moved", head })
+  sh(repo, "git", "worktree", "remove", folder)
+  sh(repo, "git", "branch", "-q", "-D", "moving")
+  sh(repo, "git", "update-ref", "-d", "refs/remotes/origin/moving")
 end)
 
 test("picking commits: always in a row", function()

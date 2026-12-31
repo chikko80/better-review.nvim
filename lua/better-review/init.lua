@@ -693,25 +693,51 @@ function Review:is_older()
   return self.shown.head ~= self.mr.head
 end
 
-function Review:prepare_folder()
-  local head = self.mr.head
-  self:set_folder({ text = "preparing…" })
-  git.worktree(self.repo.root, self.forge.wt .. self.iid, head, self.mr.source, function(err, path, actual)
+---@param update boolean? the user wants it at the newest commit, also if it was there before
+function Review:prepare_folder(update)
+  local mr = self.mr
+  local head, name = mr.head, self.forge.sign .. self.iid
+  local function done(folder, warning)
     if self.view.closed or head ~= self.mr.head then
       return
-    elseif err then
-      self:set_folder({ text = "failed, no gd", bad = true, err = "No folder with the code, so no gd and no questions: " .. err })
-      warn(self.folder.err)
-    elseif actual ~= head then
-      self:set_folder({ text = "on another commit", bad = true, path = path })
-      warn(("%s is at %s, but %s%d is at %s, so gd may be off. Update that folder yourself."):format(
-        path, actual:sub(1, 8), self.forge.sign, self.iid, head:sub(1, 8)))
-    else
-      self:set_folder({ text = "ready", path = path })
+    end
+    self:set_folder(folder)
+    if warning then
+      warn(warning)
+    elseif update then
+      vim.notify(("The folder is at the newest version of %s"):format(name))
     end
     if self.waiting then
       self.waiting()
     end
+  end
+  self:set_folder({ text = "preparing…" })
+  git.worktree(self.repo.root, self.forge.wt .. self.iid, head, mr.source, function(err, path, actual, is_new)
+    if err then
+      err = "No folder with the code, so no gd and no questions: " .. err
+      return done({ text = "failed, no gd", bad = true, err = err }, err)
+    elseif actual == head then
+      return done({ text = "ready", path = path })
+    end
+    local function stays(hint)
+      done({ text = "on another commit", bad = true, path = path, old = true }, ("%s is at %s, but %s is at %s, so gd may be off. %s"):format(
+        path, actual:sub(1, 8), name, head:sub(1, 8), hint))
+    end
+    if not is_new and not update then -- somebody may be working in there
+      return stays(("Update it with %s"):format(keymap.show("send")))
+    end
+    git.ensure(self.repo, self.forge, self.iid, { head }, function(failed)
+      if failed then
+        return stays("Not updated: " .. failed)
+      end
+      git.update_folder(self.repo, path, head, mr.source, function(why)
+        if why then
+          return stays("Not updated: " .. why)
+        end
+        vim.cmd.checktime() -- files of it that are open
+        done({ text = "ready", path = path })
+      end)
+    end)
   end)
 end
 
@@ -1263,6 +1289,11 @@ function Review:finish(jobs)
     table.insert(choices, chapterize)
   else
     vim.list_extend(choices, actions.choices(self:menu_facts(jobs, chapterize)))
+  end
+  if self.folder.old then
+    offer("Update the folder to the newest version", function()
+      self:prepare_folder(true)
+    end)
   end
   local said = #chat.of(self.id).questions
   if said > 0 then

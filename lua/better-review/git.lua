@@ -324,7 +324,7 @@ end
 ---The folder with the code at the merge request's head: an existing worktree, or one made by worktrunk.
 ---@param name string what worktrunk calls it: "mr:5"
 ---@param branch string? its branch
----@param cb fun(err: string?, path: string?, head: string?)
+---@param cb fun(err: string?, path: string?, head: string?, is_new: boolean?)
 function M.worktree(repo, name, sha, branch, cb)
   git(repo, { "worktree", "list", "--porcelain" }, function(err, out)
     if err then
@@ -362,10 +362,39 @@ function M.worktree(repo, name, sha, branch, cb)
         return cb(wt_err or "wt gave no folder")
       end
       git(result.path, { "rev-parse", "HEAD" }, function(head_err, head)
-        cb(head_err, result.path, vim.trim(head))
+        cb(head_err, result.path, vim.trim(head), result.action == "created")
         if wt_err then
           vim.notify("wt: " .. wt_err, vim.log.levels.WARN)
         end
+      end)
+    end)
+  end)
+end
+
+---Moves a folder and the branch in it to another commit, but only if nothing can get lost by that: all in there is
+---committed, and was pushed at some time.
+---@param repo table see M.repo
+---@param sha string has to be there already, see M.ensure
+---@param branch string? the one of the merge request
+---@param cb fun(why: string?) why it stays as it is
+function M.update_folder(repo, path, sha, branch, cb)
+  if not line(path, "symbolic-ref", "--quiet", "HEAD") then
+    return cb("no branch is checked out there, maybe a rebase is running")
+  end
+  git(path, { "status", "--porcelain", "--untracked-files=normal" }, function(err, changes)
+    if err or changes ~= "" then
+      return cb(err or "it has changes that are not committed")
+    end
+    -- After a rebase the old commits are in no branch anymore, but git remembers what was pushed and fetched
+    local remote = ("refs/remotes/%s/%s"):format(repo.remote, branch or "")
+    git(path, { "log", "--walk-reflogs", "--format=%H", remote, "--" }, function(none, pushed)
+      local count = { "rev-list", "--count", "HEAD", "--not", sha, "--remotes" }
+      git(path, vim.list_extend(count, none and {} or vim.split(pushed, "\n", { trimempty = true })), function(count_err, new)
+        new = tonumber(new)
+        if count_err or new ~= 0 then
+          return cb(count_err or ("%d commit%s in it %s never pushed"):format(new, new == 1 and "" or "s", new == 1 and "was" or "were"))
+        end
+        git(path, { "reset", "--quiet", "--keep", sha }, cb) -- --keep: stops if something was changed meanwhile
       end)
     end)
   end)
